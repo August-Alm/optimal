@@ -1,0 +1,23 @@
+type literal = Int of int | Bool of bool
+type op = Add | Sub | Mul | Div | Rem | Eq | Ne | Lt | Le | Gt | Ge
+
+let wrap value = (value lsl 3) asr 3
+
+let check value =
+  if wrap value <> value then raise (Types.Error "integer outside signed 60-bit range")
+
+let eval op left right = match op, left, right with
+  | Eq, Int left, Int right -> Bool (left = right)
+  | Ne, Int left, Int right -> Bool (left <> right)
+  | Eq, Bool left, Bool right -> Bool (left = right)
+  | Ne, Bool left, Bool right -> Bool (left <> right)
+  | Add, Int left, Int right -> Int (wrap (left + right))
+  | Sub, Int left, Int right -> Int (wrap (left - right))
+  | Mul, Int left, Int right -> Int (wrap (left * right))
+  | Div, Int left, Int right -> Int (if right = 0 then 0 else wrap (left / right))
+  | Rem, Int left, Int right -> Int (if right = 0 then 0 else left mod right)
+  | Lt, Int left, Int right -> Bool (left < right)
+  | Le, Int left, Int right -> Bool (left <= right)
+  | Gt, Int left, Int right -> Bool (left > right)
+  | Ge, Int left, Int right -> Bool (left >= right)
+  | _ -> raise (Types.Error "invalid primitive operands")

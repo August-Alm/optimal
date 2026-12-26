@@ -1,0 +1,92 @@
+open Sine
+
+type term = port -> unit
+
+let lambda net body target =
+  let principal, binder, result = Net.con net in
+  Net.wire net principal target;
+  let uses = ref [] in
+  let variable port = uses := port :: !uses in
+  body variable result;
+  Net.distribute net binder (List.rev !uses)
+
+let apply net fn arg target =
+  let principal, input, output = Net.con net in
+  Net.wire net output target;
+  fn principal;
+  arg input
+
+let rec abstract net count env body =
+  if count = 0 then body env
+  else lambda net (fun variable -> abstract net (count - 1) (variable :: env) body)
+
+let construct net count tag fields =
+  abstract net count [] (fun handlers ->
+    let selected = List.nth handlers (count - tag - 1) in
+    List.fold_left (apply net) selected fields)
+
+let operator net op left right target =
+  let index, operand, output = Net.node net in
+  Net.wire net output target;
+  right operand;
+  left (Opr (op, index))
+
+let binary net (op : Primitive.op) left right =
+  let emit = operator net in
+  let negate value = emit Eq value (Net.wire net (Num 0)) in
+  match op with
+  | Add -> emit Add left right
+  | Sub -> emit Sub left right
+  | Mul -> emit Mul left right
+  | Div -> emit Div left right
+  | Rem -> emit Rem left right
+  | Eq -> emit Eq left right
+  | Ne -> negate (emit Eq left right)
+  | Lt -> emit Lt left right
+  | Gt -> emit Lt right left
+  | Ge -> negate (emit Lt left right)
+  | Le -> negate (emit Lt right left)
+
+let definition net decls resolve expression =
+  let rec lower (env : term list) (expr : Terms.expr) target =
+    let emit = lower env in
+    let reference group member =
+      let entry = Net.wire net (Ref (resolve group member)) in
+      apply net entry (Net.wire net Era) target
+    in
+    match expr with
+    | Literal (Int value) -> Net.wire net (Num value) target
+    | Literal (Bool value) -> Net.wire net (Num (Bool.to_int value)) target
+    | Binary (op, left, right) -> binary net op (emit left) (emit right) target
+    | If (condition, yes, no) ->
+        let branches port =
+          let pair, zero, nonzero = Net.con net in
+          Net.wire net pair port;
+          emit no zero;
+          emit yes nonzero
+        in
+        operator net Swi (emit condition) branches target
+    | Terms.Var index -> List.nth env index target
+    | Recur member -> reference None member
+    | Ref (group, member, _) -> reference (Some group) member
+    | Lam (_, body) -> lambda net (fun variable -> lower (variable :: env) body) target
+    | App (fn, arg) -> apply net (emit fn) (emit arg) target
+    | Bind (_, value, body) ->
+        let fn = lambda net (fun variable -> lower (variable :: env) body) in
+        apply net fn (emit value) target
+    | Con (family, _, tag, fields) ->
+        let count = List.length decls.(family).Types.constructors in
+        let ctor = abstract net (List.length fields) [] (fun args ->
+          construct net count tag (List.rev args)) in
+        List.fold_left (apply net) ctor (List.map emit fields) target
+    | CasesOnData (scrutinee, _, branches, family) ->
+        let arm fields branch =
+          abstract net (List.length fields) env (fun locals -> lower locals branch)
+        in
+        let arms = List.map2 arm decls.(family).Types.constructors branches in
+        List.fold_left (apply net) (emit scrutinee) arms target
+  in
+  let root, input, output = Net.con net in
+  Net.wire net input Era;
+  lower [] expression output;
+  Net.finish net root

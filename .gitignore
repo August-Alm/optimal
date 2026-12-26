@@ -1,0 +1,54 @@
+# Dune build directory
+_build/
+
+# What the editor extension is installed with
+node_modules/
+
+# Opam directory
+_opam/
+
+# OCaml compiled files
+*.cmi
+*.cmo
+*.cmx
+*.cma
+*.cmxa
+*.cmxs
+*.o
+*.a
+*.so
+*.dylib
+
+# Generated files
+*.ml-gen
+*.mli-gen
+*.sine
+
+# Merlin
+.merlin-conf/
+.merlin
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# C build output
+/sine
+/test
+*.o
+*.a
+*.dSYM/
+
+# macOS
+.DS_Store
+._*
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# AI, test output and junk
+notes.md

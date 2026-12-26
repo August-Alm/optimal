@@ -1,0 +1,128 @@
+open Lang.Ast
+
+type program = {
+  decls : Types.data_decl list;
+  library : Terms.group list;
+  main : Terms.expr;
+  result : Types.ty;
+}
+
+exception Error of string
+
+let fail format = Printf.ksprintf (fun message -> raise (Error message)) format
+
+let distinct kind names =
+  let seen = Hashtbl.create 8 in
+  List.iter (fun name ->
+    if Hashtbl.mem seen name then fail "duplicate %s %s" kind name;
+    Hashtbl.add seen name ()) names
+
+let index names name = List.find_index (String.equal name) names
+
+let arity name expected args =
+  if List.length args <> expected then
+    fail "%s expects %d arguments, got %d" name expected (List.length args)
+
+let program (source : Lang.Ast.program) =
+  let families = List.mapi (fun number decl -> number, decl) source.decls in
+  distinct "family" (List.map (fun decl -> decl.family) source.decls);
+  let family name =
+    match List.find_opt (fun (_, decl) -> decl.family = name) families with
+    | Some entry -> entry
+    | None -> fail "unknown family %s" name
+  in
+  let rec ty params = function
+    | Base -> Types.Base
+    | Data (("int" | "bool") as name, args)
+      when not (List.exists (fun (_, decl) -> decl.family = name) families) ->
+        arity name 0 args;
+        if name = "int" then Types.Int else Types.Bool
+    | Param name ->
+        (match index params name with
+         | Some position -> Types.Param position
+         | None -> fail "unbound parameter %s" name)
+    | Arr (dom, cod) -> Types.Arr (ty params dom, ty params cod)
+    | Data (name, args) ->
+        let number, decl = family name in
+        arity name (List.length decl.params) args;
+        Types.Data (number, List.map (ty params) args)
+  in
+  let declaration decl =
+    distinct "constructor" (List.map fst decl.constructors);
+    distinct "parameter" decl.params;
+    let constructors = List.map (fun (_, fields) -> List.map (ty decl.params) fields) decl.constructors in
+    Types.{ arity = List.length decl.params; constructors }
+  in
+  let decls = List.map declaration source.decls in
+  let choose qualifier description matches =
+    let candidates = match qualifier with None -> families | Some name -> [family name] in
+    match List.filter (fun (_, decl) -> matches decl) candidates with
+    | [entry] -> entry
+    | [] -> fail "no family matches %s" description
+    | _ -> fail "ambiguous %s: specify the family" description
+  in
+  let expression params recursive imports =
+    let annotation = ty params in
+    let rec reference name args offset = function
+      | [] -> fail "unbound name %s" name
+      | (members, count) :: older ->
+          match index members name with
+          | None -> reference name args (offset + 1) older
+          | Some member ->
+              arity name count args;
+              Terms.Ref (offset, member, List.map annotation args)
+    in
+    let rec expr locals = function
+      | Literal literal ->
+          (match literal with Int value -> Primitive.check value | Bool _ -> ());
+          Terms.Literal literal
+      | Binary (op, left, right) -> Terms.Binary (op, expr locals left, expr locals right)
+      | If (condition, yes, no) -> Terms.If (expr locals condition, expr locals yes, expr locals no)
+      | Name (name, args) ->
+          (match index locals name with
+           | Some position -> arity name 0 args; Terms.Var position
+           | None ->
+               match index recursive name with
+               | Some member -> arity name 0 args; Terms.Recur member
+               | None -> reference name args 0 imports)
+      | Lam (name, dom, body) -> Terms.Lam (annotation dom, expr (name :: locals) body)
+      | App (fn, arg) -> Terms.App (expr locals fn, expr locals arg)
+      | Bind (name, ann, value, body) ->
+          Terms.Bind (annotation ann, expr locals value, expr (name :: locals) body)
+      | Con ((qualifier, tag), args, fields) ->
+          let number, decl = choose qualifier tag (fun decl -> List.mem_assoc tag decl.constructors) in
+          arity decl.family (List.length decl.params) args;
+          let position = Option.get (index (List.map fst decl.constructors) tag) in
+          arity tag (List.length (List.assoc tag decl.constructors)) fields;
+          Terms.Con (number, List.map annotation args, position, List.map (expr locals) fields)
+      | Match (qualifier, scrutinee, result, arms) ->
+          if arms = [] && qualifier = None then fail "empty match requires a family";
+          let matches decl =
+            Types.pairwise (fun ((owner, tag), _, _) (name, _) ->
+              tag = name && (owner = None || owner = Some decl.family)) arms decl.constructors
+          in
+          let number, decl = choose qualifier "ordered match arms" matches in
+          let branch ((_, tag), names, body) (_, fields) =
+            arity tag (List.length fields) names;
+            distinct "pattern variable" names;
+            expr (List.rev_append names locals) body
+          in
+          Terms.CasesOnData (expr locals scrutinee, annotation result,
+            List.map2 branch arms decl.constructors, number)
+    in
+    expr []
+  in
+  let add_group (imports, library) (group : group) =
+    let names = List.map (fun member -> member.name) group.members in
+    distinct "member" names;
+    distinct "parameter" group.params;
+    let body = expression group.params names imports in
+    let definition member : Terms.definition =
+      { signature = ty group.params member.signature; body = body member.body }
+    in
+    let count = List.length group.params in
+    let resolved : Terms.group = { arity = count; members = List.map definition group.members } in
+    (names, count) :: imports, resolved :: library
+  in
+  let imports, library = List.fold_left add_group ([], []) source.groups in
+  { decls; library; main = expression [] [] imports source.main; result = ty [] source.result }

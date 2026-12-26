@@ -1,0 +1,10 @@
+def triangular : int -> int =
+  fun (n: int) ->
+    if n <= 0 then 0 else n + triangular (n - 1)
+
+def sweep : (int -> int) -> int -> int =
+  fun (f: int -> int) -> fun (n: int) ->
+    if n <= 0 then 0 else f n + sweep f (n - 1)
+
+def main : int =
+  sweep (fun (x: int) -> triangular 100 + x) 100
