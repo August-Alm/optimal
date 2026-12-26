@@ -16,7 +16,10 @@ type expr =
 
 type definition = { signature : ty; body : expr }
 type group = { arity : int; members : definition list }
-type scope = { state : state; params : typ list; recursive : typ list; imports : group list }
+type importer = state -> int -> typ list -> typ list
+let no_imports _ _ _ = raise (Error "unknown group")
+type scope = { state : state; params : typ list; recursive : typ list; imports : group list;
+               linked : importer }
 type mode = Global | Local
 type entry = Binder of mode * typ | Restrict of typ
 type context = entry list
@@ -78,9 +81,13 @@ and infer scope mode ctx = function
   | Var index -> variable scope.state ctx index
   | Recur member -> lookup "unknown recursive member" scope.recursive member
   | Ref (index, member, args) ->
-      let group, older = select scope.imports index in
       let params = List.map (annotation scope) args in
-      lookup "unknown member" (instance scope.state older group params) member
+      let rec resolve offset = function
+        | [] -> scope.linked scope.state offset params
+        | group :: older when offset = 0 -> instance ~linked:scope.linked scope.state older group params
+        | _ :: older -> resolve (offset - 1) older
+      in
+      lookup "unknown member" (resolve index scope.imports) member
   | Lam (ann, body) ->
       let dom = annotation scope ann in
       let cod = infer scope mode (Binder (mode, dom) :: ctx) body in
@@ -122,22 +129,22 @@ and fields_at scope ctx ty tag fields =
   if List.length fields <> List.length types then raise (Error "field count");
   List.iter2 (restricted scope ctx) fields types
 
-and instance state imports group params =
+and instance ?(linked = no_imports) state imports group params =
   if List.length params <> group.arity then raise (Error "group arity");
   let recursive = List.map (fun member -> instantiate state params member.signature) group.members in
-  let scope = { state; params; recursive; imports } in
+  let scope = { state; params; recursive; imports; linked } in
   List.iter2 (fun member ty -> check scope Local [] member.body ty) group.members recursive;
   recursive
 
-let check_program decls library main result =
+let check_program ?(linked = no_imports) decls library main result =
   let state = create decls in
-  let scope = { state; params = []; recursive = []; imports = library } in
+  let scope = { state; params = []; recursive = []; imports = library; linked } in
   let ty = annotation scope result in
   check scope Global [] main ty;
   state, ty
 
-let admit decls library main result =
-  let state, ty = check_program decls library main result in
+let admit ?(linked = no_imports) decls library main result =
+  let state, ty = check_program ~linked decls library main result in
   solve state ty
 
 let admits decls library main result =

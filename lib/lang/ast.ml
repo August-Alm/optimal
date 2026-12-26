@@ -1,10 +1,11 @@
 type ty = Base | Param of string | Arr of ty * ty | Data of string * ty list
+[@@deriving yojson]
 type tag = string option * string
 type data_decl = {
   family : string;
   params : string list;
   constructors : (string * ty list) list;
-}
+} [@@deriving yojson]
 
 type expr =
   | Literal of Primitive.literal
@@ -20,4 +21,5 @@ and arm = tag * string list * expr
 
 type definition = { name : string; signature : ty; body : expr }
 type group = { params : string list; members : definition list }
+type library = { declarations : data_decl list; definitions : group list }
 type program = { decls : data_decl list; groups : group list; result : ty; main : expr }

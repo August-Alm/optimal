@@ -9,7 +9,11 @@
 %nonassoc NO_FIELDS
 %nonassoc LPAREN
 %start <Ast.program> program
+%start <Ast.library> library
 %%
+
+library:
+  | declarations=list(declaration) definitions=list(group) EOF { { declarations; definitions } }
 
 program:
   | decls=list(declaration) rest=definitions
@@ -17,11 +21,12 @@ program:
 
 definitions:
   | DEF MAIN COLON result=ty EQUAL main=body EOF { [], result, main }
-  | DEF name=NAME params=angles(PARAM) COLON signature=ty EQUAL first=body
-    others=list(member) rest=definitions
-    { let groups, result, main = rest in
-      let members = { name; signature; body = first } :: others in
-      { params; members } :: groups, result, main }
+  | first=group rest=definitions
+    { let groups, result, main = rest in first :: groups, result, main }
+
+group:
+  | DEF name=NAME params=angles(PARAM) COLON signature=ty EQUAL first=body others=list(member)
+    { let members = { name; signature; body = first } :: others in { params; members } }
 
 member:
   | AND name=NAME COLON signature=ty EQUAL body=body { { name; signature; body } }

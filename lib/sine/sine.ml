@@ -1,13 +1,16 @@
 type operator =
     Add | Sub | Mul | Div | Rem | Eq | Lt | Swi
+  [@@deriving yojson]
 
 type port =
     Slot of int
   | Era | Con of int | Dup of int * int
   | Num of int | Ref of int | Opr of operator * int
+[@@deriving yojson]
 
 type definition =
   { root : port; slots : port array; redexes : (port * port) list }
+[@@deriving yojson]
 
 type image = definition array
 

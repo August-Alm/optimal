@@ -1,6 +1,6 @@
 open Lang.Ast
 
-type program = {
+type program = Program.t = {
   decls : Types.data_decl list;
   library : Terms.group list;
   main : Terms.expr;
@@ -24,9 +24,9 @@ let arity name expected args =
   if List.length args <> expected then
     fail "%s expects %d arguments, got %d" name expected (List.length args)
 
-let program (source : Lang.Ast.program) =
-  let families = List.mapi (fun number decl -> number, decl) source.decls in
-  distinct "family" (List.map (fun decl -> decl.family) source.decls);
+let resolve imports declarations groups =
+  let families = List.mapi (fun number decl -> number, decl) declarations in
+  distinct "family" (List.map (fun decl -> decl.family) declarations);
   let family name =
     match List.find_opt (fun (_, decl) -> decl.family = name) families with
     | Some entry -> entry
@@ -56,7 +56,7 @@ let program (source : Lang.Ast.program) =
     ) decl.constructors in
     Types.{ arity = List.length decl.params; constructors }
   in
-  let decls = List.map declaration source.decls in
+  let decls = List.map declaration declarations in
   let choose qualifier description matches =
     let candidates =
       match qualifier with None -> families | Some name -> [family name]
@@ -134,6 +134,12 @@ let program (source : Lang.Ast.program) =
     in
     (names, count) :: imports, resolved :: library
   in
-  let imports, library = List.fold_left add_group ([], []) source.groups in
-  let progmain = expression [] [] imports source.main in
-  { decls; library; main = progmain; result = ty [] source.result }
+  let imports, library = List.fold_left add_group (imports, []) groups in
+  decls, library, (fun main result ->
+    { decls; library; main = expression [] [] imports main; result = ty [] result })
+
+let client imports declarations (source : Lang.Ast.program) =
+  let _, _, finish = resolve imports (declarations @ source.decls) source.groups in
+  finish source.main source.result
+
+let program source = client [] [] source

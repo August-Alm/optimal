@@ -1,43 +1,28 @@
-type entry = Main | Member of int * int
+let target owner group = match group with None -> owner | Some offset -> owner + 1 + offset
 
-let executable (program : Desugar.program) : Sine.image =
-  let program = Let_elimination.program program in
-  ignore (Terms.admit program.decls program.library program.main program.result);
+let assemble ~linked ~import ~export (program : Desugar.program) =
+  let program = Let_elimination.program ~linked program in
+  ignore (Terms.admit ~linked program.decls program.library program.main program.result);
   let decls = Array.of_list program.decls in
   let groups = Array.of_list program.library |> Array.map (fun group ->
     Array.of_list group.Terms.members) in
-  let numbers = Hashtbl.create 16 and pending = Queue.create () in
-  let intern entry =
-    match Hashtbl.find_opt numbers entry with
-    | Some number -> number
-    | None ->
-        let number = Hashtbl.length numbers in
-        Hashtbl.add numbers entry number;
-        Queue.add entry pending;
-        number
-  in
   let resolve owner group member =
-    let index =
-      match group with None -> owner | Some offset -> owner + 1 + offset in
-    intern (Member (index, member))
+    let index = target owner group in
+    if index < Array.length groups then Template.Local (index, member)
+    else Template.Export (import (index - Array.length groups) member)
   in
-  let next_label = ref 0 in
-  let fresh_label () =
-    let label = !next_label in
-    if label >= 4096 then
-      raise (Types.Error "SINE image exceeds 4096 duplication sites");
-    incr next_label;
-    label
+  let fetch = function
+    | Template.Local (owner, member) ->
+        Lower.template decls (resolve owner) groups.(owner).(member).body
+    | Export name -> export name
   in
-  ignore (intern Main);
-  let definitions = ref [] in
-  while not (Queue.is_empty pending) do
-    let net = Sine.Net.create ~fresh_label in
-    let definition = match Queue.take pending with
-      | Main -> Lower.definition net decls (resolve (-1)) program.main
-      | Member (owner, member) ->
-          Lower.definition net decls (resolve owner) groups.(owner).(member).body
-    in
-    definitions := definition :: !definitions
-  done;
-  Array.of_list (List.rev !definitions)
+  Link.instances ~resolve:fetch (Lower.template decls (resolve (-1)) program.main) |> Emit.image
+
+let executable program =
+  let missing _ = raise (Types.Error "unknown import") in
+  assemble ~linked:Terms.no_imports ~import:missing ~export:missing program
+
+let client imports source =
+  let program = Desugar.client imports.Imports.names imports.declarations source in
+  assemble ~linked:(Imports.linked imports) ~import:(Imports.name imports)
+    ~export:(Imports.export imports) program

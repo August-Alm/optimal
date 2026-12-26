@@ -1,0 +1,49 @@
+open Artifact
+
+type t = {
+  requires : (string * string) list;
+  declarations : Ast.data_decl list;
+  names : (string list * int) list;
+  schemes : (int array * Scheme.t) array;
+  graphs : (string, Template.t) Hashtbl.t;
+}
+
+let family_names declarations = List.map (fun decl -> decl.Ast.family) declarations
+
+let create (libraries : Artifact.t list) =
+  let requires = List.map (fun (lib : Artifact.t) -> lib.name, fingerprint lib) libraries in
+  Desugar.distinct "library" (List.map fst requires);
+  List.iter (fun (lib : Artifact.t) ->
+    List.iter (fun (name, expected) ->
+      match List.assoc_opt name requires with
+      | None -> Desugar.fail "%s requires library %s" lib.name name
+      | Some actual when actual <> expected -> Desugar.fail "%s requires a different build of %s" lib.name name
+      | Some _ -> ()) lib.requires) libraries;
+  let declarations = List.concat_map (fun (lib : Artifact.t) -> lib.declarations) libraries in
+  let families = family_names declarations in
+  Desugar.distinct "family" families;
+  let graphs = Hashtbl.create 16 in
+  let collect (lib : Artifact.t) =
+    let mapping = Array.map (fun family -> match Desugar.index families family with
+      | Some index -> index
+      | None -> Desugar.fail "missing family %s" family) lib.families in
+    List.map (fun group ->
+      let names = List.map (fun (member : member) ->
+        if Hashtbl.mem graphs member.name then Desugar.fail "duplicate export %s" member.name;
+        Hashtbl.add graphs member.name member.implementation;
+        member.name) group.members in
+      (names, group.scheme.arity), (mapping, group.scheme)) lib.groups
+  in
+  let names, schemes = List.concat_map collect libraries |> List.split in
+  { requires; declarations; names; schemes = Array.of_list schemes; graphs }
+
+let linked imports state index params =
+  if index < 0 || index >= Array.length imports.schemes then raise (Types.Error "unknown group");
+  let mapping, scheme = imports.schemes.(index) in
+  Scheme.instantiate mapping scheme state params
+
+let name imports index member = List.nth (fst (List.nth imports.names index)) member
+
+let export imports name = match Hashtbl.find_opt imports.graphs name with
+  | Some graph -> graph
+  | None -> Desugar.fail "unresolved export %s" name

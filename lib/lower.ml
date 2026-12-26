@@ -90,3 +90,20 @@ let definition net decls resolve expression =
   Net.wire net input Era;
   lower [] expression output;
   Net.finish net root
+
+let template decls target expression =
+  let dependencies = Hashtbl.create 8 and ordered = Queue.create () in
+  let resolve group member =
+    let key = target group member in
+    match Hashtbl.find_opt dependencies key with
+    | Some index -> index
+    | None ->
+        let index = Queue.length ordered in
+        Queue.add key ordered;
+        Hashtbl.add dependencies key index;
+        index
+  in
+  let fans = ref 0 in
+  let fresh_label () = let index = !fans in incr fans; index in
+  let graph = definition (Net.create ~fresh_label) decls resolve expression in
+  Template.{ dependencies = Array.of_seq (Queue.to_seq ordered); fans = !fans; graph }

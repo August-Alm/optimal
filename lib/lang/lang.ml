@@ -1,9 +1,11 @@
 module Ast = Ast
 exception Error = Lexer.Error
 
-let parse_input input =
+let parse_with entry input =
   let buffer = Lexing.from_string "" in
-  try Parser.program (Lexer.supplier input) buffer with
+  try entry (Lexer.supplier input) buffer with
   | Parser.Error -> Lexer.fail buffer.lex_start_p "syntax error"
 
+let parse_input = parse_with Parser.program
 let parse text = parse_input (Sedlexing.Utf8.from_string text)
+let library text = parse_with Parser.library (Sedlexing.Utf8.from_string text)

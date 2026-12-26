@@ -59,9 +59,12 @@ let expression decls expression =
   in
   visit [] expression 0 []
 
-let program (source : Desugar.program) =
-  ignore (check_program source.decls source.library source.main source.result);
-  let rewrite = expression source.decls in
+let group decls group =
+  let rewrite = expression decls in
   let member definition = { definition with body = rewrite definition.body } in
-  let group group = { group with members = List.map member group.members } in
-  { source with main = rewrite source.main; library = List.map group source.library }
+  { group with members = List.map member group.members }
+
+let program ?(linked = no_imports) (source : Program.t) =
+  ignore (check_program ~linked source.decls source.library source.main source.result);
+  { source with main = expression source.decls source.main;
+                library = List.map (group source.decls) source.library }

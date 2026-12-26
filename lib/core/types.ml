@@ -1,4 +1,5 @@
 type ty = Base | Int | Bool | Param of int | Arr of ty * ty | Data of int * ty list
+[@@deriving yojson]
 type data_decl = { arity : int; constructors : ty list list }
 
 module Ranked = struct
@@ -111,7 +112,7 @@ end
 
 module Infer = struct
   type typ = { id : Ranks.var; shape : shape }
-  and shape = Atom | Integer | Boolean | Arrow of typ * typ | Slot of slot
+  and shape = Atom | Integer | Boolean | Rigid of int | Arrow of typ * typ | Slot of slot
   and slot = {
     family : int;
     args : typ list;
@@ -171,6 +172,7 @@ module Infer = struct
       Ranks.equal state.ranks left.id right.id;
       match left.shape, right.shape with
       | Atom, Atom | Integer, Integer | Boolean, Boolean -> ()
+      | Rigid first, Rigid second when first = second -> ()
       | Arrow (dom, cod), Arrow (input, output) ->
           unify state dom input;
           unify state cod output
@@ -278,7 +280,7 @@ module Infer = struct
     let indices = Array.make state.ranks.size (-1) in
     Array.iteri (fun index ty -> indices.(ty.id) <- index) slots;
     let rec resolve ty = match ty.shape with
-      | Atom -> Ranked.Base ranks.(ty.id)
+      | Atom | Rigid _ -> Ranked.Base ranks.(ty.id)
       | Integer -> Ranked.Int ranks.(ty.id)
       | Boolean -> Ranked.Bool ranks.(ty.id)
       | Arrow (dom, cod) ->
