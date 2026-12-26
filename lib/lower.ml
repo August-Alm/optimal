@@ -18,7 +18,7 @@ let apply net fn arg target =
 
 let rec abstract net count env body =
   if count = 0 then body env
-  else lambda net (fun variable -> abstract net (count - 1) (variable :: env) body)
+  else lambda net (fun v -> abstract net (count - 1) (v :: env) body)
 
 let construct net count tag fields =
   abstract net count [] (fun handlers ->
@@ -69,10 +69,10 @@ let definition net decls resolve expression =
     | Terms.Var index -> List.nth env index target
     | Recur member -> reference None member
     | Ref (group, member, _) -> reference (Some group) member
-    | Lam (_, body) -> lambda net (fun variable -> lower (variable :: env) body) target
+    | Lam (_, body) -> lambda net (fun v -> lower (v :: env) body) target
     | App (fn, arg) -> apply net (emit fn) (emit arg) target
     | Bind (_, value, body) ->
-        let fn = lambda net (fun variable -> lower (variable :: env) body) in
+        let fn = lambda net (fun v -> lower (v :: env) body) in
         apply net fn (emit value) target
     | Con (family, _, tag, fields) ->
         let count = List.length decls.(family).Types.constructors in
@@ -81,7 +81,7 @@ let definition net decls resolve expression =
         List.fold_left (apply net) ctor (List.map emit fields) target
     | CasesOnData (scrutinee, _, branches, family) ->
         let arm fields branch =
-          abstract net (List.length fields) env (fun locals -> lower locals branch)
+          abstract net (List.length fields) env (fun locs -> lower locs branch)
         in
         let arms = List.map2 arm decls.(family).Types.constructors branches in
         List.fold_left (apply net) (emit scrutinee) arms target

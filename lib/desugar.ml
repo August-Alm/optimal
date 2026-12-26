@@ -9,7 +9,8 @@ type program = {
 
 exception Error of string
 
-let fail format = Printf.ksprintf (fun message -> raise (Error message)) format
+let fail format =
+  Printf.ksprintf (fun message -> raise (Error message)) format
 
 let distinct kind names =
   let seen = Hashtbl.create 8 in
@@ -39,8 +40,8 @@ let program (source : Lang.Ast.program) =
         if name = "int" then Types.Int else Types.Bool
     | Param name ->
         (match index params name with
-         | Some position -> Types.Param position
-         | None -> fail "unbound parameter %s" name)
+        | Some position -> Types.Param position
+        | None -> fail "unbound parameter %s" name)
     | Arr (dom, cod) -> Types.Arr (ty params dom, ty params cod)
     | Data (name, args) ->
         let number, decl = family name in
@@ -50,12 +51,16 @@ let program (source : Lang.Ast.program) =
   let declaration decl =
     distinct "constructor" (List.map fst decl.constructors);
     distinct "parameter" decl.params;
-    let constructors = List.map (fun (_, fields) -> List.map (ty decl.params) fields) decl.constructors in
+    let constructors = List.map (fun (_, fields) ->
+      List.map (ty decl.params) fields
+    ) decl.constructors in
     Types.{ arity = List.length decl.params; constructors }
   in
   let decls = List.map declaration source.decls in
   let choose qualifier description matches =
-    let candidates = match qualifier with None -> families | Some name -> [family name] in
+    let candidates =
+      match qualifier with None -> families | Some name -> [family name]
+    in
     match List.filter (fun (_, decl) -> matches decl) candidates with
     | [entry] -> entry
     | [] -> fail "no family matches %s" description
@@ -76,21 +81,24 @@ let program (source : Lang.Ast.program) =
       | Literal literal ->
           (match literal with Int value -> Primitive.check value | Bool _ -> ());
           Terms.Literal literal
-      | Binary (op, left, right) -> Terms.Binary (op, expr locals left, expr locals right)
-      | If (condition, yes, no) -> Terms.If (expr locals condition, expr locals yes, expr locals no)
+      | Binary (op, left, right) ->
+          Terms.Binary (op, expr locals left, expr locals right)
+      | If (condition, yes, no) ->
+          Terms.If (expr locals condition, expr locals yes, expr locals no)
       | Name (name, args) ->
           (match index locals name with
-           | Some position -> arity name 0 args; Terms.Var position
-           | None ->
-               match index recursive name with
-               | Some member -> arity name 0 args; Terms.Recur member
-               | None -> reference name args 0 imports)
+          | Some position -> arity name 0 args; Terms.Var position
+          | None ->
+              match index recursive name with
+              | Some member -> arity name 0 args; Terms.Recur member
+              | None -> reference name args 0 imports)
       | Lam (name, dom, body) -> Terms.Lam (annotation dom, expr (name :: locals) body)
       | App (fn, arg) -> Terms.App (expr locals fn, expr locals arg)
       | Bind (name, ann, value, body) ->
           Terms.Bind (annotation ann, expr locals value, expr (name :: locals) body)
       | Con ((qualifier, tag), args, fields) ->
-          let number, decl = choose qualifier tag (fun decl -> List.mem_assoc tag decl.constructors) in
+          let number, decl =
+            choose qualifier tag (fun decl -> List.mem_assoc tag decl.constructors) in
           arity decl.family (List.length decl.params) args;
           let position = Option.get (index (List.map fst decl.constructors) tag) in
           arity tag (List.length (List.assoc tag decl.constructors)) fields;
@@ -121,8 +129,11 @@ let program (source : Lang.Ast.program) =
       { signature = ty group.params member.signature; body = body member.body }
     in
     let count = List.length group.params in
-    let resolved : Terms.group = { arity = count; members = List.map definition group.members } in
+    let resolved : Terms.group =
+      { arity = count; members = List.map definition group.members }
+    in
     (names, count) :: imports, resolved :: library
   in
   let imports, library = List.fold_left add_group ([], []) source.groups in
-  { decls; library; main = expression [] [] imports source.main; result = ty [] source.result }
+  let progmain = expression [] [] imports source.main in
+  { decls; library; main = progmain; result = ty [] source.result }

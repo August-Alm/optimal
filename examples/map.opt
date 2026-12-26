@@ -51,15 +51,15 @@ def last_or<'a>: 'a -> list<'a> -> 'a =
     | Cons (x, xs1) -> last_or x xs1
 
 def increase: day -> day =
- fun (d: day) ->
-   match d: day with
-   | Monday -> Tuesday
-   | Tuesday -> Wednesday
-   | Wednesday -> Thursday
-   | Thursday -> Friday
-   | Friday -> Saturday
-   | Saturday -> Sunday
-   | Sunday -> Monday
+  fun (d: day) ->
+    match d: day with
+    | Monday -> Tuesday
+    | Tuesday -> Wednesday
+    | Wednesday -> Thursday
+    | Thursday -> Friday
+    | Friday -> Saturday
+    | Saturday -> Sunday
+    | Sunday -> Monday
 
 def to_int: day -> int =
   fun (d: day) ->

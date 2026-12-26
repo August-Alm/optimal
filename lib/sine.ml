@@ -1,11 +1,20 @@
-type operator = Add | Sub | Mul | Div | Rem | Eq | Lt | Swi
-type port = Slot of int | Era | Num of int | Ref of int | Con of int | Dup of int * int
-          | Opr of operator * int
-type definition = { root : port; slots : port array; redexes : (port * port) list }
+type operator =
+    Add | Sub | Mul | Div | Rem | Eq | Lt | Swi
+
+type port =
+    Slot of int
+  | Era | Con of int | Dup of int * int
+  | Num of int | Ref of int | Opr of operator * int
+
+type definition =
+  { root : port; slots : port array; redexes : (port * port) list }
+
 type image = definition array
 
 let encode port =
-  let pack value shift tag = Int64.(logor (shift_left (of_int value) shift) tag) in
+  let pack value shift tag =
+    Int64.(logor (shift_left (of_int value) shift) tag)
+  in
   match port with
   | Slot index -> pack index 16 0L
   | Era -> 1L
@@ -18,7 +27,8 @@ let encode port =
       pack node 17 (Int64.of_int ((code lsl 4) lor 10))
   | Ref number -> pack number 4 5L
   | Con node -> pack node 17 8L
-  | Dup (label, node) -> pack node 17 (Int64.of_int ((label lsl 4) lor 9))
+  | Dup (label, node) ->
+      pack node 17 (Int64.of_int ((label lsl 4) lor 9))
 
 let write channel (image : image) =
   let buffer = Bytes.create 8 in
@@ -35,15 +45,25 @@ let write channel (image : image) =
     count (List.length definition.redexes);
     port definition.root;
     Array.iter port definition.slots;
-    List.iter (fun (left, right) -> port left; port right) definition.redexes) image
+    List.iter (fun (left, right) ->
+      port left; port right
+    ) definition.redexes
+  ) image
 
-let save filename image = Out_channel.with_open_bin filename (fun channel -> write channel image)
+let save filename image =
+  Out_channel.with_open_bin filename (fun ch -> write ch image)
 
 module Net = struct
-  type t = { fresh_label : unit -> int; mutable nodes : int; mutable wires : (int * port) list;
-             mutable pairs : (port * port) list }
 
-  let create ~fresh_label = { fresh_label; nodes = 0; wires = []; pairs = [] }
+  type t = {
+    fresh_label : unit -> int;
+    mutable nodes : int;
+    mutable wires : (int * port) list;
+    mutable pairs : (port * port) list
+  }
+
+  let create ~fresh_label =
+    { fresh_label; nodes = 0; wires = []; pairs = [] }
 
   let wire net left right =
     let connect index port = net.wires <- (index, port) :: net.wires in
@@ -74,9 +94,11 @@ module Net = struct
     let slots = Array.make (2 * net.nodes) Era in
     let filled = Array.make (Array.length slots) false in
     List.iter (fun (index, port) ->
-      if filled.(index) then invalid_arg "Sine: slot connected twice";
+      if filled.(index) then
+        invalid_arg "Sine: slot connected twice";
       filled.(index) <- true;
       slots.(index) <- port) net.wires;
-    if not (Array.for_all Fun.id filled) then invalid_arg "Sine: unconnected slot";
+    if not (Array.for_all Fun.id filled) then
+      invalid_arg "Sine: unconnected slot";
     { root; slots; redexes = List.rev net.pairs }
 end

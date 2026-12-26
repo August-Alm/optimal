@@ -39,12 +39,15 @@ let expression decls expression =
         fun depth env -> If (condition depth env, yes depth env, no depth env)
     | Con (family, args, tag, fields) ->
         let fields = List.map (visit counts) fields in
-        fun depth env -> Con (family, args, tag, List.map (fun field -> field depth env) fields)
+        fun depth env ->
+          Con (family, args, tag, List.map (fun field -> field depth env) fields)
     | CasesOnData (scrutinee, result, branches, family) ->
         let scrutinee = visit counts scrutinee in
         let rows = (Types.lookup "unknown family" decls family).Types.constructors in
         let arm fields branch =
-          let branch = visit (List.fold_left (fun acc _ -> ref 0 :: acc) counts fields) branch in
+          let branch =
+            visit (List.fold_left (fun acc _ -> ref 0 :: acc) counts fields) branch
+          in
           fun depth env ->
             let depth, env = List.fold_left (fun (level, acc) _ ->
               level + 1, Bound level :: acc) (depth, env) fields in

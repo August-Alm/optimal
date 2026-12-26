@@ -17,13 +17,15 @@ let executable (program : Desugar.program) : Sine.image =
         number
   in
   let resolve owner group member =
-    let index = match group with None -> owner | Some offset -> owner + 1 + offset in
+    let index =
+      match group with None -> owner | Some offset -> owner + 1 + offset in
     intern (Member (index, member))
   in
   let next_label = ref 0 in
   let fresh_label () =
     let label = !next_label in
-    if label >= 4096 then raise (Types.Error "SINE image exceeds 4096 duplication sites");
+    if label >= 4096 then
+      raise (Types.Error "SINE image exceeds 4096 duplication sites");
     incr next_label;
     label
   in
