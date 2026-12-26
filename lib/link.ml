@@ -1,5 +1,21 @@
-let instances ~resolve main =
+exception Fan_budget
+
+let build ~specialize ~resolve main =
   let numbers = Hashtbl.create 16 and pending = Queue.create () in
+  let templates = Hashtbl.create 16 and candidates = Hashtbl.create 16 in
+  let cached table make key = match Hashtbl.find_opt table key with
+    | Some value -> value
+    | None -> let value = make key in Hashtbl.add table key value; value in
+  let fetch = cached templates resolve in
+  let parameters = cached candidates (fun key -> Specialize.parameters key (fetch key)) in
+  let selected = Hashtbl.create 16 in
+  let choose key actual =
+    let args = List.filter_map (fun param -> match actual param.Specialize.position with
+      | Some arg when (fetch arg).Template.parameters <> [] -> Some (param, arg)
+      | _ -> None) (parameters key) in
+    if args = [] || Hashtbl.mem selected (key, args) then args
+    else if Hashtbl.length selected >= 64 then []
+    else (Hashtbl.add selected (key, args) (); args) in
   let next_fan = ref 0 in
   let intern target = match Hashtbl.find_opt numbers target with
     | Some index -> index
@@ -9,15 +25,25 @@ let instances ~resolve main =
         Queue.add target pending;
         index
   in
-  let place (template : Template.t) =
+  let place owner args (template : Template.t) =
+    let graph, fans, dependencies = if specialize then
+      Specialize.instantiate ~choose ~owner args template
+    else template.graph, template.fans, Array.map (fun key -> key, []) template.dependencies in
     let fan_base = !next_fan in
-    if template.fans < 0 || template.fans > 4096 - fan_base then
-      raise (Types.Error "SINE image exceeds 4096 duplication sites");
-    next_fan := fan_base + template.fans;
-    Instance.{ graph = template.graph; references = Array.map intern template.dependencies; fan_base }
+    if fans < 0 || fans > 4096 - fan_base then begin
+      if specialize then raise Fan_budget;
+      raise (Types.Error "SINE image exceeds 4096 duplication sites")
+    end;
+    next_fan := fan_base + fans;
+    Instance.{ graph; references = Array.map intern dependencies; fan_base }
   in
-  let definitions = ref [place main] in
+  let definitions = ref [place None [] main] in
   while not (Queue.is_empty pending) do
-    definitions := place (resolve (Queue.take pending)) :: !definitions
+    let key, args = Queue.take pending in
+    definitions := place (Some key) args (fetch key) :: !definitions
   done;
   Array.of_list (List.rev !definitions)
+
+let instances ~resolve main =
+  try build ~specialize:true ~resolve main with
+  | Fan_budget -> build ~specialize:false ~resolve main

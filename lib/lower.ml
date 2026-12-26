@@ -106,4 +106,8 @@ let template decls target expression =
   let fans = ref 0 in
   let fresh_label () = let index = !fans in incr fans; index in
   let graph = definition (Net.create ~fresh_label) decls resolve expression in
-  Template.{ dependencies = Array.of_seq (Queue.to_seq ordered); fans = !fans; graph }
+  let rec parameters = function
+    | Terms.Lam (domain, body) -> (match domain with Types.Arr _ -> true | _ -> false) :: parameters body
+    | _ -> [] in
+  Template.{ dependencies = Array.of_seq (Queue.to_seq ordered); parameters = parameters expression;
+             fans = !fans; graph }

@@ -90,11 +90,11 @@ functor. A library can export signatures and functors: omit `main` above,
 compile as `ops.olib` from `ops.opt`, then use `import Ops` and
 `module AddTwo = Ops.Twice(Ops.Inc)` in another file. Application relocates
 compiled references and checks the argument's rank constraints. Same-group
-recursion remains monomorphic. Rebuild older artifacts for format v2.
+recursion remains monomorphic. Rebuild older artifacts for format v3.
 
 The versioned JSON artifact contains named data declarations, dependency
 fingerprints, signatures, one symbolic rank scheme per group, and graph
-templates with local fan labels and symbolic reference tables. It contains
+templates with leading parameter kinds, local fan labels and symbolic reference tables. It contains
 no expression bodies. Fan paths are represented by the graph wiring itself.
 The checksum detects accidental changes; it does not authenticate code. Use
 only trusted artifacts and images.
@@ -116,7 +116,23 @@ transform between them:
 | `Emit` | Relocated instances to a `sine` image |
 
 Each imported use gets fresh rank variables and layout rows. The client solves
-the combined constraints, but never rechecks or lowers imported bodies. The
-linker shares one erased code template per reachable definition, not one
-per type instance. SINE still assigns fresh fan identities at expansion.
-No static argument specialization is applied.
+the combined constraints, but never rechecks or lowers imported bodies.
+SINE still assigns fresh fan identities at expansion.
+
+## Static arguments
+
+After rank checking, the linker specializes direct recursive calls such as
+`map<day, day> increase ds`. It checks the compiled wiring: a function
+parameter must be forwarded unchanged at the same position on every self-call
+and otherwise used only as a function. Its actual argument must be a direct
+reference to a definition with a leading lambda. Captured closures, shared
+arguments reached through a fan, and changing parameters stay dynamic.
+
+The linker removes the static binder, its fan tree and the corresponding
+applications, and wires the callback's named reference into each use. This
+shares code, not a single runtime evaluation of the callback. Calls with the
+same callee, positions and callback targets reuse one graph instance across
+erased types. Distinct callbacks can produce distinct instances, including
+when the callee and callback come from separate libraries. The linker creates
+at most 64 specialized variants per image and retries without specialization
+if the image runs out of static fan labels.
