@@ -1,6 +1,6 @@
 let target owner group = match group with None -> owner | Some offset -> owner + 1 + offset
 
-let assemble ~linked ~import ~export (program : Desugar.program) =
+let assemble ~stage ~linked ~import ~export (program : Desugar.program) =
   let program = Let_elimination.program ~linked program in
   ignore (Terms.admit ~linked program.decls program.library program.main program.result);
   let decls = Array.of_list program.decls in
@@ -16,16 +16,17 @@ let assemble ~linked ~import ~export (program : Desugar.program) =
         Lower.template decls (resolve owner) groups.(owner).(member).body
     | Export name -> export name
   in
-  Link.instances ~resolve:fetch (Lower.template decls (resolve (-1)) program.main) |> Emit.image
+  Link.instances ~resolve:fetch (Lower.template decls (resolve (-1)) program.main)
+  |> Fold.image stage
 
-let executable program =
+let executable ?(stage = Fold.Full) program =
   let missing _ = raise (Types.Error "unknown import") in
-  assemble ~linked:Terms.no_imports ~import:missing ~export:missing program
+  assemble ~stage ~linked:Terms.no_imports ~import:missing ~export:missing program
 
-let client imports (source : Ast.program) =
+let client ?(stage = Fold.Full) imports (source : Ast.program) =
   let unit_, scope, selected = Package.build "$client" imports source.items in
   let imports = Imports.create (unit_ :: selected.libraries) in
   let _, _, _, finish = Desugar.resolve imports.names imports.declarations [] in
   let program = finish (Names.expression scope source.main) (Names.ty scope source.result) in
-  assemble ~linked:(Imports.linked imports) ~import:(Imports.name imports)
+  assemble ~stage ~linked:(Imports.linked imports) ~import:(Imports.name imports)
     ~export:(Imports.export imports) program

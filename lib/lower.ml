@@ -109,5 +109,10 @@ let template decls target expression =
   let rec parameters = function
     | Terms.Lam (domain, body) -> (match domain with Types.Arr _ -> true | _ -> false) :: parameters body
     | _ -> [] in
+  let rec dispatch = function
+    | Terms.Lam (_, body) -> dispatch body
+    | CasesOnData (Var 0, _, _, family) -> List.map List.length decls.(family).Types.constructors
+    | _ -> [] in
   Template.{ dependencies = Array.of_seq (Queue.to_seq ordered); parameters = parameters expression;
+             dispatch = dispatch expression;
              fans = !fans; graph }

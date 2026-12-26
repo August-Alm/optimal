@@ -90,16 +90,40 @@ functor. A library can export signatures and functors: omit `main` above,
 compile as `ops.olib` from `ops.opt`, then use `import Ops` and
 `module AddTwo = Ops.Twice(Ops.Inc)` in another file. Application relocates
 compiled references and checks the argument's rank constraints. Same-group
-recursion remains monomorphic. Rebuild older artifacts for format v3.
+recursion remains monomorphic. Rebuild older artifacts for format v4.
 
 The versioned JSON artifact contains named data declarations, dependency
 fingerprints, signatures, one symbolic rank scheme per group, and graph
-templates with leading parameter kinds, local fan labels and symbolic reference tables. It contains
+templates with leading parameter kinds, Scott handler field counts, local
+fan labels and symbolic reference tables. It contains
 no expression bodies. Fan paths are represented by the graph wiring itself.
 The checksum detects accidental changes; it does not authenticate code. Use
 only trusted artifacts and images.
 
 ## Compiler stages
+
+```mermaid
+flowchart TD
+	Source[Optimal source] --> Parse[Parse and elaborate modules]
+	Parse --> Core[Desugar to core terms]
+	Core --> Check[Type checking, let elimination and rank analysis]
+	Check --> Lower[Lower to SINE graph templates]
+	Lower --> Package[Package library]
+	Package --> Library[(.olib: interface, schemes and templates)]
+	Library -->|Imported interfaces| Parse
+	Library -->|Rank constraints| Check
+	Library -->|Compiled templates| Link
+	Lower -->|Executable entry point| Link[Link and specialize static arguments]
+	Link --> Emit[Relocate references and fan labels]
+	Emit --> Local[Reduce local interactions]
+	Local --> Inline[Expand small acyclic definitions]
+	Inline --> Fans[Commute fans within budget]
+	Fans --> Unfold[Unfold recursion with known inputs]
+	Unfold --> Fuse[Fuse recurring producer-consumer pairs]
+	Fuse --> Compact[Prune and renumber the residual graph]
+	Compact --> Image[(.sine image)]
+	Image --> Runtime[Demand-driven SINE runtime]
+```
 
 The directories under `lib` own the representations. The top-level modules
 transform between them:
@@ -114,6 +138,7 @@ transform between them:
 | `Compile` | Client source and `linker` imports to an admitted graph entry point |
 | `Link` | Reachable templates to `instances` with reference and fan relocations |
 | `Emit` | Relocated instances to a `sine` image |
+| `Fold` | Linked image to a reduced, compacted `sine` image |
 
 Each imported use gets fresh rank variables and layout rows. The client solves
 the combined constraints, but never rechecks or lowers imported bodies.
@@ -136,3 +161,49 @@ erased types. Distinct callbacks can produce distinct instances, including
 when the callee and callback come from separate libraries. The linker creates
 at most 64 specialized variants per image and retries without specialization
 if the image runs out of static fan labels.
+
+## Static folding
+
+Executable builds reduce the linked graph after rank checking, specialization
+and relocation. Library builds retain the original templates, so the linker
+can still recognize callbacks. `--fold` selects a cumulative stage:
+
+| Mode | Additional work |
+| --- | --- |
+| `off` | No folding; static argument specialization still runs |
+| `local` | Contract constructor pairs, propagate erasure and literals, evaluate known switches and primitive operations, and prune unreachable definitions |
+| `inline` | Expand small definitions with acyclic dependency closures and reduce again |
+| `fans` | Commute fans through constructors, operators and distinct fans, and annihilate matching descendants |
+| `unfold` | Unfold recursive calls when a literal argument lets reduction select a branch |
+| `full` (default) | Fuse directly connected recursive producers and consumers into residual loops |
+
+```sh
+opam exec -- dune exec optimal -- --fold local examples/map.opt
+```
+
+Reduction includes active pairs under binders, without running the program.
+Inlining accepts bodies of at most 16 nodes and spends at most 48 copied
+nodes per caller. Fan commutation is limited to 32 steps per definition or
+less for small graphs. A result growing by more than eight nodes in that
+stage is discarded. If copying exceeds the image's fan-label budget, the
+compiler falls back to an earlier stage.
+
+Unfolding tries one recursive call at a time. It can reduce `repeat f 3`
+under a lambda even when `f` is unknown. Each caller has a budget of 32
+steps and 512 copied nodes, with at most 64 additional residual nodes.
+Unknown branches and unproductive calls stay in the image.
+
+Fusion recognizes a producer that matches its last argument or returns
+an `if` result, feeding the last argument of a Scott consumer. It moves the
+consumer into each producer branch, keeping the other arguments dynamic.
+When the same producer-consumer pair recurs, the linker redirects it to a
+new loop shared by all matching call sites. It can repeat this process for
+a chain such as `last_or z (map f (map g xs))` after callback specialization.
+A fan between the traversals prevents fusion. The pass considers at most
+64 distinct pairs, requires direct self-recursion, and rejects a fused body
+larger than the two input bodies together. This is a bounded graph rewrite,
+not general evaluation of arbitrary recursion.
+
+Rebuild the runtime with `make -C SINE sine` before running full-fold images.
+Descendants of a fan can now share a label within a definition. Older runners
+assign them unrelated identities and can give incorrect results.

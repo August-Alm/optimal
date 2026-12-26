@@ -4,11 +4,16 @@ let usage = "optimal [--library NAME] [-l LIBRARY]... SOURCE [OUTPUT]"
 
 let arguments () =
 	let name = ref None and libraries = ref [] and files = ref [] in
+	let stage = ref Fold.Full in
 	let library value =
 		if Option.is_some !name then raise (Arg.Bad "multiple library names");
 		name := Some value
 	in
 	Arg.parse [
+		"--fold", Arg.Symbol (["off"; "local"; "inline"; "fans"; "unfold"; "full"], (function
+			| "off" -> stage := Fold.Off | "local" -> stage := Fold.Local
+			| "fans" -> stage := Fold.Fans | "unfold" -> stage := Fold.Unfold
+			| "inline" -> stage := Fold.Inline | _ -> stage := Fold.Full)), "Set executable graph reduction stage";
 		"--library", Arg.String library, "NAME compile a library instead of an executable";
 		"-l", Arg.String (fun path -> libraries := path :: !libraries), "FILE link a compiled library"
 	] (fun path -> files := path :: !files) usage;
@@ -24,7 +29,7 @@ let arguments () =
 			Some (Filename.remove_extension (Filename.basename source))
 		| name -> name
 	in
-	name, List.rev !libraries, source, output
+	name, List.rev !libraries, source, output, !stage
 
 let imports source files items =
 	let loaded = ref (List.map (fun file -> file, Artifact.load file) files) in
@@ -53,7 +58,7 @@ let imports source files items =
 	Imports.create (List.map snd !loaded)
 
 let () =
-	let name, libraries, source, output = arguments () in
+	let name, libraries, source, output, stage = arguments () in
 	try
 		let text = In_channel.with_open_bin source In_channel.input_all in
 		match name with
@@ -62,7 +67,7 @@ let () =
 			Artifact.save output (Package.library ~name (imports source libraries items) items)
 		| None ->
 			let program = Lang.parse text in
-			Sine.save output (Compile.client (imports source libraries program.items) program)
+						Sine.save output (Compile.client ~stage (imports source libraries program.items) program)
 	with
 	| Lang.Error (position, message) ->
 			Printf.eprintf "%s:%d:%d: %s\n" source position.pos_lnum

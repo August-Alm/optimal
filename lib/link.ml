@@ -35,7 +35,9 @@ let build ~specialize ~resolve main =
       raise (Types.Error "SINE image exceeds 4096 duplication sites")
     end;
     next_fan := fan_base + fans;
-    Instance.{ graph; references = Array.map intern dependencies; fan_base }
+    Instance.{ graph; references = Array.map intern dependencies; fan_base;
+           arity = List.length template.parameters - List.length args;
+           dispatch = template.dispatch }
   in
   let definitions = ref [place None [] main] in
   while not (Queue.is_empty pending) do
