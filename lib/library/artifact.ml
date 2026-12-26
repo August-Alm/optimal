@@ -5,13 +5,14 @@ type group = { scheme : Scheme.t; members : member list } [@@deriving yojson]
 
 type t = {
   name : string;
+  interface : Interface.t;
   requires : (string * string) list;
   declarations : Ast.data_decl list;
   families : string array;
   groups : group list;
 } [@@deriving yojson]
 
-let version = "optimal-library-v1"
+let version = "optimal-library-v2"
 
 let fingerprint library =
   to_yojson library |> Yojson.Safe.to_string |> Digest.string |> Digest.to_hex

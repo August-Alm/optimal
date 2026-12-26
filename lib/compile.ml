@@ -22,7 +22,10 @@ let executable program =
   let missing _ = raise (Types.Error "unknown import") in
   assemble ~linked:Terms.no_imports ~import:missing ~export:missing program
 
-let client imports source =
-  let program = Desugar.client imports.Imports.names imports.declarations source in
+let client imports (source : Ast.program) =
+  let unit_, scope, selected = Package.build "$client" imports source.items in
+  let imports = Imports.create (unit_ :: selected.libraries) in
+  let _, _, _, finish = Desugar.resolve imports.names imports.declarations [] in
+  let program = finish (Names.expression scope source.main) (Names.ty scope source.result) in
   assemble ~linked:(Imports.linked imports) ~import:(Imports.name imports)
     ~export:(Imports.export imports) program

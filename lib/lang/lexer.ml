@@ -6,8 +6,12 @@ let fail pos message = raise (Error (pos, message))
 let lower = [%sedlex.regexp? 'a'..'z' | '_']
 let name = [%sedlex.regexp? lower, Star (lower | '0'..'9')]
 let tag = [%sedlex.regexp? 'A'..'Z', Star (lower | 'A'..'Z' | '0'..'9')]
+let path = [%sedlex.regexp? tag, Star ('.', tag)]
 
 let keyword = function
+  | "import" -> IMPORT | "open" -> OPEN | "module" -> MODULE
+  | "signature" -> SIGNATURE | "sig" -> SIG | "struct" -> STRUCT
+  | "end" -> END | "functor" -> FUNCTOR | "val" -> VAL
   | "type" -> TYPE | "of" -> OF | "def" -> DEF | "and" -> AND
   | "main" -> MAIN | "base" -> BASE | "fun" -> FUN | "let" -> LET
   | "match" -> MATCH | "with" -> WITH
@@ -24,11 +28,13 @@ let rec token input = match%sedlex input with
   | name -> keyword (Sedlexing.Utf8.lexeme input)
   | '\'', name -> PARAM (Sedlexing.Utf8.lexeme input)
   | tag -> TAG (Sedlexing.Utf8.lexeme input)
-  | name, '.', tag ->
+  | path, '.', name -> QNAME (Sedlexing.Utf8.lexeme input)
+  | path, '.', tag -> PATH (Sedlexing.Utf8.lexeme input)
+  | Opt (path, '.'), name, '.', tag ->
       let text = Sedlexing.Utf8.lexeme input in
-      let dot = String.index text '.' in
+      let dot = String.rindex text '.' in
       QUALIFIED (String.sub text 0 dot, String.sub text (dot + 1) (String.length text - dot - 1))
-  | "->" -> ARROW
+  | "->" -> ARROW | "=>" -> FAT_ARROW
   | '+' -> PLUS | '-' -> MINUS | '/' -> SLASH | '%' -> PERCENT
   | "<=" -> LE | ">=" -> GE | "<>" | "!=" -> NE | "==" -> EQUAL_EQUAL
   | '=' -> EQUAL | ':' -> COLON | '*' -> STAR | ',' -> COMMA
@@ -38,12 +44,12 @@ let rec token input = match%sedlex input with
   | _ -> fail (fst (Sedlexing.lexing_positions input)) "unexpected character"
 
 let gap = [%sedlex.regexp? Star (' ' | '\t')]
-let type_head = [%sedlex.regexp? gap, Star ('(', gap), Opt '\'', name, gap]
+let type_head = [%sedlex.regexp? gap, Star ('(', gap), Opt '\'', Opt (path, '.'), name, gap]
 
 let starts_arguments input =
   let found = match%sedlex input with
     | type_head, Star (')', gap), ('>' | '<' | ',' | "->"),
-      Star (name | '\'' | ' ' | '\t' | '(' | ')' | ',' | '<' | "->"), '>' -> true
+      Star (name | tag | '.' | '\'' | ' ' | '\t' | '(' | ')' | ',' | '<' | "->"), '>' -> true
     | type_head, Star (')', gap), '>' -> true
     | _ -> false
   in
@@ -69,6 +75,9 @@ let supplier input =
     in
     let top () = fst (Stack.top levels) in
     let fresh_line = !previous <> Some first.pos_lnum in
+    let declaration = match next with
+      | TYPE | DEF | AND | IMPORT | OPEN | MODULE | SIGNATURE | VAL | END -> true
+      | _ -> false in
     if next = EOF then begin
       while Stack.length levels > 1 do close () done
     end else begin
@@ -84,19 +93,18 @@ let supplier input =
           while Stack.length levels > 1 && column < top () do close () done;
           if column <> top () then fail first "dedent does not align with an enclosing block";
           while next <> BAR && snd (Stack.top levels) = AlignedArms do close () done;
-          if Stack.length levels > 1 && next <> ELSE && next <> THEN then emit NEWLINE
+          if Stack.length levels > 1 && not declaration && next <> ELSE && next <> THEN then emit NEWLINE
         end
       end else if next = LET then Stack.push (column, InlineLet) levels;
       (match next with
-       | TYPE | DEF | AND when not fresh_line || Stack.length levels <> 1 ->
-           fail first "expected an aligned top-level declaration"
-      | _ when fresh_line && Stack.length levels = 1 && next <> TYPE && next <> DEF && next <> AND
+         | _ when declaration && not fresh_line && next <> END -> fail first "expected an aligned declaration"
+         | _ when fresh_line && Stack.length levels = 1 && not declaration
           && next <> ELSE && next <> THEN ->
            fail first "expected an indented block"
        | _ -> ())
     end;
     after_with := next = WITH;
-    accepts_args := (match next with NAME _ | TAG _ | QUALIFIED _ -> true | _ -> false);
+    accepts_args := (match next with NAME _ | QNAME _ | TAG _ | PATH _ | QUALIFIED _ -> true | _ -> false);
     previous := Some last.pos_lnum;
     Queue.add (next, first, last) pending
   in

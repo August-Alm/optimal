@@ -19,16 +19,50 @@ let arguments () =
 				source, base ^ (if Option.is_some !name then ".olib" else ".sine")
 		| _ -> prerr_endline usage; exit 2
 	in
-	!name, List.rev !libraries, source, output
+	let name = match !name with
+		| None when Filename.check_suffix output ".olib" ->
+			Some (Filename.remove_extension (Filename.basename source))
+		| name -> name
+	in
+	name, List.rev !libraries, source, output
+
+let imports source files items =
+	let loaded = ref (List.map (fun file -> file, Artifact.load file) files) in
+	let rec require from name =
+		if not (List.exists (fun (_, (lib : Artifact.t)) -> lib.name = name) !loaded) then begin
+			let file = Filename.concat (Filename.dirname from) (String.uncapitalize_ascii name ^ ".olib") in
+			let lib = Artifact.load file in
+			if lib.name <> name then Desugar.fail "%s contains %s, expected %s" file lib.name name;
+			loaded := (file, lib) :: !loaded;
+			dependencies (file, lib)
+		end
+	and dependencies (file, (lib : Artifact.t)) =
+		List.iter (fun (name, _) -> require file name) lib.requires
+	in
+	let rec visit = function
+		| Ast.Import name -> require source name
+		| Module (_, expr) -> visit_module expr
+		| _ -> ()
+	and visit_module = function
+		| Ast.Structure items -> List.iter visit items
+		| Functor (_, _, expr) | Seal (expr, _) | Apply (expr, _) -> visit_module expr
+		| Path _ -> ()
+	in
+	List.iter dependencies !loaded;
+	List.iter visit items;
+	Imports.create (List.map snd !loaded)
 
 let () =
 	let name, libraries, source, output = arguments () in
 	try
-		let imports = Imports.create (List.map Artifact.load libraries) in
 		let text = In_channel.with_open_bin source In_channel.input_all in
 		match name with
-		| Some name -> Artifact.save output (Package.library ~name imports (Lang.library text))
-		| None -> Sine.save output (Compile.client imports (Lang.parse text))
+		| Some name ->
+			let items = Lang.library text in
+			Artifact.save output (Package.library ~name (imports source libraries items) items)
+		| None ->
+			let program = Lang.parse text in
+			Sine.save output (Compile.client (imports source libraries program.items) program)
 	with
 	| Lang.Error (position, message) ->
 			Printf.eprintf "%s:%d:%d: %s\n" source position.pos_lnum

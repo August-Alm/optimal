@@ -1,6 +1,7 @@
 open Artifact
 
 type t = {
+  libraries : Artifact.t list;
   requires : (string * string) list;
   declarations : Ast.data_decl list;
   names : (string list * int) list;
@@ -35,7 +36,7 @@ let create (libraries : Artifact.t list) =
       (names, group.scheme.arity), (mapping, group.scheme)) lib.groups
   in
   let names, schemes = List.concat_map collect libraries |> List.split in
-  { requires; declarations; names; schemes = Array.of_list schemes; graphs }
+  { libraries; requires; declarations; names; schemes = Array.of_list schemes; graphs }
 
 let linked imports state index params =
   if index < 0 || index >= Array.length imports.schemes then raise (Types.Error "unknown group");
@@ -47,3 +48,12 @@ let name imports index member = List.nth (fst (List.nth imports.names index)) me
 let export imports name = match Hashtbl.find_opt imports.graphs name with
   | Some graph -> graph
   | None -> Desugar.fail "unresolved export %s" name
+
+let select imports names =
+  let rec include_library selected key =
+    if List.mem key selected then selected else
+    let lib = List.find (fun (lib : Artifact.t) -> lib.name = key) imports.libraries in
+    List.fold_left (fun acc (name, _) -> include_library acc name) (key :: selected) lib.requires
+  in
+  let selected = List.fold_left include_library [] names in
+  create (List.filter (fun (lib : Artifact.t) -> List.mem lib.name selected) imports.libraries)

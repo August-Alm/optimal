@@ -1,5 +1,7 @@
 %{ open Ast %}
 %token TYPE OF DEF AND MAIN BASE FUN LET MATCH WITH
+%token IMPORT OPEN MODULE SIGNATURE SIG STRUCT END FUNCTOR VAL FAT_ARROW
+%token <string> PATH QNAME
 %token IF THEN ELSE TRUE FALSE PLUS MINUS SLASH PERCENT LESS LE GE NE EQUAL_EQUAL
 %token <int> NUMBER
 %token ARROW EQUAL COLON STAR COMMA LPAREN RPAREN LBRACKET RBRACKET LT GT BAR
@@ -13,16 +15,53 @@
 %%
 
 library:
-  | declarations=list(declaration) definitions=list(group) EOF { { declarations; definitions } }
+  | items=list(item) EOF { items }
 
 program:
-  | decls=list(declaration) rest=definitions
-    { let groups, result, main = rest in { decls; groups; result; main } }
+  | DEF MAIN COLON result=ty EQUAL main=body EOF { { items = []; result; main } }
+  | first=item rest=program { { rest with items = first :: rest.items } }
 
-definitions:
-  | DEF MAIN COLON result=ty EQUAL main=body EOF { [], result, main }
-  | first=group rest=definitions
-    { let groups, result, main = rest in first :: groups, result, main }
+item:
+  | IMPORT name=TAG { Import name }
+  | OPEN name=module_path { Open name }
+  | decl=declaration { Declaration decl }
+  | value=group { Definition value }
+  | SIGNATURE name=TAG EQUAL spec=signature { Signature (name, spec) }
+  | MODULE name=TAG constraint_=option(preceded(COLON, signature)) EQUAL value=module_expr
+    { Module (name, match constraint_ with None -> value | Some spec -> Seal (value, spec)) }
+
+module_path:
+  | name=TAG | name=PATH { name }
+
+module_expr:
+  | value=module_app { value }
+  | STRUCT items=module_block(item) END { Structure items }
+  | FUNCTOR LPAREN name=TAG COLON spec=signature RPAREN FAT_ARROW body=module_expr
+    { Functor (name, spec, body) }
+  | INDENT value=module_expr DEDENT { value }
+
+module_app:
+  | name=module_path { Path name }
+  | fn=module_app LPAREN arg=module_path RPAREN { Apply (fn, arg) }
+
+module_block(entry):
+  | { [] }
+  | INDENT entries=nonempty_list(entry) DEDENT { entries }
+
+signature:
+  | name=module_path { Named name }
+  | SIG specs=module_block(specification) END { Sig specs }
+  | FUNCTOR LPAREN name=TAG COLON input=signature RPAREN ARROW output=signature
+    { Arrow (name, input, output) }
+
+specification:
+  | VAL name=NAME params=angles(PARAM) COLON value=ty { Value (name, params, value) }
+  | TYPE name=NAME params=angles(PARAM) { Abstract (name, params) }
+  | decl=declaration { Manifest decl }
+  | MODULE name=TAG COLON spec=signature { Submodule (name, spec) }
+
+identifier:
+  | name=NAME | name=QNAME { name }
 
 group:
   | DEF name=NAME params=angles(PARAM) COLON signature=ty EQUAL first=body others=list(member)
@@ -54,7 +93,7 @@ ty:
 atomic_ty:
   | BASE { Base }
   | param=PARAM { Param param }
-  | name=NAME args=angles(ty) { Data (name, args) }
+  | name=identifier args=angles(ty) { Data (name, args) }
   | LPAREN inner=ty RPAREN { inner }
 
 body:
@@ -65,7 +104,7 @@ expr:
   | IF condition=expr THEN yes=body ELSE no=body { If (condition, yes, no) }
   | FUN LPAREN name=NAME COLON dom=ty RPAREN ARROW value=body { Lam (name, dom, value) }
   | LET name=NAME COLON ann=ty EQUAL value=body NEWLINE rest=expr { Bind (name, ann, value, rest) }
-  | MATCH family=option(delimited(LBRACKET, NAME, RBRACKET)) scrutinee=expr
+  | MATCH family=option(delimited(LBRACKET, identifier, RBRACKET)) scrutinee=expr
     COLON result=ty WITH arms=block(arm) { Match (family, scrutinee, result, arms) }
   | value=sum { value }
   | left=sum op=comparison right=sum { Binary (op, left, right) }
@@ -101,6 +140,7 @@ arm:
 
 tag:
   | name=TAG { None, name }
+  | name=PATH { None, name }
   | pair=QUALIFIED { let family, name = pair in Some family, name }
 
 application:
@@ -111,7 +151,7 @@ atom:
   | number=NUMBER { Literal (Int number) }
   | TRUE { Literal (Bool true) }
   | FALSE { Literal (Bool false) }
-  | name=NAME args=angles(ty) { Name (name, args) }
+  | name=identifier args=angles(ty) { Name (name, args) }
   | tag=tag args=angles(ty) values=fields(expr) { Con (tag, args, values) }
   | LPAREN value=expr RPAREN { value }
 

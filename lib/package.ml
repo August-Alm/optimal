@@ -1,33 +1,66 @@
-let library ~name imports (source : Ast.library) =
-  if name = "" || List.mem_assoc name imports.Imports.requires then Desugar.fail "invalid library name %s" name;
-  let declarations = imports.declarations @ source.declarations in
-  let decls, groups, _ = Desugar.resolve imports.names declarations source.definitions in
-  let names = List.map (fun (group : Ast.group) ->
-    List.map (fun (member : Ast.definition) -> member.name) group.members) source.definitions in
-  Desugar.distinct "export" (List.concat names @ List.concat_map fst imports.names);
-  let families = Array.of_list (Imports.family_names declarations) in
-  let mapping = Array.init (Array.length families) Fun.id in
+open Artifact
+
+let build name available items =
+  let plan, scope, interface = Elaborate.run available.Imports.libraries name items in
+  let imports = Imports.select available plan.imports in
+  let declarations = List.rev plan.declarations in
+  let all = imports.declarations @ declarations in
+  let families = Imports.family_names all in
+  let identity = Array.init (List.length families) Fun.id in
+  let decls, _, ty, _ = Desugar.resolve [] all [] in
   let context = Array.of_list decls in
-  let add older (names, (group : Terms.group)) =
-    let rec linked state index params = function
-      | [] -> Imports.linked imports state index params
-      | (entry : Artifact.group) :: _ when index = 0 -> Scheme.instantiate mapping entry.scheme state params
-      | _ :: rest -> linked state (index - 1) params rest
-    in
-    let group, scheme = Analyze.group decls (fun state index params -> linked state index params older) group in
-    let rec reference index member = function
-      | [] -> Imports.name imports index member
-      | (entry : Artifact.group) :: _ when index = 0 -> (List.nth entry.members member).name
-      | _ :: rest -> reference (index - 1) member rest
-    in
-    let target group member = Template.Export (match group with
-      | None -> List.nth names member
-      | Some index -> reference index member older) in
-    let build name (definition : Terms.definition) =
-      let implementation = Lower.template context target definition.body in
-      Artifact.{ name; signature = definition.signature; implementation }
-    in
-    Artifact.{ scheme; members = List.map2 build names group.members } :: older
+  let groups = ref [] and entries = ref [] in
+  let symbols = Hashtbl.create 32 in
+  let register entry =
+    let names = List.mapi (fun index (member : member) ->
+      Hashtbl.add symbols member.name (entry.scheme, index);
+      member.name) entry.members in
+    entries := ((names, entry.scheme.arity), Scheme.instantiate identity entry.scheme) :: !entries;
+    groups := entry :: !groups
   in
-  let groups = List.fold_left add [] (List.combine names (List.rev groups)) in
-  Artifact.{ name; requires = imports.requires; declarations = source.declarations; families; groups }
+  List.iter (fun (lib : Artifact.t) ->
+    let mapping = Relocate.mapping families Fun.id lib.families in
+    List.iter (fun entry -> register (Relocate.group mapping Fun.id entry)) (List.rev lib.groups)) imports.libraries;
+  let imported = !groups in
+  let step = function
+    | Plan.Parameter value ->
+        let signature = ty value.parameters value.ty in
+        let instantiate state args =
+          let result = Types.Infer.instantiate state args signature in
+          Scheme.defer state value.symbol args result;
+          [result] in
+        entries := (([value.symbol], List.length value.parameters), instantiate) :: !entries
+    | Instantiate { prefix; symbols = rename; families = relocate } ->
+        let mapping = Relocate.mapping families relocate (Array.of_list families) in
+        List.iter (fun entry ->
+          let first : member = List.hd entry.members in
+          if Plan.inside prefix first.name then
+            Relocate.group mapping rename entry
+            |> Relocate.specialize decls identity (Hashtbl.find_opt symbols)
+            |> register) (List.rev !groups)
+    | Define source ->
+        let names, schemes = List.split !entries in
+        let _, resolved, _, _ = Desugar.resolve names all [source] in
+        let linked state index args = (List.nth schemes index) state args in
+        let group, scheme = Analyze.group decls linked (List.hd resolved) in
+        let target owner index = Template.Export (match owner with
+          | None -> (List.nth source.members index).name
+          | Some offset -> List.nth (fst (List.nth names offset)) index) in
+        let member (source : Ast.definition) (definition : Terms.definition) =
+          { name = source.name; signature = definition.signature;
+            implementation = Lower.template context target definition.body } in
+        register { scheme; members = List.map2 member source.members group.members }
+  in
+  List.iter step (List.rev plan.steps);
+  let groups = List.take (List.length !groups - List.length imported) !groups in
+  let library = { name; interface; requires = imports.requires; declarations;
+                  families = Array.of_list families; groups } in
+  library, scope, imports
+
+let library ~name imports source =
+  let name = String.capitalize_ascii name in
+  if name = "" || name.[0] < 'A' || name.[0] > 'Z' || List.mem_assoc name imports.Imports.requires ||
+      not (String.for_all (function 'A'..'Z' | 'a'..'z' | '0'..'9' | '_' -> true | _ -> false) name)
+  then Desugar.fail "invalid library name %s" name;
+  let library, _, _ = build name imports source in
+  library

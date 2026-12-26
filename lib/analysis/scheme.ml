@@ -12,6 +12,7 @@ type t = {
   nodes : node array;
   edges : (int * int * int) list;
   exports : int list;
+  obligations : (string * int list * int) list;
 } [@@deriving yojson]
 
 let capture (state : state) params exports =
@@ -33,9 +34,14 @@ let capture (state : state) params exports =
   List.iter (fun ty -> ignore (visit ty)) params;
   List.iter (fun ty -> ignore (visit ty)) state.slots;
   let exports = List.map visit exports in
-  { arity = List.length params; nodes; edges = state.ranks.edges; exports }
+  let obligations = List.map (fun (name, args, result) ->
+    name, List.map visit args, visit result) state.obligations in
+  { arity = List.length params; nodes; edges = state.ranks.edges; exports; obligations }
 
-let instantiate families scheme state params =
+let defer (state : state) name args result =
+  state.obligations <- (name, args, result) :: state.obligations
+
+let instantiate ?(require = defer) families scheme state params =
   if List.length params <> scheme.arity then raise (Error "group arity");
   let values = Array.make (Array.length scheme.nodes) None in
   let rec get index = match values.(index) with
@@ -57,4 +63,5 @@ let instantiate families scheme state params =
     | _ -> ()) scheme.nodes;
   List.iter (fun (smaller, larger, weight) ->
     Ranks.le ~strict:(weight = 1) state.ranks (get smaller).id (get larger).id) scheme.edges;
+  List.iter (fun (name, args, result) -> require state name (List.map get args) (get result)) scheme.obligations;
   List.map get scheme.exports

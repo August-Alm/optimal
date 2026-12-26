@@ -135,11 +135,13 @@ let resolve imports declarations groups =
     (names, count) :: imports, resolved :: library
   in
   let imports, library = List.fold_left add_group (imports, []) groups in
-  decls, library, (fun main result ->
+  decls, library, ty, (fun main result ->
     { decls; library; main = expression [] [] imports main; result = ty [] result })
 
-let client imports declarations (source : Lang.Ast.program) =
-  let _, _, finish = resolve imports (declarations @ source.decls) source.groups in
+let program (source : Lang.Ast.program) =
+  let decls, groups = List.fold_right (fun item (decls, groups) -> match item with
+    | Declaration decl -> decl :: decls, groups
+    | Definition group -> decls, group :: groups
+    | _ -> fail "module declarations require module elaboration") source.items ([], []) in
+  let _, _, _, finish = resolve [] decls groups in
   finish source.main source.result
-
-let program source = client [] [] source

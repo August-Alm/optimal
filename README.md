@@ -32,33 +32,65 @@ A library contains ordinary type declarations and definition groups, without `ma
 def twice : int -> int = fun (x:int) -> x + x
 ```
 
-A client `client.opt` can use the exported names directly:
+A client `client.opt` imports the compiled module by name:
 
 ```ocaml
-def main : int = twice 21
+import Math
+def main : int = Math.twice 21
 ```
 
 ```sh
-opam exec -- dune exec optimal -- --library math math.opt
-opam exec -- dune exec optimal -- -l math.olib client.opt
+opam exec -- dune exec optimal -- math.opt math.olib
+opam exec -- dune exec optimal -- client.opt
 ./SINE/sine client.sine -s
 ```
 
-Both commands accept an optional output path after the source. The second
-command needs only `math.olib`, not `math.opt`. The result is an ordinary
-standalone SINE image. Libraries can themselves import compiled libraries:
+An `.olib` output selects a library build and derives `Math` from `math.opt`.
+`import Math` looks for `math.olib` beside the source. Add `open Math` after
+the import to write `twice 21`. Qualified types and constructors work too:
+`Boxes.box<int>`, `Boxes.Box<int>(21)` or `Boxes.box.Box<int>(21)`.
+The client needs no library source and produces a standalone SINE image.
+Use `--library NAME` to set the module name and `-l FILE` to supply artifacts
+in other locations. These flags do not put names into scope:
 
 ```sh
 opam exec -- dune exec optimal -- --library stats -l math.olib stats.opt
 opam exec -- dune exec optimal -- -l stats.olib -l math.olib report.opt
 ```
 
-Pass the complete dependency set explicitly, in any order. Every supplied
-library becomes a recorded dependency of a library build. Rebuild dependents
-when a required artifact changes. Names are unqualified: library names,
-exported member names and data family names must each be unique among the
-imports. A library exports all its definitions, so even unused exports must
-check with abstract type parameters. Same-group recursion remains monomorphic.
+Dependencies are resolved beside the importing artifact or from `-l` files in
+any order. Only imported libraries and their dependencies are recorded.
+Rebuild dependents when a required artifact changes. Imports and opens are
+lexical, not re-exported. `module Alias = Math` explicitly exports an alias.
+
+## Signatures and functors
+
+```ocaml
+signature Op = sig
+	val step : int -> int
+end
+
+module Inc : Op = struct
+	def one : int = 1
+	def step : int -> int = fun (x:int) -> x + one
+end
+
+module Twice = functor (X : Op) => struct
+	def run : int -> int = fun (x:int) -> X.step (X.step x)
+end
+
+module AddTwo = Twice(Inc)
+def main : int = AddTwo.run 40
+```
+
+`Inc.one` is private. Signatures can specify abstract families (`type t`),
+constructor declarations, polymorphic values and nested modules. Abstract
+families hide constructors. Functors take structures and can return another
+functor. A library can export signatures and functors: omit `main` above,
+compile as `ops.olib` from `ops.opt`, then use `import Ops` and
+`module AddTwo = Ops.Twice(Ops.Inc)` in another file. Application relocates
+compiled references and checks the argument's rank constraints. Same-group
+recursion remains monomorphic. Rebuild older artifacts for format v2.
 
 The versioned JSON artifact contains named data declarations, dependency
 fingerprints, signatures, one symbolic rank scheme per group, and graph
@@ -74,6 +106,7 @@ transform between them:
 
 | Module | Transformation |
 | --- | --- |
+| `Elaborate` | Scoped module syntax to `modules` interfaces and compilation plans |
 | `Desugar` | `lang` syntax to `core` terms and relative references |
 | `Analyze` | Local let elimination and checking to `analysis` rank schemes |
 | `Lower` | Core expressions to `templates` with local references and fans |

@@ -125,9 +125,10 @@ module Infer = struct
     decls : data_decl array;
     ranks : Ranks.t;
     mutable slots : typ list;
+    mutable obligations : (string * typ list * typ) list;
   }
 
-  let create decls = { decls = Array.of_list decls; ranks = Ranks.create (); slots = [] }
+  let create decls = { decls = Array.of_list decls; ranks = Ranks.create (); slots = []; obligations = [] }
   let decl state family =
     if family < 0 || family >= Array.length state.decls then raise (Error "unknown family");
     state.decls.(family)
