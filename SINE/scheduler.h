@@ -29,6 +29,8 @@ static inline void record(port agent, port other) {
 }
 
 static inline void push(port left, port right) {
+    if (TAG(left) == ERA) drop(right);
+    if (TAG(right) == ERA) drop(left);
     record(left, right);
     record(right, left);
 }
@@ -62,6 +64,8 @@ static void profile_fan(port fan, port other) {
 static void report_demand(void) {
     if (!profiling) return;
     fprintf(stderr, "slots=%llu fresh=%llu\n", (unsigned long long)top, (unsigned long long)labels);
+        fprintf(stderr, "collections=%llu reclaimed=%llu nodes\n",
+            (unsigned long long)collections, (unsigned long long)reclaimed);
     for (u64 key = 0; key < definitions; key++)
         fprintf(stderr, "def %u: %llu expansions\n", (unsigned)key, (unsigned long long)expansions[key]);
     for (unsigned site = 0; site < 4096; site++) {

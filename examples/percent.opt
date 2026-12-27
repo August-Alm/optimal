@@ -1,0 +1,32 @@
+import Io
+import String
+
+def hex (digit: int): string =
+  String.byte (if digit < 10 then 48 + digit else 55 + digit)
+
+def unreserved (byte: int): bool =
+  if byte < 48 then if byte = 45 then true else byte = 46
+  else if byte <= 57 then true
+  else if byte < 65 then false
+  else if byte <= 90 then true
+  else if byte < 97 then byte = 95
+  else if byte <= 122 then true
+  else byte = 126
+
+def encode (byte: int): string =
+  if unreserved byte then String.byte byte
+  else "%" ++ hex (byte / 16) ++ hex (byte % 16)
+
+def range (text: string) (start: int) (count: int): string =
+  if count = 0 then ""
+  else if count = 1 then encode (String.get text start)
+  else
+    let half = count / 2
+    range text start half ++ range text (start + half) (count - half)
+
+def process (file: Io.handle): Io.t<unit> = do Io {
+  let! text = Io.read_file "input.bin"
+  return! Io.write_handle file (range text 0 (String.length text))
+}
+
+def main: Io.t<unit> = Io.with_file "output.txt" Io.Write process

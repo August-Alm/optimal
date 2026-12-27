@@ -148,7 +148,9 @@ Files: [sine.h](sine.h) (formats, API), [sine.c](sine.c) (engine), [main.c](main
 * **Memory:** one array of slots. A node is two adjacent slots, its auxiliary ports. Freed nodes form a LIFO free list. Slot 0 is the root.
 * **Principal ports:** a side table records each binary agent and its peer for traversal from an auxiliary port.
 * **Wires:** two auxiliary slots wired together hold each other's `VAR`.
-* **Sizes:** `sine_cap` slots (default 2^28, touched lazily), plus a principal pair, a fan identity and a waiting stack entry per node. Unreachable subgraphs are not garbage collected.
+* **Sizes:** `sine_cap` slots (default 2^28, touched lazily), plus a principal pair, a fan identity and a waiting stack entry per node. A single rewrite must fit in the available space, including all nodes allocated by a reference expansion or FFI call.
+* **Collection:** between rewrites, a non-moving mark-and-sweep collector follows auxiliary and principal connections from slot 0 and the waiting stack. This preserves the entire result during nested readback. It returns disconnected nodes to the free list and drops their buffer references without evaluating unused branches. Connected but undemanded nodes remain live.
+* **Threshold:** the first collection normally occurs at 16,384 allocated nodes. Subsequent collections allow twice the surviving node count plus 16,384 nodes, switching to half the remaining headroom near the heap limit. Reusing slots bounds arena growth but does not return touched pages to the OS.
 
 ### 3.2 Reduction
 
@@ -232,7 +234,7 @@ def   = nnodes nredexes root slots[2 * nnodes] redexes[2 * nredexes]
 There are two ways to run an image:
 
 * **As a file:** `sine image` prints the result; a second argument `-s` adds the interaction count and time.
-* **Linked in:** compile [sine.c](sine.c) into the executable, then call `sine_load(image)` and `sine_run()`. `sine_show` prints a result, `sine_cap` sets the memory size before loading, and `sine_itrs` counts interactions.
+* **Linked in:** compile [sine.c](sine.c) into the executable, then call `sine_load(image)` and `sine_run()`. `sine_show` prints a result, `sine_cap` sets the memory size before loading, and `sine_itrs` counts interactions. Results belong to the loaded image. Loading another image releases the previous graph, its buffer references, literals and definitions.
 
 Example, using the shorthand macros of [test.c](test.c):
 
@@ -273,10 +275,12 @@ imports = (qualified name, type)*       (REF number ndefs + k means import k)
 | `sum` | 1 + … + 10^6 by recursion | references, switch, waiting operators | 11,000,009 |
 | `pow2` | 2^24 by double recursion | the same, as a benchmark | 301,989,879 |
 | `bufs` | length of a buffer joined to itself | buffer literal, copy, `CAT`, `LEN` | 5 |
+| `gc` | nested FFI result on a 128-slot heap | shared buffer, collection during readback, image reload | 4 |
 | `io` | write "hello" to stdout | token, `PUSH`, `CALL` | 5 |
 
 Each demanded rewrite or reference expansion counts once. `SINE_PROFILE=1`
-reports the slot high-water mark, expansions and fan crossings by static site.
+reports the slot high-water mark, collection count, total nodes reclaimed by
+collection, expansions and fan crossings by static site.
 `fresh` counts new fan identities, not copies from commutation. A fan-fan
 commutation contributes to the counters of both participants.
 

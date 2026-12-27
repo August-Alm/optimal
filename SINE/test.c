@@ -1,4 +1,4 @@
-#include "sine.h"
+#include "sine_ops.h"
 #include <string.h>
 #include <time.h>
 
@@ -53,6 +53,24 @@ static port io[] = { 1, 1, HELLO,       // λw. write w 1 s
     4, 0, C(0),
     O(PUSH, 1), V(3, 1),  I(1), O(PUSH, 2),  SINE_BUF(0), O(CALL, 3),  I(0), V(0, 1) };
 
+static port nested[] = { 2, 0,
+    2, 0, C(0), O(CALL, 1), V(1, 1), I(63), V(0, 1),
+    0, 0, I(42) };
+
+static buf *shared;
+
+static port make_nested(port *args) {
+    (void)args;
+    shared = bnew(1);
+    shared->d[0] = 'x';
+    port value = (port)shared | BUF;
+    for (unsigned index = 0; index < 40; index++) {
+        shared->rc++;
+        sine_pair(value, ERA);
+    }
+    return sine_pair(R(1), sine_pair(value, I(7)));
+}
+
 static int check(const char *name, const port *im, const char *want) {
     char *got;
     size_t n;
@@ -65,11 +83,27 @@ static int check(const char *name, const port *im, const char *want) {
     int bad = strcmp(got, want) != 0;
     printf("%-5s %-4s %s  (%llu interactions, %.2f s)\n", name, bad ? "FAIL" : "ok", got,
            (long long)sine_itrs, s);
+    free(got);
     return bad;
 }
 
 int main(void) {
-    return check("arith", arith, "35") + check("copy", copy, "(1 2)")
+    sine_cap = 128;
+    sine_ffi[63] = make_nested;
+    int failed = check("gc", nested, "(! (42 (\"x\" 7)))");
+    if (shared->rc != 1) {
+        fprintf(stderr, "gc: expected one surviving buffer reference\n");
+        failed++;
+    }
+    shared->rc++;
+    sine_cap = 1ull << 28;
+    failed += check("arith", arith, "35");
+    if (shared->rc != 1) {
+        fprintf(stderr, "gc: image reload retained a buffer reference\n");
+        failed++;
+    }
+    drop((port)shared | BUF);
+    return failed + check("copy", copy, "(1 2)")
         + check("residual", residual, "(1 2)")
         + check("sum", sum, "500000500000") + check("pow2", pow2, "16777216")
         + check("bufs", bufs, "12") + check("io", io, "(! 6)");

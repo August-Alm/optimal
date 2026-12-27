@@ -11,26 +11,79 @@ typedef struct { port a, b; } pair;
 
 u64 sine_cap = 1ull << 28, sine_itrs;
 static port *mem, **defs, arg[16];
-static u64 *loc, top, fl, na;
+static buf **literals;
+static u64 literal_count;
+static u64 *loc, top, fl, na, allocated, threshold, collections, reclaimed;
 
 static void die(const char *s) { fprintf(stderr, "sine: %s\n", s); exit(1); }
 
 static inline u64 mk(void) {
+    allocated++;
     if (fl) { u64 n = fl; fl = mem[n]; return n; }
     if (top == sine_cap) die("out of memory");
     return (top += 2) - 2;
 }
 
-static inline void rm(u64 n) { mem[n] = fl; fl = n; }
+static inline void rm(u64 n) { allocated--; mem[n] = fl; fl = n; }
+
+#include "scheduler.h"
 
 port sine_pair(port first, port second) {
     u64 node = mk();
+    links[node / 2].a = 0;
     mem[node] = first;
     mem[node + 1] = second;
+    record(first, node << 16);
+    record(second, (node + 1) << 16);
     return CON | node << 16;
 }
 
-#include "scheduler.h"
+static inline void mark(port value, unsigned char *seen, u64 *stack, u64 *size) {
+    if (TAG(value) != VAR && TAG(value) < CON) return;
+    u64 index = value >> 17;
+    if (index && !seen[index]) {
+        seen[index] = 1;
+        stack[(*size)++] = index;
+    }
+}
+
+static void schedule_collection(void) {
+    threshold = 2 * allocated + 16384;
+    if (threshold >= sine_cap / 2) threshold = (allocated + sine_cap / 2) / 2;
+}
+
+static void trace(unsigned char *seen) {
+    u64 *stack = malloc(top / 2 * sizeof *stack), size = 0;
+    if (!stack) die("collector allocation failed");
+    mark(mem[0], seen, stack, &size);
+    for (u64 index = 0; index < depth; index++) mark(waiting[index], seen, stack, &size);
+    while (size) {
+        u64 index = stack[--size];
+        mark(mem[2 * index], seen, stack, &size);
+        mark(mem[2 * index + 1], seen, stack, &size);
+        if (links[index].a) mark(links[index].b, seen, stack, &size);
+    }
+    free(stack);
+}
+
+static void sweep(int keep_roots) {
+    unsigned char *seen = calloc(top / 2, 1);
+    if (!seen) die("collector allocation failed");
+    for (u64 slot = fl; slot; slot = mem[slot]) seen[slot / 2] = 1;
+    if (keep_roots) trace(seen);
+    u64 before = allocated;
+    for (u64 index = top / 2 - 1; index; index--) {
+        if (seen[index]) continue;
+        drop(mem[2 * index]);
+        drop(mem[2 * index + 1]);
+        if (links[index].a) drop(links[index].b);
+        rm(2 * index);
+    }
+    free(seen);
+    collections++;
+    reclaimed += before - allocated;
+    schedule_collection();
+}
 
 static inline void wire(port a, port b) {
     if (!TAG(a)) mem[a >> 16] = b;
@@ -88,7 +141,6 @@ static port op(u64 o, port a, port b) {
     i64 x = INT(a), y = INT(b);
     buf *p = BUFP(a), *q = BUFP(b), *c;
     port r;
-    u64 n;
     switch (o) {
     case ADD:  return NUMP(x + y);
     case SUB:  return NUMP(x - y);
@@ -127,9 +179,8 @@ static port op(u64 o, port a, port b) {
     case PUSH: arg[na++ & 15] = b; return a;
     case CALL:
         if (!sine_ffi[y & 63]) die("unregistered FFI slot; rebuild the image and runtime");
-        r = sine_ffi[y & 63](arg), na = 0, n = mk();
-        mem[n] = a, mem[n + 1] = r;
-        return CON | n << 16;
+        r = sine_ffi[y & 63](arg), na = 0;
+        return sine_pair(a, r);
     }
     die("unknown operator");
     return ERA;
@@ -166,6 +217,7 @@ static void call(port *d, port a) {
 static void run(u64 root) {
     u64 it = 0;
     for (; depth || TAG(mem[root]) == VAR || TAG(mem[root]) == REF; it++) {
+        if (allocated >= threshold) sweep(1);
         pair next = demand(root);
         port a = next.a, b = next.b;
         if (!b) break;
@@ -230,14 +282,24 @@ void sine_load(const port *im) {
 #ifdef SINE_FFI_RESET
     SINE_FFI_RESET();
 #endif
+    if (mem) {
+        sweep(0);
+        drop(mem[0]);
+        for (u64 index = 0; index < na && index < 16; index++) drop(arg[index]);
+        for (u64 index = 0; index < definitions; index++) free(defs[index]);
+        for (u64 index = 0; index < literal_count; index++) free(literals[index]);
+        free(defs);
+        free(literals);
+    }
     u64 nd = *im++, nb = *im++, mx = 0;
     if (sine_cap < 4 || sine_cap % 2) die("invalid heap size");
     prepare_demand(nd);
-    buf **bf = malloc(nb * sizeof *bf);
+    literal_count = nb;
+    literals = malloc(nb * sizeof *literals);
     for (u64 i = 0; i < nb; i++) {
         u64 n = *im++;
-        bf[i] = bnew(n), bf[i]->rc = 1ull << 62;
-        memcpy(bf[i]->d, im, n), im += (n + 7) / 8;
+        literals[i] = bnew(n), literals[i]->rc = 1ull << 62;
+        memcpy(literals[i]->d, im, n), im += (n + 7) / 8;
     }
     defs = malloc(nd * sizeof *defs);
     for (u64 i = 0; i < nd; i++) {
@@ -245,12 +307,14 @@ void sine_load(const port *im) {
         port *d = defs[i] = malloc(n * 8);
         if (im[0] > mx) mx = im[0];
         for (u64 j = 0; j < n; j++, im++)
-            d[j] = j > 1 && TAG(*im) == BUF ? (port)bf[*im >> 4] | BUF : *im;
+            d[j] = j > 1 && TAG(*im) == BUF ? (port)literals[*im >> 4] | BUF : *im;
     }
-    free(bf), free(mem), free(loc);
+    free(mem), free(loc);
     mem = calloc(sine_cap, 8), loc = malloc(mx * 8);
     if (!mem || (mx && !loc)) die("heap allocation failed");
     top = 2, fl = na = 0;
+    allocated = collections = reclaimed = 0;
+    schedule_collection();
 }
 
 port sine_run(void) {
