@@ -1,25 +1,25 @@
 type nat =
-  | Zero
-  | Succ of nat
+  | Zero: nat
+  | Succ: nat -> nat
 
-type vec<'a>(n:nat) =
-  | Nil : vec<'a>(Zero)
-  | Cons (n:nat) : 'a * vec<'a>(n) -> vec<'a>(Succ(n))
+type vec<'a>(n: nat) =
+  | Nil: vec<'a>(Zero)
+  | Cons: {n: nat} -> 'a -> vec<'a>(n) -> vec<'a>(Succ n)
 
-def head<'a> {n:nat} (xs:vec<'a>(Succ(n))) : 'a =
+def head<'a> {n: nat} (xs: vec<'a>(Succ n)): 'a =
   match xs with
-  | Cons (x, rest) -> x
+  | Cons x rest => x
 
-def tail<'a> {n:nat} (xs:vec<'a>(Succ(n))) : vec<'a>(n) =
+def tail<'a> {n: nat} (xs: vec<'a>(Succ n)): vec<'a>(n) =
   match xs with
-  | Cons (x, rest) -> rest
+  | Cons x rest => rest
 
-def map<'a, 'b> {n:nat} (f:'a -> 'b) (xs:vec<'a>(n)) : vec<'b>(n) =
+def map<'a, 'b> {n: nat} (f: 'a -> 'b) (xs: vec<'a>(n)): vec<'b>(n) =
   match xs with
-  | Nil -> Nil<'b>
-  | Cons {m} (x, rest) -> Cons<'b> (f x, map{m} f rest)
+  | Nil => Nil<'b>
+  | Cons{m} x rest => Cons<'b> (f x) (map{m} f rest)
 
-def replicate<'a> (n:nat) (x:'a) : vec<'a>(n) =
+def replicate<'a> (n: nat) (x:'a): vec<'a>(n) =
   match n with
-  | Zero -> Nil<'a>
-  | Succ (m) -> Cons<'a>{m} (x, replicate m x)
+  | Zero => Nil<'a>
+  | Succ m => Cons<'a>{m} x (replicate m x)

@@ -3,7 +3,7 @@ open Infer
 
 type node =
     Parameter of int
-  | BaseType | IntType | BoolType | UnitType | Function of int * int
+  | BaseType | IntType | BoolType | UnitType | StringType | Function of int * int
   | Layout of int * int list * int list option array
 [@@deriving yojson]
 
@@ -26,6 +26,7 @@ let capture (state : state) params exports =
         | Rigid index -> Parameter index
         | Atom -> BaseType | Integer -> IntType | Boolean -> BoolType
         | Singleton -> UnitType
+        | Buffer -> StringType
         | Arrow (dom, cod) -> Function (visit dom, visit cod)
         | Slot slot -> Layout (slot.family, List.map visit slot.args,
             Array.map (Option.map (List.map visit)) slot.rows))
@@ -52,6 +53,7 @@ let instantiate ?(require = defer) families scheme state params =
           | Parameter number -> lookup "unknown parameter" params number
           | BaseType -> fresh state Atom | IntType -> fresh state Integer | BoolType -> fresh state Boolean
           | UnitType -> fresh state Singleton
+          | StringType -> fresh state Buffer
           | Function (dom, cod) -> fresh state (Arrow (get dom, get cod))
           | Layout (family, args, _) -> data state families.(family) (List.map get args)
         in

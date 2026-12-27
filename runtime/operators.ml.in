@@ -1,0 +1,12 @@
+type scalar = Int | String | Ignored
+type t = { name : string; code : int; left : scalar; right : scalar; result : scalar }
+
+let all = [
+#define BUILTIN(op, id, a, b, r) { name = #op; code = id; left = a; right = b; result = r };
+#define CUSTOM(op, id, a, b, r, fn) BUILTIN(op, id, a, b, r)
+#include "operators.def"
+]
+
+let find name = match List.find_opt (fun op -> op.name = name) all with
+  | Some op -> op
+  | None -> raise (Types.Error ("unknown external operator " ^ name))

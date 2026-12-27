@@ -3,11 +3,12 @@ open Sine
 let primitive op left right =
   let operation : Primitive.op = match op with
     | Add -> Add | Sub -> Sub | Mul -> Mul | Div -> Div | Rem -> Rem
-    | Eq -> Eq | Lt -> Lt | Swi -> assert false in
+    | Eq -> Eq | Lt -> Lt | Swi | Native _ -> assert false in
   match Primitive.eval operation (Int left) (Int right) with
   | Int value -> Num value
   | Bool value -> Num (Bool.to_int value)
   | Unit -> Num 0
+  | String bytes -> Buf bytes
 
 let relocate number = function
   | Slot index -> Slot (2 * number (index / 2) + index mod 2)
@@ -39,6 +40,9 @@ let connected root slots removed pairs =
   List.filter (fun (left, right) -> live left || live right) pairs
 
 let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun.id) graph =
+  let bytes_left = ref 65536 in
+  let literal = function Num value -> Primitive.Int value | Buf bytes -> String bytes | _ -> assert false in
+  let size = function Buf bytes -> String.length bytes | _ -> 0 in
   let slots = Dynarray.of_array graph.slots in
   let removed = Dynarray.make (Array.length graph.slots / 2) false in
   let pending = Queue.of_seq (List.to_seq graph.redexes) in
@@ -120,9 +124,23 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
           commute fan agent; changed := true
       | (Con node | Dup (_, node) | Opr (_, node)), Era
       | Era, (Con node | Dup (_, node) | Opr (_, node)) -> distribute node Era; changed := true
-      | Dup (_, node), (Num _ as value) | (Num _ as value), Dup (_, node) ->
+      | Dup (_, node), ((Num _ | Buf _) as value) | ((Num _ | Buf _) as value), Dup (_, node) ->
           distribute node value; changed := true
-      | Era, (Era | Num _ | Ref _) | (Num _ | Ref _), Era -> ()
+      | Era, (Era | Num _ | Buf _ | Ref _) | (Num _ | Buf _ | Ref _), Era -> ()
+      | Opr (Native name, node), ((Num _ | Buf _) as left)
+      | ((Num _ | Buf _) as left), Opr (Native name, node) ->
+          (match first node with
+           | (Num _ | Buf _) as right ->
+               let cost = 1 + size left + size right in
+               let result = if cost > !bytes_left then None else
+                 Primitive.native name (literal left) (literal right) in
+               (match result with
+                | None -> residual := pair :: !residual
+                | Some value ->
+                    bytes_left := !bytes_left - cost;
+                    wire (second node) (match value with Int n -> Num n | String s -> Buf s | _ -> assert false);
+                    remove node; changed := true)
+           | _ -> blocked := pair :: !blocked)
       | Opr (op, node), Num left | Num left, Opr (op, node) ->
           (match op, first node with
            | Swi, Con branches ->

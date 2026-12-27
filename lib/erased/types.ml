@@ -1,9 +1,9 @@
-type ty = Base | Int | Bool | Unit | Param of int | Arr of ty * ty | Data of int * ty list
+type ty = Base | Int | Bool | Unit | String | Param of int | Arr of ty * ty | Data of int * ty list
 [@@deriving yojson]
 type data_decl = { arity : int; constructors : ty list list }
 
 module Ranked = struct
-  type t = Base of int | Int of int | Bool of int | Unit of int | Arr of t * t * int | Data of int
+  type t = Base of int | Int of int | Bool of int | Unit of int | String of int | Arr of t * t * int | Data of int
 end
 
 type ranked = Ranked.t
@@ -22,19 +22,19 @@ let rec pairwise pred left right = match left, right with
   | _ -> false
 
 let rec rank table = function
-  | Ranked.Base value | Ranked.Int value | Ranked.Bool value | Ranked.Unit value -> value
+  | Ranked.Base value | Ranked.Int value | Ranked.Bool value | Ranked.Unit value | Ranked.String value -> value
   | Ranked.Arr (dom, cod, extra) -> max (rank table dom + 1) (rank table cod) + extra
   | Ranked.Data slot -> table.(slot).rank
 
 let rec valid table = function
-  | Ranked.Base value | Ranked.Int value | Ranked.Bool value | Ranked.Unit value -> value >= 0
+  | Ranked.Base value | Ranked.Int value | Ranked.Bool value | Ranked.Unit value | Ranked.String value -> value >= 0
   | Ranked.Arr (dom, cod, extra) -> extra >= 0 && valid table dom && valid table cod
   | Ranked.Data slot -> slot >= 0 && slot < Array.length table
 
 let rec fits table params annotation ranked =
   match annotation, ranked with
   | Base, Ranked.Base value | Int, Ranked.Int value | Bool, Ranked.Bool value
-  | Unit, Ranked.Unit value -> value >= 0
+  | Unit, Ranked.Unit value | String, Ranked.String value -> value >= 0
   | Param index, _ -> index >= 0 && List.nth_opt params index = Some ranked
   | Arr (dom, cod), Ranked.Arr (input, output, extra) ->
       extra >= 0 && fits table params dom input && fits table params cod output
@@ -113,7 +113,7 @@ end
 
 module Infer = struct
   type typ = { id : Ranks.var; shape : shape }
-  and shape = Atom | Integer | Boolean | Singleton | Rigid of int | Arrow of typ * typ | Slot of slot
+  and shape = Atom | Integer | Boolean | Singleton | Buffer | Rigid of int | Arrow of typ * typ | Slot of slot
   and slot = {
     family : int;
     args : typ list;
@@ -165,6 +165,7 @@ module Infer = struct
     | Int -> fresh state Integer
     | Bool -> fresh state Boolean
     | Unit -> fresh state Singleton
+    | String -> fresh state Buffer
     | Param index -> lookup "unknown parameter" params index
     | Arr (dom, cod) -> arrow state (instantiate state params dom) (instantiate state params cod)
     | Data (family, args) -> data state family (List.map (instantiate state params) args)
@@ -174,7 +175,7 @@ module Infer = struct
     if left != right then begin
       Ranks.equal state.ranks left.id right.id;
       match left.shape, right.shape with
-      | Atom, Atom | Integer, Integer | Boolean, Boolean | Singleton, Singleton -> ()
+      | Atom, Atom | Integer, Integer | Boolean, Boolean | Singleton, Singleton | Buffer, Buffer -> ()
       | Rigid first, Rigid second when first = second -> ()
       | Arrow (dom, cod), Arrow (input, output) ->
           unify state dom input;
@@ -226,7 +227,7 @@ module Infer = struct
         outer
       in
       match annotation with
-      | Base | Int | Bool | Unit -> Ranks.fresh depths
+      | Base | Int | Bool | Unit | String -> Ranks.fresh depths
       | Param index -> lookup "unknown field parameter" params index
       | Arr (dom, cod) -> enclosing [depth params dom; depth params cod]
       | Data (family, args) ->
@@ -255,6 +256,7 @@ module Infer = struct
       | Int -> intern `Int (fun () -> fresh state Integer)
       | Bool -> intern `Bool (fun () -> fresh state Boolean)
       | Unit -> intern `Unit (fun () -> fresh state Singleton)
+      | String -> intern `String (fun () -> fresh state Buffer)
       | Arr (dom, cod) ->
           let dom = minimal params dom and cod = minimal params cod in
           intern (`Arrow (dom.id, cod.id)) (fun () -> arrow state dom cod)
@@ -288,6 +290,7 @@ module Infer = struct
       | Integer -> Ranked.Int ranks.(ty.id)
       | Boolean -> Ranked.Bool ranks.(ty.id)
       | Singleton -> Ranked.Unit ranks.(ty.id)
+      | Buffer -> Ranked.String ranks.(ty.id)
       | Arrow (dom, cod) ->
           let minimum = max (ranks.(dom.id) + 1) ranks.(cod.id) in
           Ranked.Arr (resolve dom, resolve cod, ranks.(ty.id) - minimum)

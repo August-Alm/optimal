@@ -42,10 +42,10 @@ let rec occurs name = function
 exception Clash
 
 let rec mentions name = function
-  | Int | Bool | Unit | Param _ -> false
+  | Int | Bool | Unit | String | Param _ -> false
   | Arr (dom, cod) -> mentions name dom || mentions name cod
   | Pi (_, key, dom, cod) -> mentions name dom || (key <> name && mentions name cod)
-  | Data (_, args) -> List.exists (mentions name) args
+  | Product args | Data (_, args) -> List.exists (mentions name) args
   | Indexed (_, args, indices) ->
     List.exists (mentions name) args || List.exists (occurs name) indices
 
@@ -69,8 +69,9 @@ let rec equal env left right =
     if List.length xs <> List.length ys then mismatch (); List.iter2 same xs ys
   in
   match left, right with
-  | Int, Int | Bool, Bool | Unit, Unit -> ()
+  | Int, Int | Bool, Bool | Unit, Unit | String, String -> ()
   | Param name, Param other when name = other -> ()
+  | Product xs, Product ys -> args xs ys
   | Data (name, xs), Data (other, ys) when name = other -> args xs ys
   | Indexed (name, xs, indices), Indexed (other, ys, values) when name = other ->
       args xs ys;
@@ -104,17 +105,20 @@ let rec term env expected = function
         | Data (name, _) -> find "family" name env.families
         | _ -> assert false
       in
-      let fields = find "index constructor" tag family.constructors in
+      let _, fields, _ = constructor_parts (find "index constructor" tag family.constructors) in
       let args = zip tag fields values in
       Constructor (tag, List.map (fun (ty, value) -> term env ty value) args)
 
 let rec annotation env ty =
   let visit = annotation env in
   match ty with
-  | Int | Bool | Unit -> ty
+  | Int | Bool | Unit | String -> ty
   | Param name ->
       if not (List.mem name env.params) then fail "unbound parameter %s" name; ty
   | Arr (dom, cod) -> Arr (visit dom, visit cod)
+  | Product fields ->
+      if List.length fields < 2 then fail "a tuple requires at least two fields";
+      Product (List.map visit fields)
   | Pi (mode, name, dom, cod) ->
       let domain = visit dom and key = fresh env "$" in
       if mode = Erased then sort env domain;
@@ -142,26 +146,22 @@ let extend initial declarations =
   let initial = { initial with families } in
   List.iter (fun (decl : data_decl) ->
     distinct decl.params;
+    distinct decl.labels;
     distinct (List.map fst decl.constructors);
     let env = { initial with params = decl.params } in
     let validate binders =
       distinct (List.map fst binders);
       List.iter (fun (_, ty) -> sort env (annotation env ty)) binders in
     validate decl.indices;
-    List.iter (fun (tag, fields) ->
-      let local = match List.assoc_opt tag decl.rules with
-        | None ->
-            if decl.indices <> [] then fail "%s requires an indexed result" tag; env
-        | Some (locals, result) ->
-            validate locals;
-            let local = List.fold_left (fun ctx (name, ty) ->
-              bind ctx name Erased ty (Variable (fresh ctx "$"))) env locals in
-            (match annotation local result with
-            | Indexed (name, args, _) when name = decl.family &&
-                args = List.map (fun param -> Param param) decl.params -> ()
-            | _ -> fail "%s must return %s with unchanged type parameters" tag decl.family);
-            local
-      in
+    List.iter (fun (tag, signature) ->
+      let locals, fields, result = constructor_parts signature in
+      validate locals;
+      let local = List.fold_left (fun ctx (name, ty) ->
+        bind ctx name Erased ty (Variable (fresh ctx "$"))) env locals in
+      (match annotation local result with
+      | Data (name, args) | Indexed (name, args, _) when name = decl.family &&
+          args = List.map (fun param -> Param param) decl.params -> ()
+      | _ -> fail "%s must return %s with unchanged type parameters" tag decl.family);
       List.iter (fun ty -> ignore (annotation local ty)) fields
     ) decl.constructors) declarations;
   initial

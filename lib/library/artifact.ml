@@ -17,7 +17,7 @@ type t = {
   groups : group list;
 } [@@deriving yojson]
 
-let version = "optimal-library-v6"
+let version = "optimal-library-v9"
 
 let fingerprint library =
   to_yojson library |> Yojson.Safe.to_string |> Digest.string |> Digest.to_hex

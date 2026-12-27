@@ -2,29 +2,30 @@
 open Ast
 
 let function_type parameters result =
-  List.fold_right (fun (mode, (name, domain)) codomain ->
+  List.fold_right (fun (mode, (name, domain), _) codomain ->
     if mode = Erased || Indices.mentions name codomain then Pi (mode, name, domain, codomain)
     else Arr (domain, codomain)) parameters result
 
 let lambdas parameters body =
-  List.fold_right (fun (mode, (name, domain)) body ->
+  List.fold_right (fun (mode, (name, domain), wrap) body ->
     match mode with
     | Erased -> Ghost (name, domain, body)
-    | Relevant -> Lam (name, domain, body)) parameters body
+    | Relevant -> Lam (name, domain, wrap body)) parameters body
 %}
-%token TYPE OF DEF AND MAIN FUN LET MATCH WITH
+%token TYPE DEF AND MAIN FUN LET MATCH WITH
+%token EXTERNAL CONCAT
+%token <string> STRING
 %token IMPORT OPEN MODULE SIGNATURE SIG STRUCT END FUNCTOR VAL FAT_ARROW
 %token <string> PATH QNAME
 %token IF THEN ELSE TRUE FALSE PLUS MINUS SLASH PERCENT LESS LE GE NE EQUAL_EQUAL
 %token <int> NUMBER
 %token ARROW EQUAL COLON STAR COMMA LPAREN RPAREN LBRACKET RBRACKET LT GT BAR
 %token INDENT DEDENT NEWLINE EOF
-%token LBRACE RBRACE
+%token LBRACE RBRACE RECORD_OPEN DOT SEMI
 %token <string> NAME PARAM TAG
 %token <string * string> QUALIFIED
 %nonassoc NO_FIELDS
 %nonassoc LBRACE
-%nonassoc LPAREN
 %start <Ast.program> program
 %start <Ast.library> library
 %%
@@ -41,6 +42,8 @@ item:
   | OPEN name=module_path { Open name }
   | decl=declaration { Declaration decl }
   | value=group { Definition value }
+  | EXTERNAL name=NAME COLON signature=ty EQUAL operator=STRING
+    { Definition (external_definition name signature operator) }
   | SIGNATURE name=TAG EQUAL spec=signature { Signature (name, spec) }
   | MODULE name=TAG constraint_=option(preceded(COLON, signature)) EQUAL value=module_expr
     { Module (name, match constraint_ with None -> value | Some spec -> Seal (value, spec)) }
@@ -90,27 +93,42 @@ function_body:
     { function_type parameters result, lambdas parameters value }
 
 parameter:
-  | LPAREN RPAREN { Relevant, ("$unit", Unit) }
-  | LPAREN pair=binder RPAREN { Relevant, pair }
-  | LBRACE pair=binder RBRACE { Erased, pair }
+  | LPAREN RPAREN { Relevant, ("$unit", Unit), Fun.id }
+  | LPAREN pat=pattern COLON domain=ty RPAREN
+    { let name, wrap = Pattern.single pat in Relevant, (name, domain), wrap }
+  | LBRACE pair=binder RBRACE { Erased, pair, Fun.id }
+
+pattern:
+  | name=NAME { Pattern.variable name }
+  | fields=tuple_pattern { Pattern.Tuple fields }
+
+tuple_pattern:
+  | LPAREN first=pattern COMMA rest=separated_nonempty_list(COMMA, pattern) RPAREN { first :: rest }
 
 declaration:
   | TYPE family=NAME params=angles(PARAM) indices=fields(binder) EQUAL rows=block(alternative)
-    { let constructors = List.map (fun (tag, fields, _) -> tag, fields) rows in
-      let rules = List.filter_map (fun (tag, _, rule) -> Option.map (fun value -> tag, value) rule) rows in
-      { family; params; indices; constructors; rules } }
+    { { family; params; indices; labels = []; constructors = rows } }
+  | TYPE family=NAME params=angles(PARAM) indices=fields(binder) EQUAL LBRACE fields=record_fields(binder) RBRACE
+    { if indices <> [] then raise (Types.Error "records cannot declare indices");
+      record_decl family params fields }
+
+record_fields(item):
+  | fields=record_items(item) { fields }
+  | INDENT fields=record_items(item) DEDENT { fields }
+
+record_items(item):
+  | field=item { [field] }
+  | field=item SEMI { [field] }
+  | field=item SEMI option(NEWLINE) rest=record_items(item) { field :: rest }
+
+assignment:
+  | label=NAME EQUAL value=expr { label, value }
 
 binder:
   | name=NAME COLON ann=ty { name, ann }
 
 alternative:
-  | BAR tag=TAG fields=option(preceded(OF, separated_nonempty_list(STAR, ty)))
-    { tag, Option.value fields ~default:[], None }
-  | BAR tag=TAG indices=fields(binder) COLON args=separated_nonempty_list(STAR, ty)
-    { match List.rev args with
-      | Arr (last, result) :: rest -> tag, List.rev (last :: rest), Some (indices, result)
-      | [result] -> tag, [], Some (indices, result)
-      | _ -> raise (Types.Error "expected constructor fields -> indexed result") }
+  | BAR tag=TAG COLON signature=ty { tag, signature }
 
 block(item):
   | { [] }
@@ -123,8 +141,12 @@ angles(item):
 ty:
   | LPAREN pair=binder RPAREN ARROW cod=ty { let name, dom = pair in Pi (Relevant, name, dom, cod) }
   | LBRACE pair=binder RBRACE ARROW cod=ty { let name, dom = pair in Pi (Erased, name, dom, cod) }
-  | atom=atomic_ty { atom }
-  | dom=atomic_ty ARROW cod=ty { Arr (dom, cod) }
+  | domain=product_ty { domain }
+  | dom=product_ty ARROW cod=ty { Arr (dom, cod) }
+
+product_ty:
+  | fields=separated_nonempty_list(STAR, atomic_ty)
+    { match fields with [field] -> field | _ -> Product fields }
 
 atomic_ty:
   | param=PARAM { Param param }
@@ -134,7 +156,14 @@ atomic_ty:
 
 index_term:
   | name=NAME { Variable name }
-  | name=TAG args=fields(index_term) { Constructor (name, args) }
+  | name=TAG args=list(index_atom) { Constructor (name, args) }
+  | name=TAG LPAREN first=index_term COMMA rest=separated_nonempty_list(COMMA, index_term) RPAREN
+    { Constructor (name, first :: rest) }
+
+index_atom:
+  | name=NAME { Variable name }
+  | name=TAG { Constructor (name, []) }
+  | LPAREN value=index_term RPAREN { value }
 
 body:
   | value=expr { value }
@@ -142,12 +171,12 @@ body:
 
 expr:
   | IF condition=expr THEN yes=body ELSE no=body { If (condition, yes, no) }
-  | FUN LPAREN name=NAME COLON dom=ty RPAREN FAT_ARROW value=body { Lam (name, dom, value) }
-  | FUN LBRACE name=NAME COLON dom=ty RBRACE FAT_ARROW value=body { Ghost (name, dom, value) }
-  | LET name=NAME parameters=list(parameter) ann=option(preceded(COLON, ty)) EQUAL value=body NEWLINE rest=expr
-    { Bind (name, Option.map (function_type parameters) ann, lambdas parameters value, rest) }
+  | FUN param=parameter FAT_ARROW value=body { lambdas [param] value }
+  | LET pat=pattern parameters=list(parameter) ann=option(preceded(COLON, ty)) EQUAL value=body NEWLINE rest=expr
+    { let name, wrap = Pattern.single pat in
+      Bind (name, Option.map (function_type parameters) ann, lambdas parameters value, wrap rest) }
   | MATCH family=option(delimited(LBRACKET, identifier, RBRACKET)) scrutinee=expr
-    result=option(preceded(COLON, ty)) WITH arms=block(arm) { Match (family, scrutinee, result, arms) }
+    result=option(preceded(COLON, ty)) WITH arms=block(arm) { Pattern.cases family scrutinee result arms }
   | value=sum { value }
   | left=sum op=comparison right=sum { Binary (op, left, right) }
 
@@ -162,6 +191,7 @@ comparison:
 sum:
   | value=product { value }
   | left=sum PLUS right=product { Binary (Add, left, right) }
+  | left=sum CONCAT right=product { Binary (Native "CAT", left, right) }
   | left=sum MINUS right=product { Binary (Sub, left, right) }
 
 product:
@@ -178,8 +208,9 @@ unary:
       | _ -> Binary (Sub, Literal (Int 0), value) }
 
 arm:
-  | BAR tag=tag indices=list(delimited(LBRACE, NAME, RBRACE)) names=fields(NAME) ARROW value=body
-    { tag, indices, names, value }
+  | BAR tag=tag indices=list(delimited(LBRACE, NAME, RBRACE)) fields=list(pattern) FAT_ARROW value=body
+    { `Constructor (Pattern.arm tag indices fields value) }
+  | BAR fields=tuple_pattern FAT_ARROW value=body { `Tuple (fields, value) }
 
 tag:
   | name=TAG { None, name }
@@ -192,18 +223,23 @@ application:
   | fn=application LBRACE arg=index_term RBRACE { Inst (fn, arg) }
 
 atom:
+  | RECORD_OPEN fields=record_fields(assignment) RBRACE { Record (None, fields) }
+  | value=atom DOT label=NAME { Project (None, value, label) }
+  | bytes=STRING { Literal (String bytes) }
   | LPAREN RPAREN { Literal Unit }
   | number=NUMBER { Literal (Int number) }
   | TRUE { Literal (Bool true) }
   | FALSE { Literal (Bool false) }
   | name=identifier args=angles(ty) { Name (name, args) }
-  | tag=tag args=angles(ty) indices=constructor_indices values=fields(expr) { Con (tag, args, indices, values) }
+  | tag=tag args=angles(ty) indices=constructor_indices { Con (tag, args, indices, []) }
   | LPAREN value=expr RPAREN { value }
+  | LPAREN first=expr COMMA rest=separated_nonempty_list(COMMA, expr) RPAREN
+    { Tuple (None, first :: rest) }
 
 constructor_indices:
   | %prec NO_FIELDS { [] }
   | LBRACE value=index_term RBRACE rest=constructor_indices { value :: rest }
 
 fields(item):
-  | %prec NO_FIELDS { [] }
+  | { [] }
   | LPAREN items=separated_nonempty_list(COMMA, item) RPAREN { items }

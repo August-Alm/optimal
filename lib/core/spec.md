@@ -7,7 +7,12 @@ list of a constructor result.
 
 ## Formation and conversion
 
-The primitive types are `int`, `bool` and `unit`. The literal `()` has type
+The primitive types are `int`, `bool`, `string` and `unit`. String literals
+are byte sequences. `++` checks two string operands and returns a string.
+An `external` declaration elaborates to a definition with the registered
+operand types and a native operation as its body. Checking that definition
+against its declared signature prevents incompatible bindings.
+The literal `()` has type
 `unit`. A `()` parameter in a definition or local binding expands to a
 relevant binder of type `unit` with a fresh, inaccessible name. It introduces
 an ordinary arrow and lambda, not an erased product. `base` is not a built-in
@@ -36,16 +41,26 @@ variable bound inside a product cannot escape through such a solution.
 
 ```text
 type nat =
-  | Zero
-  | Succ of nat
+  | Zero : nat
+  | Succ : nat -> nat
 
 type vec<'a>(n:nat) =
   | Nil : vec<'a>(Zero)
-  | Cons (m:nat) : 'a * vec<'a>(m) -> vec<'a>(Succ(m))
+  | Cons : {m:nat} -> 'a -> vec<'a>(m) -> vec<'a>(Succ m)
 ```
 
-`Cons<int>{m}(x, xs)` checks `xs` at `vec<int>(m)`. Omitting `{m}` asks
-the checker to infer it from the fields. Constructor-local indices are not
+Index constructors take space-separated arguments in signatures and explicit
+erased applications. Group nested applications, as in `vec<int>(Succ (Succ Zero))`
+or `head<int>{Succ Zero}`. The older `Succ(n)` spelling is also accepted.
+
+Constructor signatures consist of leading erased binders, ordinary arrow
+domains and a result in the declared family with unchanged type parameters.
+Each domain is one field, including a tuple or a parenthesized arrow. A
+saturated constructor is a direct introduction. Missing fields elaborate to
+fresh typed lambdas, subject to the ordinary erased rank checks.
+
+`Cons<int>{m} x xs` checks `xs` at `vec<int>(m)`. Omitting `{m}` asks
+the checker to infer it from the arguments and expected result. Constructor-local indices are not
 fields. Function application substitutes its argument in the codomain.
 Use `f{m}` for explicit erased instantiation; an ordinary application can
 infer leading erased binders from its argument when that determines them.
@@ -66,8 +81,32 @@ Matching a local of ordinary data type also relates that local to the tag
 applied to the pattern fields. These equations apply only inside the arm.
 Equal constructor heads decompose; distinct heads clash. Cyclic refinements
 are rejected. A clash permits omission of that arm. All reachable arms must
-occur in declaration order. `Cons {m} (x, xs)` names the local predecessor;
+occur in declaration order. `| Cons {m} x xs => body` names the local predecessor;
 its scope ends at the arm. See [vectors.opt](../../examples/vectors.opt).
+
+Tuple types `A * B * C` and terms `(a, b, c)` have the same flat arity,
+at least two. Grouping a subtuple changes the type. Formation, conversion
+and checking proceed componentwise. Patterns are names, wildcards or tuples
+of patterns; named variables must be distinct within a pattern or arm.
+Each tuple pattern demands the outer constructor and binds its fields lazily.
+Nested tuple patterns introduce further eliminations. They do not permit
+refutable constructor tests inside an arm.
+
+## Records
+
+`type person = { name: string; age: int }` introduces a nominal family with
+one private constructor of type `string -> int -> person`. Labels are distinct
+and ordered by declaration. Record families may have type parameters but no
+index binders. A manifest signature must agree on labels, order and types;
+an abstract signature exposes neither construction nor projection.
+
+Checking `{ age = 42; name = "Ada" }` against `person` checks each field at
+its declared type and emits the constructor in declaration order. Without an
+expected type, the labels must identify exactly one visible record and it
+must have no type parameters. `p.age` synthesizes the receiver type, then
+elaborates to a one-arm match returning the corresponding field. This forces
+the outer constructor but not the other fields. Both forms use ordinary data
+rank and visibility checks after erasure.
 
 ## Projection
 
@@ -78,7 +117,12 @@ its scope ends at the arm. See [vectors.opt](../../examples/vectors.opt).
 | `{x:A} -> B` | `erase(B)` |
 | `fun {x:A} => body` | `erase(body)` |
 | `f{i}` | `erase(f)` |
-| `C<T>{i}(fields)` | `C<erase(T)>(erase(fields))` |
+| `C<T>{i} x y` | `C<erase(T)> (erase(x)) (erase(y))` |
+| `A * B * C` | Private three-field family applied to the erased component types |
+| `(a, b, c)` | The family's single constructor applied to the erased fields |
+
+There is one private family per tuple arity, canonical across compilation
+units. Tuple elimination projects to an ordinary one-arm data match.
 
 The other constructs project recursively. Index substitution leaves this
 projection unchanged. Desugaring numbers only runtime binders and retains

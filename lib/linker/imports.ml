@@ -20,7 +20,7 @@ let create (libraries : Artifact.t list) =
       | None -> Desugar.fail "%s requires library %s" lib.name name
       | Some actual when actual <> expected -> Desugar.fail "%s requires a different build of %s" lib.name name
       | Some _ -> ()) lib.requires) libraries;
-  let declarations = List.concat_map (fun (lib : Artifact.t) -> lib.declarations) libraries in
+  let declarations = List.concat_map (fun (lib : Artifact.t) -> lib.declarations) libraries |> Tuples.merge in
   let families = family_names declarations in
   Desugar.distinct "family" families;
   let graphs = Hashtbl.create 16 in

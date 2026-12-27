@@ -1,0 +1,285 @@
+# SINE: Symmetric interaction net engine
+
+SINE is a small single-threaded runtime, written in C, for an experimental functional language and for exploring optimal reduction. It reduces nets of symmetric interaction combinators, extended with references, numbers, operators, byte buffers and IO. The design is inspired by HVM2 and keeps its node set, but it uses a different memory layout, has native buffers, and performs IO inside the reduction instead of in an outer loop.
+
+## 1. Symmetric interaction combinators (2-SIC)
+
+### 1.1 Agents and ports
+
+Every cell has **1 principal port** (`p`) and `n` **auxiliary ports** (`a1`, `a2`, ...):
+
+| Agent | Symbol | Arity | Ports |
+| :--- | :---: | :---: | :--- |
+| **Constructor** | ζ  | 2 | `p` (principal), `a1`, `a2` |
+| **Duplicator** | δ | 2 | `p` (principal), `a1`, `a2` |
+| **Eraser** | ε | 0 | `p` (principal only) |
+
+An **active pair** occurs whenever two cells are connected via their principal ports (`p <-> p`).
+
+### 1.2 Interaction rules (6 total)
+
+Let $\alpha, \beta \in \{\zeta, \delta\}$ represent the two binary agent types.
+
+#### A. Annihilation rules (same agent type)
+
+When two cells of the **same kind** meet at their principal ports, both cells are deleted and matching auxiliary ports are wired directly together.
+
+1. **Constructor–Constructor ($\zeta \bowtie \zeta$):**
+   $$\zeta(p;\, a_1, a_2) \bowtie \zeta(p;\, b_1, b_2) \implies (a_1 \leftrightarrow b_1),\; (a_2 \leftrightarrow b_2)$$
+
+2. **Duplicator–Duplicator ($\delta \bowtie \delta$):**
+   $$\delta(p;\, a_1, a_2) \bowtie \delta(p;\, b_1, b_2) \implies (a_1 \leftrightarrow b_1),\; (a_2 \leftrightarrow b_2)$$
+
+3. **Eraser–Eraser ($\varepsilon \bowtie \varepsilon$):**
+   $$\varepsilon(p) \bowtie \varepsilon(p) \implies \emptyset \quad \text{(both cells vanish)}$$
+
+> **Note on "Symmetric":** Unlike Lafont's original interaction combinators (where one annihilation rule crosses auxiliary wires `a1 <-> b2, a2 <-> b1`), in **2-SIC** both ζ and δ annihilate identically without crossing wires.
+
+#### B. Commutation rules (different agent types)
+
+When two cells of **different kinds** meet at their principal ports, they pass through and duplicate each other.
+
+4. **Constructor–Duplicator ($\zeta \bowtie \delta$):**
+   $$\zeta(p;\, a_1, a_2) \bowtie \delta(p;\, b_1, b_2) \implies \begin{cases} \delta(a_1;\, x_1, x_2), \quad \delta(a_2;\, y_1, y_2) \\ \zeta(b_1;\, x_1, y_1), \quad \zeta(b_2;\, x_2, y_2) \end{cases}$$
+
+   ```text
+      a1       a2              a1         a2
+       \       /                |         |
+       [   ζ   ]               [δ]       [δ]
+           |                   / \       / \
+           p        ===>     x1   x2   y1   y2
+           |                  \    \   /    /
+       [   δ   ]               \    \ /    /
+       /       \                \    X    /
+      b1       b2               [ζ]     [ζ]
+
+                                 |       |
+                                 b1      b2
+   ```
+
+5. **Constructor–Eraser ($\zeta \bowtie \varepsilon$):**
+   $$\zeta(p;\, a_1, a_2) \bowtie \varepsilon(p) \implies \varepsilon(a_1),\; \varepsilon(a_2)$$
+
+6. **Duplicator–Eraser ($\delta \bowtie \varepsilon$):**
+   $$\delta(p;\, a_1, a_2) \bowtie \varepsilon(p) \implies \varepsilon(a_1),\; \varepsilon(a_2)$$
+
+   ```text
+      a1       a2              a1       a2
+       \       /                |        |
+       [ α ∈ {ζ,δ} ]   ===>    [ε]      [ε]
+           |
+           p
+           |
+          [ε]
+   ```
+
+### 1.3 Compact algebraic summary
+
+For $\alpha, \beta \in \{\zeta, \delta\}$ with $\alpha \neq \beta$:
+
+* **Binary Annihilation:** $\alpha(p;\, a_1, a_2) \bowtie \alpha(p;\, b_1, b_2) \implies a_1 \leftrightarrow b_1,\; a_2 \leftrightarrow b_2$
+* **Nullary Annihilation:** $\varepsilon(p) \bowtie \varepsilon(p) \implies \emptyset$
+* **Binary Commutation:** $\alpha(p;\, a_1, a_2) \bowtie \beta(p;\, b_1, b_2) \implies \beta(a_1;\, x_1, x_2),\; \beta(a_2;\, y_1, y_2),\; \alpha(b_1;\, x_1, y_1),\; \alpha(b_2;\, x_2, y_2)$
+* **Erasure Commutation:** $\alpha(p;\, a_1, a_2) \bowtie \varepsilon(p) \implies \varepsilon(a_1),\; \varepsilon(a_2)$
+
+## 2. Extensions to 2-SIC
+
+The runtime keeps ζ, δ and ε, gives the two binary agents a label, and adds four nullary agents and one binary agent.
+
+| Agent | Arity | Meaning |
+| :--- | :---: | :--- |
+| `CON` *l*, `DUP` *l* | 2 | ζ and δ with a 12-bit label *l*; each instantiated fan class has a fresh identity |
+| `ERA` | 0 | ε |
+| `REF` *d* | 0 | a reference to definition *d*, a closed net with one free port |
+| `NUM` | 0 | a number: a 60-bit integer, or a double with its low 4 bits cut |
+| `OPR` *op* | 2 | an operator: `x` at the principal port, `y` at the first auxiliary port, result at the second |
+| `BUF` | 0 | an immutable byte buffer |
+| `TOK` | 0 | the world token, which orders IO; the runtime creates exactly one |
+
+### 2.1 Rules
+
+| Pair | Action |
+| :--- | :--- |
+| binary – binary, matching constructor label, fan identity or operator | annihilate, as in 1.2 |
+| binary – binary, otherwise | commute, as in 1.2 |
+| demanded `REF` | replace the reference by a fresh copy of its definition |
+| `NUM`, `BUF` or `TOK` – `OPR` | operate (2.2) |
+| any other nullary – binary | copy the nullary agent to both auxiliary ports |
+| nullary – nullary | both vanish |
+
+The copying rule covers erasure and the duplication of numbers and buffers by a `DUP`.
+
+### 2.2 Operators
+
+An operator fires when both `x` and `y` are values (`NUM`, `BUF` or `TOK`), in whichever order they arrive. Unary operators ignore `y` but still wait for it, so give them a literal 0. Numbers are untyped: the operator decides whether it reads an integer or a float.
+
+| Operator | `x`, `y` | Result |
+| :--- | :--- | :--- |
+| `ADD` `SUB` `MUL` `DIV` `REM` `AND` `OR` `XOR` `SHL` `SHR` | integers | integer; division by zero gives 0 |
+| `EQ` `LT` | integers | 0 or 1 |
+| `FADD` `FSUB` `FMUL` `FDIV` | floats | float |
+| `FLT` | floats | 0 or 1 |
+| `ITOF` `FTOI` | number, ignored | converted number |
+| `LEN` | buffer, ignored | length |
+| `GET` | buffer, index | byte, or 0 if out of range |
+| `CAT` | buffer, buffer | concatenation |
+| `BYTE` | integer, ignored | one-byte buffer |
+| `PUSH` | token, value | token; the value becomes an argument of the next `CALL` |
+| `CALL` | token, function number | a `CON` pair (token, result of the foreign function) |
+
+`SWI` is the exception: only `x` is an operand. Its first auxiliary port must lead to a `CON` pair of branches (label 0). If `x` is 0 the result is wired to the first branch and the second is erased; otherwise the reverse.
+
+### 2.3 Differences from HVM2
+
+* **Labels:** HVM2 has one `CON` and one `DUP`.
+* **Numbers:** 60 bits here, 24 in HVM2.
+* **Switch:** a node type in HVM2, which also passes the predecessor to the second branch; here an operator code that only selects.
+* **`REF` meeting `DUP`:** expanded on demand here, not copied as an opaque reference.
+* **IO:** HVM2 performs effects in a loop outside the reducer and passes strings as lists in the net. Buffers and the token replace both.
+
+## 3. Implementation
+
+Files: [sine.h](sine.h) (formats, API), [sine.c](sine.c) (engine), [main.c](main.c) (command-line runner), [test.c](test.c) (tests). The engine is single-threaded and checks nothing: images are trusted, and an ill-typed program crashes.
+
+### 3.1 Memory layout
+
+* **Port:** 64 bits, `val:48 | ext:12 | tag:4`.
+* **Tags:** `VAR` (an auxiliary slot); nullary `ERA`, `NUM`, `BUF`, `TOK`, `REF` (payload in the upper 60 bits); binary `CON`, `DUP`, `OPR` (`val` = node, `ext` = label or operator).
+* **Memory:** one array of slots. A node is two adjacent slots, its auxiliary ports. Freed nodes form a LIFO free list. Slot 0 is the root.
+* **Principal ports:** a side table records each binary agent and its peer for traversal from an auxiliary port.
+* **Wires:** two auxiliary slots wired together hold each other's `VAR`.
+* **Sizes:** `sine_cap` slots (default 2^28, touched lazily), plus a principal pair, a fan identity and a waiting stack entry per node. Unreachable subgraphs are not garbage collected.
+
+### 3.2 Reduction
+
+* **`wire(a, b)`** writes the other side into each `VAR` slot and updates the principal links of binary agents.
+* **The loop** follows principal links from a requested result slot. It saves waiting nodes and resumes at the nearest one after each interaction. Readback descends into returned nodes, stopping at wires back to an exposed node.
+* **Annihilation** wires the slots pairwise and frees both nodes. **Commutation** allocates four nodes, wires them and frees the two old ones.
+* **Reading order:** within a rule, each slot is read just before it is wired, because an earlier wiring may have changed it.
+* **Evaluation is demand-driven.** Active pairs outside the requested result do not have to reduce. The compiler does not insert activation lambdas around arguments or branches.
+
+### 3.3 Definitions
+
+A definition is stored as a template: its node slots, a root port and its redexes, with nodes numbered locally. Expansion relocates the nodes, records the principal connections and wires the root to the requesting port. Each distinct fan label in one expansion gets a fresh runtime identity. Repeated labels in that expansion denote descendants of the same fan, including those produced by static commutation. Independent fan sites in one definition must use distinct labels. Commutation copies the identity; separate expansions never share it.
+
+### 3.4 Operators
+
+* **Waiting:** when `x` arrives and slot 0 already holds a value, the result is computed and wired to whatever slot 1 is connected to, and the node is freed. Otherwise `x` is stored in slot 0 and the node turns round: its port, with the `FLIP` bit set, is wired to whatever slot 0 was connected to, so `y` will arrive at the principal port.
+* **`SWI`** allocates one `CON` node holding the result wire in one slot and `ERA` in the other, and lets it annihilate with the pair of branches.
+
+### 3.5 Buffers
+
+A `BUF` port holds a pointer to a heap block with a reference count, a length and the bytes. Being copied by a binary node adds a reference; vanishing against another nullary agent drops one; operators and foreign functions drop the references they consume. The block is freed at zero. Buffer literals from the image are never freed.
+
+### Custom operators
+
+The default Makefile enables Optimal's pure operators. To build standalone
+without them, run `make -B EXTENSIONS= sine`. A different extension header
+can be selected with `make -B EXTENSIONS="path/operators.h path/operators.def" sine`.
+
+The header defines inline functions of type `port (port, port)` and sets
+`SINE_OPERATOR_LIST` to the name of a repeatable X-macro include. The
+[operator list](../runtime/operators.def) supplies both C dispatch and the
+compiler's [generated registry](../runtime/operators.ml.in). For example:
+
+```c
+BUILTIN(GET, 20, String, Int, Int)
+CUSTOM(STRCMP, 64, String, String, Int, string_compare)
+```
+
+Fields are name, stable opcode, left type, right type, result type and
+(for a custom operator) C function. Use `Int` or `String`, or `Ignored` for
+the second operand of a unary function. Codes 64 through 2047 are available;
+the next bit is reserved for operand reversal. Keep codes and signatures
+compatible across images and runtimes. The reducer supplies arguments in
+source order. Consume each buffer reference exactly once, by dropping it
+or returning it. Do not perform effects or use the IO argument stack.
+
+Add the corresponding `external` declaration to the library. For reference
+evaluation and constant folding, add semantics in `Primitive.native` too.
+Unknown implementations stay in the graph during folding. Rebuild both
+compiler and runtime after registry changes.
+
+### 3.6 IO
+
+* **Start:** `sine_run` applies `main` to the token, with the result wired to the root slot.
+* **`PUSH`** stores its value in an argument array of 16 entries.
+* **`CALL`** runs `sine_ffi[n]` on that array, clears it, and returns a new `CON` node holding the token and the function's result.
+* **Ordering:** an effect happens during reduction, as soon as its operator has both the token and its other operand. There is one token, so effects cannot overlap, and their order is fixed by how the program threads the token.
+* **Foreign functions:** `sine_ffi` has 64 entries, and an embedder may fill the free ones. A function owns its buffer arguments and must drop them.
+
+| Number | Function | Arguments | Result |
+| :---: | :--- | :--- | :--- |
+| 0 | write | file descriptor, buffer | bytes written |
+| 1 | read | file descriptor, maximum length | buffer |
+| 2 | open | path, flags (raw OS values) | file descriptor |
+| 3 | close | file descriptor | 0 or -1 |
+
+## 4. Compiler interface: the image
+
+A compiler hands the runtime an *image*: a flat array of 64-bit words in host byte order.
+
+```text
+image = ndefs nbufs buf* def*
+buf   = len bytes               (bytes padded to a multiple of 8)
+def   = nnodes nredexes root slots[2 * nnodes] redexes[2 * nredexes]
+```
+
+* **`main`** is def 0. It is applied to the world token, and its result is the program's result.
+* **Ports** are built with the encoders in [sine.h](sine.h): `SINE_NOD(tag, ext, n)` is the principal port of local node `n`, `SINE_VAR(n, s)` is slot `s` of node `n`, and `SINE_NUM`, `SINE_REF`, `SINE_BUF` take a value, a def number and a buffer number.
+* **Rules the compiler must keep:** each node's principal port appears exactly once (in a slot, as the root, or in a redex); two slots wired together each hold the other's `SINE_VAR`; neither side of a redex is a `SINE_VAR`.
+
+There are two ways to run an image:
+
+* **As a file:** `sine image` prints the result; a second argument `-s` adds the interaction count and time.
+* **Linked in:** compile [sine.c](sine.c) into the executable, then call `sine_load(image)` and `sine_run()`. `sine_show` prints a result, `sine_cap` sets the memory size before loading, and `sine_itrs` counts interactions.
+
+Example, using the shorthand macros of [test.c](test.c):
+
+```c
+Port image[] = { 1, 0,      // one def, no buffers:  λw. (2 + 3) * 7
+    3, 1, C(0),             // 3 nodes, 1 redex, root = node 0
+    ERA, V(2, 1),           // node 0: λw. body, with w unused
+    I(3), O(MUL, 2),        // node 1: + 3, result to node 2
+    I(7), V(0, 1),          // node 2: * 7, result to the body
+    I(2), O(ADD, 1) };      // redex: 2 meets node 1
+```
+
+There is no text assembler yet.
+
+### 4.1 Linking libraries (not implemented)
+
+A library could be compiled to an image plus two tables. A linker would join such files into an ordinary image, so the runtime would not change.
+
+```text
+object  = image exports imports
+exports = (qualified name, type, def number)*
+imports = (qualified name, type)*       (REF number ndefs + k means import k)
+```
+
+* **Linking:** concatenate the buffers and defs, put `main` first and renumber. `REF` and `BUF` ports are recognised by their tag, so no relocation table is needed.
+* **Helper defs:** one source definition may become several defs; only its entry def is exported.
+* **Labels:** constructor labels must agree. Fan labels identify both template-local equivalence classes and profiling sites; they do not limit the number of dynamic identities.
+* **Also to agree on:** how types map to nets, and the foreign function numbers. The type in the tables is for the compiler only.
+
+## 5. Tests and measurements
+
+`make && ./test` builds everything and runs six hand-assembled images.
+
+| Test | Program | Exercises | Interactions |
+| :--- | :--- | :--- | ---: |
+| `arith` | (2 + 3) * 7 | operators | 4 |
+| `copy` | duplicate λx. x and apply both copies | commutation, annihilation | 6 |
+| `sum` | 1 + … + 10^6 by recursion | references, switch, waiting operators | 11,000,009 |
+| `pow2` | 2^24 by double recursion | the same, as a benchmark | 301,989,879 |
+| `bufs` | length of a buffer joined to itself | buffer literal, copy, `CAT`, `LEN` | 5 |
+| `io` | write "hello" to stdout | token, `PUSH`, `CALL` | 5 |
+
+Each demanded rewrite or reference expansion counts once. `SINE_PROFILE=1`
+reports the slot high-water mark, expansions and fan crossings by static site.
+`fresh` counts new fan identities, not copies from commutation. A fan-fan
+commutation contributes to the counters of both participants.
+
+
+## References
+ - [HVM2](https://github.com/HigherOrderCO/HVM2)

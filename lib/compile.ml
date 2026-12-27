@@ -24,7 +24,8 @@ let executable ?(stage = Fold.Full) program =
   assemble ~stage ~linked:Terms.no_imports ~import:missing ~export:missing program
 
 let client ?(stage = Fold.Full) imports (source : Ast.program) =
-  let unit_, scope, selected, core, globals = Package.build "$client" imports source.items in
+  let unit_, scope, selected, core, globals =
+    Package.build ~main:(source.result, source.main) "$client" imports source.items in
   let imports = Imports.create (unit_ :: selected.libraries) in
   let _, _, _, finish = Desugar.resolve imports.names imports.declarations [] in
   let result = Names.ty scope source.result in

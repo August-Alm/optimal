@@ -1,0 +1,16 @@
+CFLAGS = -O3 -std=gnu11 -Wall -Wextra
+EXTENSIONS ?= ../runtime/operators.h ../runtime/operators.def
+ifneq ($(EXTENSIONS),)
+CPPFLAGS += -I$(dir $(firstword $(EXTENSIONS))) -DSINE_EXTENSIONS='"$(notdir $(firstword $(EXTENSIONS)))"'
+endif
+
+all: sine test
+
+sine: main.c sine.c sine.h sine_ops.h scheduler.h $(EXTENSIONS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ main.c sine.c
+
+test: test.c sine.c sine.h sine_ops.h scheduler.h $(EXTENSIONS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test.c sine.c
+
+clean:
+	rm -f sine test

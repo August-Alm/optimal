@@ -27,3 +27,13 @@ and item =
 
 type library = item list
 type program = { items : item list; result : ty; main : expr }
+
+let external_definition name signature operator : group =
+  let op = Operators.find operator in
+  let left = Name ("$left", []) in
+  let call right = Binary (Native operator, left, right) in
+  let body = match op.right with
+    | Ignored -> call (Literal (Int 0))
+    | right -> Lam ("$right", scalar right, call (Name ("$right", []))) in
+  let body = Lam ("$left", scalar op.left, body) in
+  { params = []; members = [{ name; signature; body }] }

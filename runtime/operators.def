@@ -1,0 +1,7 @@
+BUILTIN(LEN, 19, String, Ignored, Int)
+BUILTIN(GET, 20, String, Int, Int)
+BUILTIN(CAT, 21, String, String, String)
+BUILTIN(BYTE, 22, Int, Ignored, String)
+CUSTOM(STRCMP, 64, String, String, Int, string_compare)
+CUSTOM(TAKE, 65, String, Int, String, string_take)
+CUSTOM(DROP, 66, String, Int, String, string_drop)

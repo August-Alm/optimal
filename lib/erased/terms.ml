@@ -62,9 +62,15 @@ and infer scope mode ctx = function
   | Literal (Int value) -> Primitive.check value; fresh scope.state Integer
   | Literal (Bool _) -> fresh scope.state Boolean
   | Literal Unit -> fresh scope.state Singleton
+  | Literal (String _) -> fresh scope.state Buffer
   | Binary (op, left, right) ->
       let left = infer scope mode ctx left and right = infer scope mode ctx right in
       let shape = match op, left.shape, right.shape with
+        | Primitive.Native name, first, second ->
+          let op = Operators.find name in
+          let scalar = function Operators.String -> Buffer | Int | Ignored -> Integer in
+          if first <> scalar op.left || second <> scalar op.right then raise (Error "invalid external operands");
+          scalar op.result
         | (Primitive.Eq | Ne), Boolean, Boolean -> Boolean
         | (Add | Sub | Mul | Div | Rem), Integer, Integer -> Integer
         | (Eq | Ne | Lt | Le | Gt | Ge), Integer, Integer -> Boolean

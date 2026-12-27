@@ -40,7 +40,7 @@ let rec resolve scope prefix = function
             { current with modules = bind key child current.modules }
         | Abstract _ | Manifest _ ->
             let decl, abstract = match spec with
-              | Abstract (family, params, indices) -> { family; params; indices; rules = []; constructors = [] }, true
+              | Abstract (family, params, indices) -> { family; params; indices; labels = []; constructors = [] }, true
               | Manifest decl -> decl, false
               | _ -> assert false in
             let entry = { declaration = { decl with family = join prefix decl.family }; abstract } in
@@ -87,16 +87,13 @@ let rec matching expected actual =
       Hashtbl.replace values entry.symbol item.symbol) spec.values;
     List.iter (fun (key, entry) ->
       let item = find "required type" key impl.types in
-      let rows (decl : data_decl) = List.map (fun (tag, fields) ->
-        let locals, result = match List.assoc_opt tag decl.rules with
-          | None -> [], None | Some (locals, result) -> locals, Some result in
-        let env = List.mapi (fun number (name, _) -> name, Variable ("#index" ^ string_of_int number)) locals in
-        let norm = Substitution.normalize decl.params env in
-        tag, List.map (fun (_, ty) -> norm ty) locals, List.map norm fields, Option.map norm result) decl.constructors in
+      let rows (decl : data_decl) = List.map (fun (tag, signature) ->
+        tag, normalize decl.params signature) decl.constructors in
       let sorts (decl : data_decl) = List.map (fun (_, ty) -> normalize decl.params ty) decl.indices in
       if sorts (map_decl (lookup types) entry.declaration) <> sorts item.declaration then
         Desugar.fail "index mismatch for %s" key;
       if not entry.abstract && (item.abstract ||
+          entry.declaration.labels <> item.declaration.labels ||
           rows (map_decl (lookup types) entry.declaration) <> rows item.declaration) then
         Desugar.fail "constructor mismatch for %s" key) spec.types;
     List.iter (fun (key, child) -> check child (find "required module" key impl.modules)) spec.modules;

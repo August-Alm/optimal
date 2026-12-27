@@ -1,5 +1,19 @@
-type literal = Int of int | Bool of bool | Unit
-type op = Add | Sub | Mul | Div | Rem | Eq | Ne | Lt | Le | Gt | Ge
+type literal = Int of int | Bool of bool | Unit | String of string
+type op = Add | Sub | Mul | Div | Rem | Eq | Ne | Lt | Le | Gt | Ge | Native of string
+
+let native name left right = match name, left, right with
+  | "LEN", String bytes, _ -> Some (Int (String.length bytes))
+  | "GET", String bytes, Int index ->
+      Some (Int (if index < 0 || index >= String.length bytes then 0 else Char.code bytes.[index]))
+  | "CAT", String left, String right -> Some (String (left ^ right))
+  | "BYTE", Int byte, _ -> Some (String (String.make 1 (Char.chr (byte land 255))))
+  | "STRCMP", String left, String right -> Some (Int (Int.compare (String.compare left right) 0))
+  | ("TAKE" | "DROP"), String bytes, Int count ->
+      let length = String.length bytes in
+      let split = max 0 (min length count) in
+      Some (String (if name = "TAKE" then String.sub bytes 0 split
+                    else String.sub bytes split (length - split)))
+  | _ -> None
 
 let wrap value = (value lsl 3) asr 3
 
@@ -7,6 +21,8 @@ let check value =
   if wrap value <> value then raise (Types.Error "integer outside signed 60-bit range")
 
 let eval op left right = match op, left, right with
+  | Native name, _, _ -> (match native name left right with
+      | Some result -> result | None -> raise (Types.Error ("cannot evaluate external " ^ name)))
   | Eq, Int left, Int right -> Bool (left = right)
   | Ne, Int left, Int right -> Bool (left <> right)
   | Eq, Bool left, Bool right -> Bool (left = right)

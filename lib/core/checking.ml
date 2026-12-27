@@ -19,14 +19,19 @@ let declaration env owner tag = match owner with
       | [_, decl] -> decl
       | _ -> fail "unknown or ambiguous constructor %s" tag
 
-let rule decl tag = match List.assoc_opt tag decl.rules with
-  | Some rule -> rule
-  | None -> [], Data (decl.family, List.map (fun name -> Param name) decl.params)
-
 let instantiate env (decl : data_decl) args locals ty =
   let params = zip decl.family decl.params args in
   let builtin name = if List.mem_assoc name env.families then None else primitive name in
   Substitution.apply ~params ~builtin ~binder:(fun _ -> fresh env "$") locals ty
+
+let visible_record visible decl =
+  decl.labels <> [] && Option.fold ~none:true ~some:(List.mem decl.family) visible
+
+let record_fields env visible family args =
+  let decl = find "record" family env.families in
+  if not (visible_record visible decl) then fail "%s is not a visible record" family;
+  let _, domains, _ = constructor_parts (find "record constructor" "$record" decl.constructors) in
+  zip family decl.labels (List.map (instantiate env decl args []) domains)
 
 let rec as_index env = function
   | Name (name, []) -> let _, _, value = find "index" name env.locals in value
@@ -52,6 +57,7 @@ let expression initial (globals : globals) recursive value expected =
     | Literal (Int _ as value) -> Literal value, Int
     | Literal (Bool _ as value) -> Literal value, Bool
     | Literal Unit -> Literal Unit, Unit
+    | Literal (String bytes) -> Literal (String bytes), String
     | Name (name, args) ->
         let ty = match List.assoc_opt name env.locals with
           | Some (Erased, _, _) -> fail "erased index %s used computationally" name
@@ -65,6 +71,9 @@ let expression initial (globals : globals) recursive value expected =
         Name (name, args), ty
     | Binary (op, left, right) ->
         let left, dom, result = match op with
+          | Primitive.Native name ->
+            let operator = Operators.find name in
+            fst (infer ~expected:(scalar operator.left) env left), scalar operator.right, scalar operator.result
           | Primitive.Eq | Ne ->
               let left, dom = visit left in
                 if dom <> Int && dom <> Bool then fail "expected integer or boolean operands";
@@ -96,40 +105,115 @@ let expression initial (globals : globals) recursive value expected =
         (match ty with
          | Pi (Erased, key, dom, cod) -> Inst (fn, arg), Substitution.apply [key, term env dom arg] cod
          | _ -> fail "expected an erased product")
-    | App (fn, arg) ->
-        let fn, ty = visit fn in
-        let rec apply pending = function
-          | Pi (Erased, key, _, cod) ->
+    | App _ ->
+        let rec spine args = function
+          | App (fn, arg) -> spine (arg :: args) fn
+          | head -> head, args in
+        let rec apply pending (fn, ty) args = match args, ty with
+          | [], _ ->
+              if pending <> [] then Option.iter (fun goal -> equal env goal ty) expected;
+              fn, close env pending ty
+          | _, Pi (Erased, key, _, cod) ->
               let meta = fresh env "?" in
-              apply (meta :: pending) (Substitution.apply [key, Variable meta] cod)
-          | Pi (Relevant, key, dom, cod) ->
+              apply (meta :: pending) (fn, Substitution.apply [key, Variable meta] cod) args
+          | arg :: rest, Pi (Relevant, key, dom, cod) ->
               let arg, _ = infer ~expected:dom env arg in
               let result = if mentions key cod then Substitution.apply [key, as_index env arg] cod else cod in
-                arg, close env pending result
-              | Arr (dom, cod) ->
-                let arg, _ = infer ~expected:dom env arg in
-                arg, close env pending cod
+              apply pending (App (fn, arg), result) rest
+          | arg :: rest, Arr (dom, cod) ->
+              let arg, _ = infer ~expected:dom env arg in
+              apply pending (App (fn, arg), cod) rest
           | _ -> fail "expected a function" in
-        let arg, result = apply [] ty in
-        App (fn, arg), result
+        (match spine [] expr with
+         | Con (tag, types, indices, fields), args ->
+             elaborate expected env (Con (tag, types, indices, fields @ args))
+         | head, args -> apply [] (visit head) args)
     | Bind (name, ty, value, body) ->
         let value, domain = infer ?expected:(Option.map ann ty) env value in
         let key = fresh env "$" in
         let body, result = infer ?expected (bind env name Relevant domain (Variable key)) body in
         let result = if mentions key result then Substitution.apply [key, as_index env value] result else result in
         Bind (name, domain, value, body), result
+    | Record (visible, fields) ->
+        let labels = List.map fst fields in
+        distinct labels;
+        let family, args = match expected with
+          | Some (Data (family, args)) -> family, args
+          | Some _ -> fail "record literal requires a record type"
+          | None ->
+              let matches (_, decl) = visible_record visible decl &&
+                List.sort String.compare labels = List.sort String.compare decl.labels in
+              match List.filter matches env.families with
+              | [family, { params = []; _ }] -> family, []
+              | [] -> fail "no visible record has these fields"
+              | _ -> fail "ambiguous or generic record literal; annotate its type" in
+        let domains = record_fields env visible family args in
+        List.iter (fun label -> if not (List.mem_assoc label domains) then
+          fail "unknown field %s in %s" label family) labels;
+        let values = List.map (fun (label, domain) ->
+          fst (infer ~expected:domain env (find "record field" label fields))) domains in
+        Con ((Some family, "$record"), args, [], values), Data (family, args)
+    | Project (visible, value, label) ->
+        let value, ty = visit value in
+        let family, args = match ty with
+          | Data (family, args) -> family, args
+          | _ -> fail "expected a record for .%s" label in
+        let fields = record_fields env visible family args in
+        let result = find "record field" label fields in
+        let names = List.map (fun (field, _) -> "$field." ^ field) fields in
+        let arm = (Some family, "$record"), [], names, Name ("$field." ^ label, []) in
+        Match (Some family, value, result, [arm]), result
+    | Tuple (_, fields) ->
+        if List.length fields < 2 then fail "a tuple requires at least two fields";
+        let components = match expected with
+          | Some (Product types) -> zip "tuple" types fields |> List.map (fun (ty, field) ->
+              infer ~expected:ty env field)
+          | Some _ -> fail "expected a non-tuple value"
+          | None -> List.map visit fields in
+        let fields, types = List.split components in
+        let ty = Product types in
+        Tuple (ty, fields), ty
+    | Unpack (names, value, result, body) ->
+        let value, ty = visit value in
+        let types = match ty with Product fields -> fields | _ -> fail "expected a tuple" in
+        distinct names;
+        let keys = List.map (fun _ -> fresh env "$") names in
+        let local = List.fold_left2 (fun ctx (name, ty) key ->
+          bind ctx name Relevant ty (Variable key)) env (zip "tuple pattern" names types) keys in
+        let expected = match result with None -> expected | Some ty -> Some (ann ty) in
+        let body, ty = infer ?expected local body in
+        if List.exists (fun key -> mentions key ty) keys then fail "tuple index escapes pattern";
+        Unpack (names, value, ty, body), ty
     | Con ((owner, tag), args, indices, fields) ->
         let decl = declaration env owner tag in
-        let locals, result = rule decl tag in
+        let signature = find "constructor" tag decl.constructors in
+        let locals, domains, result = constructor_parts signature in
         let args' = List.map ann args in
+        let abstract = indices = [] && locals <> [] && fields = [] &&
+          (match expected with None | Some (Pi (Erased, _, _, _)) -> true | _ -> false) in
         let pending = ref [] in
-        let bindings = if indices = [] then List.map (fun (name, _) ->
+        let bindings = if abstract then List.map (fun (name, _) -> name, Variable (fresh env "$")) locals
+          else if indices = [] then List.map (fun (name, _) ->
           let key = fresh env "?" in pending := key :: !pending; name, Variable key) locals
           else zip tag locals indices |> List.map (fun ((name, sort), value) -> name, term env sort value) in
         let inst = instantiate env decl args' bindings in
-        let fields = zip tag (find "constructor" tag decl.constructors) fields |> List.map (fun (ty, field) ->
+        let supplied, missing = List.take (List.length fields) domains, List.drop (List.length fields) domains in
+        let fields = zip tag supplied fields |> List.map (fun (ty, field) ->
           fst (infer ~expected:(inst ty) env field)) in
-        Con ((Some decl.family, tag), args, indices, fields), close env !pending (inst result)
+        let missing = List.map (fun ty -> fresh env "$field", inst ty) missing in
+        let values = fields @ List.map (fun (name, _) -> Name (name, [])) missing in
+        let body = Con ((Some decl.family, tag), args, indices, values) in
+        let body, ty = List.fold_right (fun (name, domain) (body, ty) ->
+          Lam (name, domain, body), Arr (domain, ty)) missing (body, inst result) in
+        if abstract then
+          List.fold_right2 (fun (_, sort) (_, key) (body, ty) ->
+            match key with
+            | Variable name -> Ghost (name, sort, body), Pi (Erased, name, sort, ty)
+            | _ -> assert false) locals bindings (body, ty)
+        else begin
+          if !pending <> [] then Option.iter (fun goal -> equal env goal ty) expected;
+          body, close env !pending ty
+        end
     | Match (owner, scrutinee, result, arms) ->
         let scrutinee, ty = visit scrutinee in
         let motive = ref (match result with Some ty -> Some (ann ty) | None -> expected) in
@@ -137,9 +221,9 @@ let expression initial (globals : globals) recursive value expected =
         let decl = find "family" family env.families in
         if Option.fold ~none:false ~some:((<>) family) owner then fail "wrong match family";
         let remaining = ref arms in
-        let branch (tag, fields) =
+        let branch (tag, signature) =
           let local = fork env in
-          let locals, target = rule decl tag in
+          let locals, fields, target = constructor_parts signature in
           let bindings = List.map (fun (name, _) -> name, Variable (fresh local "$")) locals in
           let inst = instantiate local decl args bindings in
           let _, _, produced = shape (inst target) in

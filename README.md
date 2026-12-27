@@ -48,7 +48,7 @@ opam exec -- dune exec optimal -- client.opt
 An `.olib` output selects a library build and derives `Math` from `math.opt`.
 `import Math` looks for `math.olib` beside the source. Add `open Math` after
 the import to write `twice 21`. Qualified types and constructors work too:
-`Boxes.box<int>`, `Boxes.Box<int>(21)` or `Boxes.box.Box<int>(21)`.
+`Boxes.box<int>`, `Boxes.Box<int> 21` or `Boxes.box.Box<int> 21`.
 The client needs no library source and produces a standalone SINE image.
 Use `--library NAME` to set the module name and `-l FILE` to supply artifacts
 in other locations. These flags do not put names into scope:
@@ -91,7 +91,7 @@ compile as `ops.olib` from `ops.opt`, then use `import Ops` and
 `module AddTwo = Ops.Twice(Ops.Inc)` in another file. Application relocates
 compiled references and checks the argument's rank constraints. Same-group
 recursion remains monomorphic in type parameters. Rebuild older artifacts for
-format v6, which records primitive types explicitly in dependent signatures.
+format v9, which stores record field labels as part of each type declaration.
 
 The versioned JSON artifact contains named data declarations, dependency
 fingerprints, signatures, one symbolic rank scheme per group, and graph
@@ -105,7 +105,7 @@ only trusted artifacts and images.
 
 `def twice (x: int): int = x + x` expands to
 `def twice: int -> int = fun (x: int) => x + x`. Parameters can be repeated
-and can include erased binders. Function types and match arms still use `->`.
+and can include erased binders. Function types use `->`; lambdas and match arms use `=>`.
 Local functions use the same shorthand: `let increment (x: int) = x + 1`
 expands to `let increment = fun (x: int) => x + 1`.
 
@@ -121,7 +121,59 @@ checker infers a binding from its value. It checks match arms against the
 surrounding type or infers a result from the first reachable arm. Parameter
 types and definition results remain explicit.
 
-The primitive types are `int`, `bool`, and `unit`. The only value of `unit`
+## Constructors and tuples
+
+```text
+type list<'a> =
+	| Nil : list<'a>
+	| Cons : 'a -> list<'a> -> list<'a>
+
+def first_or_zero (xs: list<int>): int =
+	match xs with
+	| Nil => 0
+	| Cons x rest => x
+
+def main: int =
+	let prepend = Cons<int> 42
+	first_or_zero (prepend Nil<int>)
+```
+
+Every tag has a signature, including nullary tags. `A : int -> bool -> example`
+takes two fields (`A 1 true`), while `B : int * bool -> example` takes one
+tuple (`B (1, true)`). Match them as `| A n flag => ...` and
+`| B (n, flag) => ...`. Constructors can be passed as functions or partially
+applied. Type arguments remain explicit.
+
+`int * bool * string` is a flat triple, distinct from `int * (bool * string)`.
+Tuple patterns can nest in constructor fields, `let`, a single tuple match arm,
+and typed parameters such as `def fst<'a,'b> ((x,_): 'a * 'b): 'a = x`.
+Each `_` ignores one field without forcing it. Nested constructor patterns
+are not supported.
+
+## Records
+
+```text
+type person = { name: string; age: int }
+
+def birthday (p: person): person =
+	{ name = p.name; age = p.age + 1 }
+
+def main: int =
+	let ada = { age = 41; name = "Ada" }
+	(birthday ada).age
+```
+
+Records are nominal: two declarations with the same fields define distinct
+types. Give each field exactly once, in any order. A literal uses its expected
+type or, without one, the unique visible non-generic record with those labels.
+For example, given `type box<'a> = { value: 'a }`, write
+`let b: box<person> = { value = ada }`. Projections chain (`b.value.age`)
+and bind more tightly than function application. Reading one field does not
+force the others.
+
+## Primitive values
+
+The primitive types are `int`, `bool`, `string`, and `unit`. The only value of `unit`
 is `()`. An empty parameter list binds one anonymous runtime argument of
 type `unit`, so `answer` below has type `unit -> int` and `answer ()` has
 type `int`.
@@ -133,6 +185,43 @@ def main: int =
 	get ()
 ```
 
+## Strings
+
+Strings are immutable byte sequences. Literal text is UTF-8; escapes include
+`\n`, `\r`, `\t`, `\0`, `\"`, `\\`, `\xFF` (one byte) and `\u{03BB}`
+(one Unicode scalar). `++` concatenates strings, associates to the left and
+has the precedence of `+`. It needs no import. All other string operations
+are functions in [stdlib/string.opt](stdlib/string.opt).
+
+```text
+import String
+def main: string =
+	let greet (name: string) = "Hello, " ++ name ++ "!"
+	greet (String.slice "λabc" 2 3)
+```
+
+Build the library and run the example as `client.opt`:
+
+```sh
+make -C SINE sine
+opam exec -- dune exec optimal -- stdlib/string.opt stdlib/string.olib
+opam exec -- dune exec optimal -- -l stdlib/string.olib client.opt client.sine
+./SINE/sine client.sine
+```
+
+`String.length` counts bytes. `String.get s i` returns a byte (0 to 255),
+or **0** for a negative or out-of-range index. Check bounds separately to
+distinguish a missing byte from NUL. `String.byte` uses the low eight bits.
+`String.take s n` and `String.drop s n` clamp the split to the string bounds.
+`String.slice s start count` drops `start` bytes then takes `count` bytes.
+These operations can split a UTF-8 character. `String.compare` returns -1,
+0 or 1 in unsigned byte order. Use `String.equal` for content equality.
+
+`external get : string -> int -> int = "GET"` binds a registered pure
+operator, not a C symbol or an IO call. The compiler checks the signature
+and builds an ordinary curried function. See [SINE](SINE/README.md#custom-operators)
+for the registration protocol.
+
 ## Dependent Core
 
 [The vector library](examples/vectors.opt) defines length-indexed vectors,
@@ -143,10 +232,10 @@ A client beside that library can write:
 ```text
 import Vectors
 open Vectors
-def main : int = head<int>{Zero} (replicate<int> (Succ(Zero)) 42)
+def main : int = head<int>{Zero} (replicate<int> (Succ Zero) 42)
 ```
 
-`head` takes an erased predecessor `{n:nat}` and a `vec<'a>(Succ(n))`.
+`head` takes an erased predecessor `{n:nat}` and a `vec<'a>(Succ n)`.
 The empty case is impossible. `replicate` takes a runtime `(n:nat)` because
 it matches on the length. The vector itself stores only the element and tail
 in each `Cons`, just like a list. Index conversion is limited to variables

@@ -41,6 +41,12 @@ let constructor ~pattern scope explicit tags =
 
 let expression scope =
   let annotation = ty scope in
+  let rec records scope =
+    List.filter_map (fun (_, entry) ->
+      if entry.abstract || entry.declaration.labels = [] then None
+      else Some entry.declaration.family) scope.types @
+    List.concat_map (fun (_, nested) -> records nested) scope.modules in
+  let visible = lazy (Some (records scope)) in
   let rec visit locals expr =
     let emit = visit locals in
     match expr with
@@ -52,6 +58,12 @@ let expression scope =
           let context, short = owner scope name in (find "value" short context.values).symbol in
         Name (symbol, List.map annotation args)
     | App (fn, arg) -> App (emit fn, emit arg)
+    | Record (_, fields) ->
+      Record (Lazy.force visible, List.map (fun (label, value) -> label, emit value) fields)
+    | Project (_, value, label) -> Project (Lazy.force visible, emit value, label)
+    | Tuple (ann, fields) -> Tuple (Option.map annotation ann, List.map emit fields)
+    | Unpack (names, value, ann, body) ->
+      Unpack (names, emit value, Option.map annotation ann, visit (names @ locals) body)
     | Binary (op, left, right) -> Binary (op, emit left, emit right)
     | If (cond, yes, no) -> If (emit cond, emit yes, emit no)
     | Lam (name, dom, body) -> Lam (name, annotation dom, visit (name :: locals) body)

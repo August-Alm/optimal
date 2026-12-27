@@ -1,10 +1,13 @@
 open Artifact
 
-let build name available items =
+let build ?main name available items =
   let plan, scope, interface = Elaborate.run available.Imports.libraries name items in
   let imports = Imports.select available plan.imports in
   let declarations = List.rev plan.declarations in
-  let all = imports.declarations @ declarations in
+  let parameters = List.filter_map (function Plan.Parameter value -> Some value.ty | _ -> None) plan.steps in
+  let definitions = List.filter_map (function Plan.Define group -> Some group | _ -> None) plan.steps in
+  let declarations = declarations @ Tuples.layouts ?main declarations parameters definitions in
+  let all = Tuples.merge (imports.declarations @ declarations) in
   let core = Indices.create all and globals = ref [] in
   Signature.validate core interface;
   let families = Imports.family_names all in

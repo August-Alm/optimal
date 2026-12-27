@@ -36,9 +36,11 @@ let resolve imports declarations groups =
     | Pi (Relevant, _, dom, cod) -> Types.Arr (ty params dom, ty params cod)
     | Pi (Erased, _, _, cod) -> ty params cod
     | Indexed (family, args, _) -> ty params (Data (family, args))
+    | Product fields -> ty params (Data (Tuples.family (List.length fields), fields))
     | Int -> Types.Int
     | Bool -> Types.Bool
     | Unit -> Types.Unit
+    | String -> Types.String
     | Data (name, []) when not (List.exists (fun (_, decl) -> decl.family = name) families) ->
         (match primitive name with Some scalar -> ty params scalar | None -> fail "unknown family %s" name)
     | Param name ->
@@ -54,7 +56,8 @@ let resolve imports declarations groups =
   let declaration decl =
     distinct "constructor" (List.map fst decl.constructors);
     distinct "parameter" decl.params;
-    let constructors = List.map (fun (_, fields) ->
+    let constructors = List.map (fun (_, signature) ->
+      let _, fields, _ = constructor_parts signature in
       List.map (ty decl.params) fields
     ) decl.constructors in
     Types.{ arity = List.length decl.params; constructors }
@@ -82,9 +85,10 @@ let resolve imports declarations groups =
     in
     let rec expr locals = function
       | Impossible -> Terms.Impossible
+      | Record _ | Project _ -> fail "unelaborated record expression"
       | Inst (value, _) | Ghost (_, _, value) -> expr locals value
       | Literal literal ->
-          (match literal with Int value -> Primitive.check value | Bool _ | Unit -> ());
+          (match literal with Int value -> Primitive.check value | Bool _ | Unit | String _ -> ());
           Terms.Literal literal
       | Binary (op, left, right) ->
           Terms.Binary (op, expr locals left, expr locals right)
@@ -101,12 +105,21 @@ let resolve imports declarations groups =
       | App (fn, arg) -> Terms.App (expr locals fn, expr locals arg)
       | Bind (name, ann, value, body) ->
           Terms.Bind (annotation ann, expr locals value, expr (name :: locals) body)
-      | Con ((qualifier, tag), args, _, fields) ->
+        | Tuple (Product types, fields) ->
+          let number, _ = family (Tuples.family (List.length fields)) in
+          Terms.Con (number, List.map annotation types, 0, List.map (expr locals) fields)
+        | Tuple _ -> fail "invalid checked tuple"
+        | Unpack (names, value, result, body) ->
+          let number, _ = family (Tuples.family (List.length names)) in
+          Terms.CasesOnData (expr locals value, annotation result,
+          [expr (List.rev_append names locals) body], number)
+        | Con ((qualifier, tag), args, _, fields) ->
           let number, decl =
             choose qualifier tag (fun decl -> List.mem_assoc tag decl.constructors) in
           arity decl.family (List.length decl.params) args;
           let position = Option.get (index (List.map fst decl.constructors) tag) in
-          arity tag (List.length (List.assoc tag decl.constructors)) fields;
+          let _, domains, _ = constructor_parts (List.assoc tag decl.constructors) in
+          arity tag (List.length domains) fields;
           Terms.Con (number, List.map annotation args, position, List.map (expr locals) fields)
       | Match (qualifier, scrutinee, result, arms) ->
           if arms = [] && qualifier = None then fail "empty match requires a family";
@@ -115,7 +128,8 @@ let resolve imports declarations groups =
               tag = name && (owner = None || owner = Some decl.family)) arms decl.constructors
           in
           let number, decl = choose qualifier "ordered match arms" matches in
-          let branch ((_, tag), _, names, body) (_, fields) =
+          let branch ((_, tag), _, names, body) (_, signature) =
+            let _, fields, _ = constructor_parts signature in
             arity tag (List.length fields) names;
             distinct "pattern variable" names;
             expr (List.rev_append names locals) body
@@ -148,6 +162,7 @@ let program (source : Lang.Ast.program) =
     | Declaration decl -> decl :: decls, groups
     | Definition group -> decls, group :: groups
     | _ -> fail "module declarations require module elaboration") source.items ([], []) in
+  let decls = decls @ Tuples.layouts ~main:(source.result, source.main) decls [] groups in
   let groups, main = Checking.program decls groups source.main source.result in
   let _, _, _, finish = resolve [] decls groups in
   finish main source.result

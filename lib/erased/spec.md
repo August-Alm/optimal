@@ -10,12 +10,12 @@ The concrete notation below is a convention for the core, not a parser.
 
 ```
 type list<'a> =
-  | Nil
-  | Cons of 'a * list<'a>
+  | Nil : list<'a>
+  | Cons : 'a -> list<'a> -> list<'a>
 
 type bit =
-  | Off
-  | On
+  | Off : bit
+  | On : bit
 
 def id<'a> : 'a -> 'a =
   fun (x : 'a) => x
@@ -23,14 +23,14 @@ def id<'a> : 'a -> 'a =
 def last_or_off : list<bit> -> bit =
   fun (xs : list<bit>) =>
     match xs : bit with
-    | Nil -> Off
-    | Cons(head, tail) ->
+    | Nil => Off
+    | Cons head tail =>
       match tail : bit with
-      | Nil -> head
-      | Cons(next, rest) -> last_or_off tail
+      | Nil => head
+      | Cons next rest => last_or_off tail
 
 def main : bit =
-  let bits : list<bit> = Cons<bit>(Off, Cons<bit>(On, Nil<bit>))
+  let bits : list<bit> = Cons<bit> Off (Cons<bit> On Nil<bit>)
   id<bit> (last_or_off bits)
 ```
 
@@ -44,34 +44,38 @@ hides a rank-zero variable at threshold zero. The observation is `On`.
 Term, member and type names use `snake_case`; type parameters start with an
 apostrophe. Constructor tags start with an uppercase letter. Use `family.Tag`
 to disambiguate tags. A block begins on a more deeply indented line, siblings
-align, and a dedent ends the block. A single expression can follow `=` or `->`
+align, and a dedent ends the block. A single expression can follow `=` or `=>`
 on the same line. Parentheses group expressions and types.
 
 ```text
 program     ::= data_decl* group* 'def' 'main' ':' type '=' expr
 data_decl   ::= 'type' name params? '=' block of alternatives
-alternative ::= '|' Tag [ 'of' type ( '*' type )* ]
+alternative ::= '|' Tag ':' type
 params      ::= '<' parameter ( ',' parameter )* '>'
 args        ::= '<' type ( ',' type )* '>'
-type        ::= parameter | name args? | type '->' type | '(' type ')'
-binder      ::= '(' name ':' type ')' | '()'
+type        ::= parameter | name args? | type '->' type | type '*' type | '(' type ')'
+pattern     ::= name | '_' | tuple_pat
+tuple_pat   ::= '(' pattern ( ',' pattern )+ ')'
+binder      ::= '(' pattern ':' type ')' | '()'
 group       ::= 'def' name params? binder* ':' type '=' expr
                 ( 'and' name binder* ':' type '=' expr )*
 expr        ::= name | name args | '()' | '(' expr ')' | expr expr
-              | 'fun' '(' name ':' type ')' '=>' expr
-              | 'let' name binder* [ ':' type ] '=' expr newline expr
-              | Tag args? [ '(' expr ( ',' expr )* ')' ]
+              | 'fun' binder '=>' expr
+              | 'let' pattern binder* [ ':' type ] '=' expr newline expr
+              | Tag args? | '(' expr ( ',' expr )+ ')'
               | 'match' expr [ ':' type ] 'with' block of arms
-arm         ::= '|' Tag [ '(' name ( ',' name )* ')' ] '->' expr
+arm         ::= '|' Tag pattern* '=>' expr | '|' tuple_pat '=>' expr
 ```
 
 Arrows associate right; application associates left and binds more tightly
 than `fun`, `let` and `match`. A `let` continues at the indentation of its
-`let` keyword. It is nonrecursive. `*` separates constructor fields, not a
-product type. Constructors take exactly their fields, not curried arguments.
-Each match names one family and has one flat arm per constructor in declaration
+`let` keyword. It is nonrecursive. `*` forms flat tuples and binds more tightly
+than `->`. Constructor applications are curried; missing arguments become
+lambdas before erasure. A tuple of arity n uses a private single-constructor
+family of arity n. Tuple patterns expand to one-arm matches. In erased Core
+each match names one family and has one flat arm per constructor in declaration
 order, with one binder per field. There are no guards, defaults or nested
-patterns. For an empty family the arm list is empty; the family must then be
+constructor patterns. For an empty family the arm list is empty; the family must then be
 specified explicitly, written `match[family] e : t with`. The bracketed family
 can also be given when tags alone are ambiguous. Empty declaration and group
 lists in the core are finite lists; an empty set of alternatives has no tags.
@@ -100,7 +104,7 @@ recursive group. Each preceding `def` starts a potentially recursive group;
 The OCaml implementation extends the grammar above with `int`, `bool`,
 decimal integers, `true`, `false`, and `if condition then yes else no`.
 The branches can be inline or indented, with `else` aligned with `if`.
-An explicit data declaration named `int`, `bool` or `unit` shadows that built-in
+An explicit data declaration named `int`, `bool`, `string` or `unit` shadows that built-in
 type name. Primitive literals remain distinct from user constructors.
 
 ```text
@@ -123,7 +127,11 @@ division and remainder by zero both return zero. SINE represents primitive
 booleans as numbers, zero for false and one for true. The `unit` literal
 `()` is a distinct scalar in the evaluator and lowers to zero in SINE.
 
-The three primitive types have independent ranks like `base`. Strict binary
+String values lower to immutable `BUF` ports. Templates store bytes as hex
+in JSON. The image writer interns equal bytes across reachable definitions.
+Concatenation lowers to `CAT`; unary native operations receive zero as the
+unused right operand. The four primitive types have independent ranks like
+`base`. Strict binary
 operands are checked in the ambient context and mode. An `if` checks its
 boolean condition there too. Both arms check locally against the same
 inferred result type, restricting the outer context at the result rank as

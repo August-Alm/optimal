@@ -37,9 +37,8 @@ let map_ty rename = Substitution.apply ~rename ~builtin:primitive []
 let map_decl rename decl =
   let binders = List.map (fun (name, ty) -> name, map_ty rename ty) in
   { decl with family = rename decl.family; indices = binders decl.indices;
-    rules = List.map (fun (tag, (locals, result)) -> tag, (binders locals, map_ty rename result)) decl.rules;
-    constructors = List.map (fun (tag, fields) ->
-      tag, List.map (map_ty rename) fields) decl.constructors }
+    constructors = List.map (fun (tag, signature) ->
+      tag, map_ty rename signature) decl.constructors }
 
 let map_entries fn = List.map (fun (name, entry) -> name, fn entry)
 

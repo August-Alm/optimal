@@ -1,5 +1,10 @@
 (include_subdirs unqualified)
 
+(rule
+ (target operators.ml)
+ (deps ../runtime/operators.ml.in ../runtime/operators.def)
+ (action (run cc -E -P -x c ../runtime/operators.ml.in -o %{target})))
+
 (library
  (name optimal)
  (libraries sedlex yojson)

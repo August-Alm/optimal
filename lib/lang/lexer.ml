@@ -12,12 +12,38 @@ let keyword = function
   | "import" -> IMPORT | "open" -> OPEN | "module" -> MODULE
   | "signature" -> SIGNATURE | "sig" -> SIG | "struct" -> STRUCT
   | "end" -> END | "functor" -> FUNCTOR | "val" -> VAL
-  | "type" -> TYPE | "of" -> OF | "def" -> DEF | "and" -> AND
+  | "type" -> TYPE | "def" -> DEF | "and" -> AND | "external" -> EXTERNAL
   | "main" -> MAIN | "fun" -> FUN | "let" -> LET
   | "match" -> MATCH | "with" -> WITH
   | "true" -> TRUE | "false" -> FALSE
   | "if" -> IF | "then" -> THEN | "else" -> ELSE
   | text -> NAME text
+
+let hex = [%sedlex.regexp? '0'..'9' | 'a'..'f' | 'A'..'F']
+
+let string_literal input =
+  let bytes = Buffer.create 32 in
+  let escape_error () = fail (fst (Sedlexing.lexing_positions input)) "invalid string escape" in
+  let rec read () = match%sedlex input with
+    | '"' -> Buffer.contents bytes
+    | '\\', ('"' | '\\' | 'n' | 'r' | 't' | '0') ->
+        let char = match (Sedlexing.Utf8.lexeme input).[1] with
+          | 'n' -> '\n' | 'r' -> '\r' | 't' -> '\t' | '0' -> '\000' | ch -> ch in
+        Buffer.add_char bytes char; read ()
+    | "\\x", hex, hex ->
+        let digits = String.sub (Sedlexing.Utf8.lexeme input) 2 2 in
+        Buffer.add_char bytes (Char.chr (int_of_string ("0x" ^ digits))); read ()
+    | "\\u{", Plus hex, '}' ->
+        let text = Sedlexing.Utf8.lexeme input in
+        if String.length text > 10 then escape_error ();
+        let code = int_of_string ("0x" ^ String.sub text 3 (String.length text - 4)) in
+        if not (Uchar.is_valid code) then escape_error ();
+        Buffer.add_utf_8_uchar bytes (Uchar.of_int code); read ()
+    | Plus (Compl ('"' | '\\' | '\n' | '\r')) ->
+        Buffer.add_string bytes (Sedlexing.Utf8.lexeme input); read ()
+    | '\\' -> escape_error ()
+    | _ -> fail (fst (Sedlexing.lexing_positions input)) "unterminated string literal" in
+  read ()
 
 let rec token input = match%sedlex input with
   | Plus (' ' | '\t' | '\r' | '\n') -> token input
@@ -35,9 +61,12 @@ let rec token input = match%sedlex input with
       let dot = String.rindex text '.' in
       QUALIFIED (String.sub text 0 dot, String.sub text (dot + 1) (String.length text - dot - 1))
   | "->" -> ARROW | "=>" -> FAT_ARROW
+  | '"' -> STRING ""
+  | "++" -> CONCAT
   | '+' -> PLUS | '-' -> MINUS | '/' -> SLASH | '%' -> PERCENT
   | "<=" -> LE | ">=" -> GE | "<>" | "!=" -> NE | "==" -> EQUAL_EQUAL
   | '=' -> EQUAL | ':' -> COLON | '*' -> STAR | ',' -> COMMA
+  | '.' -> DOT | ';' -> SEMI
   | '(' -> LPAREN | ')' -> RPAREN | '[' -> LBRACKET | ']' -> RBRACKET
   | '{' -> LBRACE | '}' -> RBRACE
   | '<' -> LT | '>' -> GT | '|' -> BAR
@@ -49,11 +78,18 @@ let type_head = [%sedlex.regexp? gap, Star ('(', gap), Opt '\'', Opt (path, '.')
 
 let starts_arguments input =
   let found = match%sedlex input with
-    | type_head, Star (')', gap), ('>' | '<' | ',' | '(' | "->"),
-      Star (name | tag | '.' | '\'' | ' ' | '\t' | '(' | ')' | ',' | '<' | "->"), '>' -> true
+    | type_head, Star (')', gap), ('>' | '<' | ',' | '(' | '*' | "->"),
+      Star (name | tag | '.' | '\'' | ' ' | '\t' | '(' | ')' | ',' | '<' | '*' | "->"), '>' -> true
     | type_head, Star (')', gap), '>' -> true
     | _ -> false
   in
+  Sedlexing.rollback input;
+  found
+
+let starts_record input =
+  let found = match%sedlex input with
+    | Star (' ' | '\t' | '\r' | '\n'), name, gap, '=' -> true
+    | _ -> false in
   Sedlexing.rollback input;
   found
 
@@ -66,7 +102,13 @@ let supplier input =
   let fill () =
     let next = token input in
     let first, last = Sedlexing.lexing_positions input in
+    let next, last = match next with
+      | STRING _ ->
+          let bytes = string_literal input in
+          STRING bytes, snd (Sedlexing.lexing_positions input)
+      | _ -> next, last in
     let next = if next = LT && not (!accepts_args && starts_arguments input) then LESS else next in
+    let next = if next = LBRACE && starts_record input then RECORD_OPEN else next in
     let column = first.pos_cnum - first.pos_bol in
     let emit symbol = Queue.add (symbol, first, first) pending in
     let close () =
@@ -77,7 +119,7 @@ let supplier input =
     let top () = fst (Stack.top levels) in
     let fresh_line = !previous <> Some first.pos_lnum in
     let declaration = match next with
-      | TYPE | DEF | AND | IMPORT | OPEN | MODULE | SIGNATURE | VAL | END -> true
+      | TYPE | DEF | AND | EXTERNAL | IMPORT | OPEN | MODULE | SIGNATURE | VAL | END -> true
       | _ -> false in
     if next = EOF then begin
       while Stack.length levels > 1 do close () done
@@ -94,13 +136,13 @@ let supplier input =
           while Stack.length levels > 1 && column < top () do close () done;
           if column <> top () then fail first "dedent does not align with an enclosing block";
           while next <> BAR && snd (Stack.top levels) = AlignedArms do close () done;
-          if Stack.length levels > 1 && not declaration && next <> ELSE && next <> THEN then emit NEWLINE
+          if Stack.length levels > 1 && not declaration && next <> ELSE && next <> THEN && next <> RBRACE then emit NEWLINE
         end
       end else if next = LET then Stack.push (column, InlineLet) levels;
       (match next with
          | _ when declaration && not fresh_line && next <> END -> fail first "expected an aligned declaration"
          | _ when fresh_line && Stack.length levels = 1 && not declaration
-          && next <> ELSE && next <> THEN ->
+          && next <> ELSE && next <> THEN && next <> RBRACE ->
            fail first "expected an indented block"
        | _ -> ())
     end;

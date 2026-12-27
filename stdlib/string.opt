@@ -1,0 +1,12 @@
+external length : string -> int = "LEN"
+external get : string -> int -> int = "GET"
+external byte : int -> string = "BYTE"
+external compare : string -> string -> int = "STRCMP"
+external take : string -> int -> string = "TAKE"
+external drop : string -> int -> string = "DROP"
+
+def append (left: string) (right: string): string = left ++ right
+def is_empty (s: string): bool = length s = 0
+def equal (left: string) (right: string): bool = compare left right = 0
+def slice (s: string) (start: int) (count: int): string = take (drop s start) count
+def starts_with (s: string) (prefix: string): bool = equal (take s (length prefix)) prefix
