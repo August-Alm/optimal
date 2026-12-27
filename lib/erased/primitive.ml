@@ -1,4 +1,4 @@
-type literal = Int of int | Bool of bool
+type literal = Int of int | Bool of bool | Unit
 type op = Add | Sub | Mul | Div | Rem | Eq | Ne | Lt | Le | Gt | Ge
 
 let wrap value = (value lsl 3) asr 3

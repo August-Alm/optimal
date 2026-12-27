@@ -5,4 +5,4 @@
  (libraries sedlex yojson)
  (preprocess (per_module
   ((pps sedlex.ppx) Lexer)
-    ((pps ppx_deriving_yojson) Ast Types Sine Scheme Template Interface Artifact))))
+    ((pps ppx_deriving_yojson) Core Ast Types Sine Scheme Template Interface Artifact))))

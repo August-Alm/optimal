@@ -13,7 +13,7 @@ let keyword = function
   | "signature" -> SIGNATURE | "sig" -> SIG | "struct" -> STRUCT
   | "end" -> END | "functor" -> FUNCTOR | "val" -> VAL
   | "type" -> TYPE | "of" -> OF | "def" -> DEF | "and" -> AND
-  | "main" -> MAIN | "base" -> BASE | "fun" -> FUN | "let" -> LET
+  | "main" -> MAIN | "fun" -> FUN | "let" -> LET
   | "match" -> MATCH | "with" -> WITH
   | "true" -> TRUE | "false" -> FALSE
   | "if" -> IF | "then" -> THEN | "else" -> ELSE
@@ -39,6 +39,7 @@ let rec token input = match%sedlex input with
   | "<=" -> LE | ">=" -> GE | "<>" | "!=" -> NE | "==" -> EQUAL_EQUAL
   | '=' -> EQUAL | ':' -> COLON | '*' -> STAR | ',' -> COMMA
   | '(' -> LPAREN | ')' -> RPAREN | '[' -> LBRACKET | ']' -> RBRACKET
+  | '{' -> LBRACE | '}' -> RBRACE
   | '<' -> LT | '>' -> GT | '|' -> BAR
   | eof -> EOF
   | _ -> fail (fst (Sedlexing.lexing_positions input)) "unexpected character"
@@ -48,7 +49,7 @@ let type_head = [%sedlex.regexp? gap, Star ('(', gap), Opt '\'', Opt (path, '.')
 
 let starts_arguments input =
   let found = match%sedlex input with
-    | type_head, Star (')', gap), ('>' | '<' | ',' | "->"),
+    | type_head, Star (')', gap), ('>' | '<' | ',' | '(' | "->"),
       Star (name | tag | '.' | '\'' | ' ' | '\t' | '(' | ')' | ',' | '<' | "->"), '>' -> true
     | type_head, Star (')', gap), '>' -> true
     | _ -> false

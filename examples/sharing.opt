@@ -1,15 +1,12 @@
-def triangular: int -> int =
-  fun (n: int) ->
-    if n <= 0 then 0 else n + triangular (n - 1)
+def triangular (n: int): int =
+  if n <= 0 then 0 else n + triangular (n - 1)
 
-def sweep: (int -> int) -> int -> int =
-  fun (f: int -> int) -> fun (n: int) ->
-    if n <= 0 then 0 else f n + sweep f (n - 1)
+def sweep (f: int -> int) (n: int): int =
+  if n <= 0 then 0 else f n + sweep f (n - 1)
 
-def again: int -> int -> int =
-  fun (k: int) -> fun (last: int) ->
-    if k < 1 then last
-    else again (k - 1) (sweep (fun (x: int) -> triangular 100 + x) 100)
+def again (k: int) (last: int): int =
+  if k < 1 then last
+  else again (k - 1) (sweep (fun (x: int) => triangular 100 + x) 100)
 
 def main: int =
   again 10000 0

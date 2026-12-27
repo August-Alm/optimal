@@ -40,7 +40,7 @@ let rec resolve scope prefix = function
             { current with modules = bind key child current.modules }
         | Abstract _ | Manifest _ ->
             let decl, abstract = match spec with
-              | Abstract (family, params) -> { family; params; constructors = [] }, true
+              | Abstract (family, params, indices) -> { family; params; indices; rules = []; constructors = [] }, true
               | Manifest decl -> decl, false
               | _ -> assert false in
             let entry = { declaration = { decl with family = join prefix decl.family }; abstract } in
@@ -50,15 +50,22 @@ let rec resolve scope prefix = function
       in
       List.fold_left add empty specs
 
-let normalize params annotation =
-  let rec loop = function
-    | Param name -> (match Desugar.index params name with
-        | Some index -> Param (string_of_int index)
-        | None -> Desugar.fail "unbound signature parameter %s" name)
-    | Data (name, args) -> Data (name, List.map loop args)
-    | Arr (dom, cod) -> Arr (loop dom, loop cod)
-    | Base -> Base in
-  loop annotation
+let normalize params = Substitution.normalize params []
+
+let rec validate context view =
+  let rec declarations view =
+    List.map (fun (_, entry) -> entry.declaration) view.types @
+    List.concat_map (fun (_, child) -> declarations child) view.modules in
+  let context = Indices.extend context (declarations view) in
+  let rec visit view =
+    List.iter (fun (_, value) ->
+      ignore (Indices.annotation { context with params = value.parameters } value.ty)) view.values;
+    List.iter (fun (_, child) -> visit child) view.modules;
+    List.iter (fun (_, spec) -> validate context spec) view.signatures;
+    Option.iter (fun (input, _, output) ->
+      validate context input;
+      validate (Indices.extend context (declarations input)) output) view.application in
+  visit view
 
 let rec matching expected actual =
   let types = Hashtbl.create 8 and values = Hashtbl.create 8 in
@@ -80,7 +87,15 @@ let rec matching expected actual =
       Hashtbl.replace values entry.symbol item.symbol) spec.values;
     List.iter (fun (key, entry) ->
       let item = find "required type" key impl.types in
-      let rows (decl : data_decl) = List.map (fun (tag, fields) -> tag, List.map (normalize decl.params) fields) decl.constructors in
+      let rows (decl : data_decl) = List.map (fun (tag, fields) ->
+        let locals, result = match List.assoc_opt tag decl.rules with
+          | None -> [], None | Some (locals, result) -> locals, Some result in
+        let env = List.mapi (fun number (name, _) -> name, Variable ("#index" ^ string_of_int number)) locals in
+        let norm = Substitution.normalize decl.params env in
+        tag, List.map (fun (_, ty) -> norm ty) locals, List.map norm fields, Option.map norm result) decl.constructors in
+      let sorts (decl : data_decl) = List.map (fun (_, ty) -> normalize decl.params ty) decl.indices in
+      if sorts (map_decl (lookup types) entry.declaration) <> sorts item.declaration then
+        Desugar.fail "index mismatch for %s" key;
       if not entry.abstract && (item.abstract ||
           rows (map_decl (lookup types) entry.declaration) <> rows item.declaration) then
         Desugar.fail "constructor mismatch for %s" key) spec.types;

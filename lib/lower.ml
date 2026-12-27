@@ -55,8 +55,10 @@ let definition net decls resolve expression =
       apply net entry (Net.wire net Era) target
     in
     match expr with
+    | Impossible -> Net.wire net Era target
     | Literal (Int value) -> Net.wire net (Num value) target
     | Literal (Bool value) -> Net.wire net (Num (Bool.to_int value)) target
+    | Literal Unit -> Net.wire net (Num 0) target
     | Binary (op, left, right) -> binary net op (emit left) (emit right) target
     | If (condition, yes, no) ->
         let branches port =

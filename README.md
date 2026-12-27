@@ -29,7 +29,7 @@ Run `opam exec -- dune runtest` for the compiler and native readback tests.
 A library contains ordinary type declarations and definition groups, without `main`. For example, `math.opt`:
 
 ```ocaml
-def twice : int -> int = fun (x:int) -> x + x
+def twice (x: int): int = x + x
 ```
 
 A client `client.opt` imports the compiled module by name:
@@ -72,11 +72,11 @@ end
 
 module Inc : Op = struct
 	def one : int = 1
-	def step : int -> int = fun (x:int) -> x + one
+	def step : int -> int = fun (x:int) => x + one
 end
 
 module Twice = functor (X : Op) => struct
-	def run : int -> int = fun (x:int) -> X.step (X.step x)
+	def run : int -> int = fun (x:int) => X.step (X.step x)
 end
 
 module AddTwo = Twice(Inc)
@@ -90,7 +90,8 @@ functor. A library can export signatures and functors: omit `main` above,
 compile as `ops.olib` from `ops.opt`, then use `import Ops` and
 `module AddTwo = Ops.Twice(Ops.Inc)` in another file. Application relocates
 compiled references and checks the argument's rank constraints. Same-group
-recursion remains monomorphic. Rebuild older artifacts for format v4.
+recursion remains monomorphic in type parameters. Rebuild older artifacts for
+format v6, which records primitive types explicitly in dependent signatures.
 
 The versioned JSON artifact contains named data declarations, dependency
 fingerprints, signatures, one symbolic rank scheme per group, and graph
@@ -100,13 +101,66 @@ no expression bodies. Fan paths are represented by the graph wiring itself.
 The checksum detects accidental changes; it does not authenticate code. Use
 only trusted artifacts and images.
 
+## Functions and inference
+
+`def twice (x: int): int = x + x` expands to
+`def twice: int -> int = fun (x: int) => x + x`. Parameters can be repeated
+and can include erased binders. Function types and match arms still use `->`.
+Local functions use the same shorthand: `let increment (x: int) = x + 1`
+expands to `let increment = fun (x: int) => x + 1`.
+
+```text
+def apply (f: int -> int) (x: int): int = f x
+def main: int =
+	let increment (x: int) = x + 1
+	apply increment 41
+```
+
+`let` bindings and `match` results accept optional type annotations. The
+checker infers a binding from its value. It checks match arms against the
+surrounding type or infers a result from the first reachable arm. Parameter
+types and definition results remain explicit.
+
+The primitive types are `int`, `bool`, and `unit`. The only value of `unit`
+is `()`. An empty parameter list binds one anonymous runtime argument of
+type `unit`, so `answer` below has type `unit -> int` and `answer ()` has
+type `int`.
+
+```text
+def answer (): int = 42
+def main: int =
+	let get () = answer ()
+	get ()
+```
+
+## Dependent Core
+
+[The vector library](examples/vectors.opt) defines length-indexed vectors,
+`head`, `tail`, `map` and `replicate`. Compile it with
+`opam exec -- dune exec optimal -- examples/vectors.opt examples/vectors.olib`.
+A client beside that library can write:
+
+```text
+import Vectors
+open Vectors
+def main : int = head<int>{Zero} (replicate<int> (Succ(Zero)) 42)
+```
+
+`head` takes an erased predecessor `{n:nat}` and a `vec<'a>(Succ(n))`.
+The empty case is impossible. `replicate` takes a runtime `(n:nat)` because
+it matches on the length. The vector itself stores only the element and tail
+in each `Cons`, just like a list. Index conversion is limited to variables
+and constructors. See the [Core specification](lib/core/spec.md) for rules
+and limits.
+
 ## Compiler stages
 
 ```mermaid
 flowchart TD
 	Source[Optimal source] --> Parse[Parse and elaborate modules]
-	Parse --> Core[Desugar to core terms]
-	Core --> Check[Type checking, let elimination and rank analysis]
+	Parse --> Core[Dependent Core: check indices and coverage]
+	Core --> Erased[Erase indices and resolve runtime references]
+	Erased --> Check[Erased type checking, let elimination and rank analysis]
 	Check --> Lower[Lower to SINE graph templates]
 	Lower --> Package[Package library]
 	Package --> Library[(.olib: interface, schemes and templates)]
@@ -131,9 +185,10 @@ transform between them:
 | Module | Transformation |
 | --- | --- |
 | `Elaborate` | Scoped module syntax to `modules` interfaces and compilation plans |
-| `Desugar` | `lang` syntax to `core` terms and relative references |
+| `Checking` | Dependent Core typing and branch refinement |
+| `Desugar` | Checked Core to erased terms and relative references |
 | `Analyze` | Local let elimination and checking to `analysis` rank schemes |
-| `Lower` | Core expressions to `templates` with local references and fans |
+| `Lower` | Erased expressions to `templates` with local references and fans |
 | `Package` | Checked groups and templates to a `library` artifact |
 | `Compile` | Client source and `linker` imports to an admitted graph entry point |
 | `Link` | Reachable templates to `instances` with reference and fan relocations |

@@ -33,11 +33,14 @@ let resolve imports declarations groups =
     | None -> fail "unknown family %s" name
   in
   let rec ty params = function
-    | Base -> Types.Base
-    | Data (("int" | "bool") as name, args)
-      when not (List.exists (fun (_, decl) -> decl.family = name) families) ->
-        arity name 0 args;
-        if name = "int" then Types.Int else Types.Bool
+    | Pi (Relevant, _, dom, cod) -> Types.Arr (ty params dom, ty params cod)
+    | Pi (Erased, _, _, cod) -> ty params cod
+    | Indexed (family, args, _) -> ty params (Data (family, args))
+    | Int -> Types.Int
+    | Bool -> Types.Bool
+    | Unit -> Types.Unit
+    | Data (name, []) when not (List.exists (fun (_, decl) -> decl.family = name) families) ->
+        (match primitive name with Some scalar -> ty params scalar | None -> fail "unknown family %s" name)
     | Param name ->
         (match index params name with
         | Some position -> Types.Param position
@@ -78,8 +81,10 @@ let resolve imports declarations groups =
               Terms.Ref (offset, member, List.map annotation args)
     in
     let rec expr locals = function
+      | Impossible -> Terms.Impossible
+      | Inst (value, _) | Ghost (_, _, value) -> expr locals value
       | Literal literal ->
-          (match literal with Int value -> Primitive.check value | Bool _ -> ());
+          (match literal with Int value -> Primitive.check value | Bool _ | Unit -> ());
           Terms.Literal literal
       | Binary (op, left, right) ->
           Terms.Binary (op, expr locals left, expr locals right)
@@ -96,7 +101,7 @@ let resolve imports declarations groups =
       | App (fn, arg) -> Terms.App (expr locals fn, expr locals arg)
       | Bind (name, ann, value, body) ->
           Terms.Bind (annotation ann, expr locals value, expr (name :: locals) body)
-      | Con ((qualifier, tag), args, fields) ->
+      | Con ((qualifier, tag), args, _, fields) ->
           let number, decl =
             choose qualifier tag (fun decl -> List.mem_assoc tag decl.constructors) in
           arity decl.family (List.length decl.params) args;
@@ -106,11 +111,11 @@ let resolve imports declarations groups =
       | Match (qualifier, scrutinee, result, arms) ->
           if arms = [] && qualifier = None then fail "empty match requires a family";
           let matches decl =
-            Types.pairwise (fun ((owner, tag), _, _) (name, _) ->
+            Types.pairwise (fun ((owner, tag), _, _, _) (name, _) ->
               tag = name && (owner = None || owner = Some decl.family)) arms decl.constructors
           in
           let number, decl = choose qualifier "ordered match arms" matches in
-          let branch ((_, tag), names, body) (_, fields) =
+          let branch ((_, tag), _, names, body) (_, fields) =
             arity tag (List.length fields) names;
             distinct "pattern variable" names;
             expr (List.rev_append names locals) body
@@ -120,7 +125,7 @@ let resolve imports declarations groups =
     in
     expr []
   in
-  let add_group (imports, library) (group : group) =
+  let add_group (imports, library) (group : checked_group) =
     let names = List.map (fun member -> member.name) group.members in
     distinct "member" names;
     distinct "parameter" group.params;
@@ -143,5 +148,6 @@ let program (source : Lang.Ast.program) =
     | Declaration decl -> decl :: decls, groups
     | Definition group -> decls, group :: groups
     | _ -> fail "module declarations require module elaboration") source.items ([], []) in
+  let groups, main = Checking.program decls groups source.main source.result in
   let _, _, _, finish = resolve [] decls groups in
-  finish source.main source.result
+  finish main source.result

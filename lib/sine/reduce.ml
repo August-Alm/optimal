@@ -7,6 +7,7 @@ let primitive op left right =
   match Primitive.eval operation (Int left) (Int right) with
   | Int value -> Num value
   | Bool value -> Num (Bool.to_int value)
+  | Unit -> Num 0
 
 let relocate number = function
   | Slot index -> Slot (2 * number (index / 2) + index mod 2)

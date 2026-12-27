@@ -4,7 +4,7 @@ type binding = Bound of int | Inline of (int -> expr)
 
 let expression decls expression =
   let rec visit counts = function
-    | (Literal _ | Ref _ | Recur _) as leaf -> fun _ _ -> leaf
+    | (Impossible | Literal _ | Ref _ | Recur _) as leaf -> fun _ _ -> leaf
     | Var index ->
         let uses = Types.lookup "unbound variable" counts index in
         incr uses;

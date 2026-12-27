@@ -1,6 +1,6 @@
 open Artifact
 
-let group mapping symbols entry =
+let group ?(families = Fun.id) mapping symbols entry =
   let rec ty = function
     | Types.Data (family, args) -> Types.Data (mapping.(family), List.map ty args)
     | Arr (dom, cod) -> Arr (ty dom, ty cod)
@@ -14,7 +14,9 @@ let group mapping symbols entry =
   let member (item : member) =
     let implementation = item.implementation in
     let dependencies = Array.map target implementation.dependencies in
+    let params, annotation = item.dependent in
     { name = symbols item.name; signature = ty item.signature;
+      dependent = params, Interface.map_ty families annotation;
       implementation = { implementation with dependencies } } in
   let scheme = entry.scheme in
   let obligations = List.map (fun (key, args, result) -> symbols key, args, result) scheme.obligations in

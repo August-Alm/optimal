@@ -5,6 +5,8 @@ let build name available items =
   let imports = Imports.select available plan.imports in
   let declarations = List.rev plan.declarations in
   let all = imports.declarations @ declarations in
+  let core = Indices.create all and globals = ref [] in
+  Signature.validate core interface;
   let families = Imports.family_names all in
   let identity = Array.init (List.length families) Fun.id in
   let decls, _, ty, _ = Desugar.resolve [] all [] in
@@ -13,6 +15,7 @@ let build name available items =
   let symbols = Hashtbl.create 32 in
   let register entry =
     let names = List.mapi (fun index (member : member) ->
+      globals := (member.name, member.dependent) :: !globals;
       Hashtbl.add symbols member.name (entry.scheme, index);
       member.name) entry.members in
     entries := ((names, entry.scheme.arity), Scheme.instantiate identity entry.scheme) :: !entries;
@@ -24,6 +27,8 @@ let build name available items =
   let imported = !groups in
   let step = function
     | Plan.Parameter value ->
+        ignore (Indices.annotation { core with params = value.parameters } value.ty);
+        globals := (value.symbol, (value.parameters, value.ty)) :: !globals;
         let signature = ty value.parameters value.ty in
         let instantiate state args =
           let result = Types.Infer.instantiate state args signature in
@@ -35,10 +40,12 @@ let build name available items =
         List.iter (fun entry ->
           let first : member = List.hd entry.members in
           if Plan.inside prefix first.name then
-            Relocate.group mapping rename entry
+            Relocate.group ~families:relocate mapping rename entry
             |> Relocate.specialize decls identity (Hashtbl.find_opt symbols)
             |> register) (List.rev !groups)
     | Define source ->
+        let source = Checking.group core !globals source in
+        let parameters = source.params in
         let names, schemes = List.split !entries in
         let _, resolved, _, _ = Desugar.resolve names all [source] in
         let linked state index args = (List.nth schemes index) state args in
@@ -46,8 +53,8 @@ let build name available items =
         let target owner index = Template.Export (match owner with
           | None -> (List.nth source.members index).name
           | Some offset -> List.nth (fst (List.nth names offset)) index) in
-        let member (source : Ast.definition) (definition : Terms.definition) =
-          { name = source.name; signature = definition.signature;
+        let member (source : Core.ty Core.member) (definition : Terms.definition) =
+          { name = source.name; dependent = parameters, source.signature; signature = definition.signature;
             implementation = Lower.template context target definition.body } in
         register { scheme; members = List.map2 member source.members group.members }
   in
@@ -55,12 +62,12 @@ let build name available items =
   let groups = List.take (List.length !groups - List.length imported) !groups in
   let library = { name; interface; requires = imports.requires; declarations;
                   families = Array.of_list families; groups } in
-  library, scope, imports
+  library, scope, imports, core, !globals
 
 let library ~name imports source =
   let name = String.capitalize_ascii name in
   if name = "" || name.[0] < 'A' || name.[0] > 'Z' || List.mem_assoc name imports.Imports.requires ||
       not (String.for_all (function 'A'..'Z' | 'a'..'z' | '0'..'9' | '_' -> true | _ -> false) name)
   then Desugar.fail "invalid library name %s" name;
-  let library, _, _ = build name imports source in
+  let library, _, _, _, _ = build name imports source in
   library

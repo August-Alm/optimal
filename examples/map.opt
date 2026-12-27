@@ -11,69 +11,62 @@ type day =
   | Saturday
   | Sunday
 
-def map<'a, 'b>: ('a -> 'b) -> list<'a> -> list<'b> =
-  fun (f: 'a -> 'b) -> fun (xs: list<'a>) ->
-    match xs: list<'b> with
-    | Nil -> Nil<'b>
-    | Cons (x, xs) -> Cons<'b>(f x, map f xs)
+def map<'a, 'b> (f: 'a -> 'b) (xs: list<'a>): list<'b> =
+  match xs with
+  | Nil -> Nil<'b>
+  | Cons (x, xs) -> Cons<'b>(f x, map f xs)
 
-def unfold<'b, 'a>: ('b -> bool) -> ('b -> 'a) -> ('b -> 'b) -> 'b -> list<'a> =
-  fun (done: 'b -> bool) -> fun (f: 'b -> 'a) -> fun (g: 'b -> 'b) -> fun (y: 'b) ->
-    if done y then
-      Nil<'a>
-    else
-      Cons<'a> (f y, unfold done f g (g y))
+def unfold<'b, 'a> (done: 'b -> bool) (f: 'b -> 'a) (g: 'b -> 'b) (y: 'b): list<'a> =
+  if done y then
+    Nil<'a>
+  else
+    Cons<'a> (f y, unfold done f g (g y))
 
-def day_of: int -> day =
-  fun (n: int) ->
-    let k: int = n % 7
-    if k = 1 then Monday
-    else if k = 2 then Tuesday
-    else if k = 3 then Wednesday
-    else if k = 4 then Thursday
-    else if k = 5 then Friday
-    else if k = 6 then Saturday
-    else Sunday
+def day_of (n: int): day =
+  let k = n % 7
+  if k = 1 then Monday
+  else if k = 2 then Tuesday
+  else if k = 3 then Wednesday
+  else if k = 4 then Thursday
+  else if k = 5 then Friday
+  else if k = 6 then Saturday
+  else Sunday
 
-def mk_days: int -> list<day> =
-  fun (m: int) ->
-    if m <= 0 then
-      Nil<day>
-    else
-      let done: int -> bool = fun (n: int) -> n > m
-      let g: int -> int = fun (n: int) -> n + 1
-      unfold<int, day> done day_of g 1
+def mk_days (m: int): list<day> =
+  if m <= 0 then
+    Nil<day>
+  else
+    let done = fun (n: int) => n > m
+    let g = fun (n: int) => n + 1
+    unfold<int, day> done day_of g 1
 
-def last_or<'a>: 'a -> list<'a> -> 'a =
-  fun (z: 'a) -> fun (xs: list<'a>) ->
-    match xs: 'a with
-    | Nil -> z
-    | Cons (x, xs1) -> last_or x xs1
+def last_or<'a> (z: 'a) (xs: list<'a>): 'a =
+  match xs with
+  | Nil -> z
+  | Cons (x, xs1) -> last_or x xs1
 
-def increase: day -> day =
-  fun (d: day) ->
-    match d: day with
-    | Monday -> Tuesday
-    | Tuesday -> Wednesday
-    | Wednesday -> Thursday
-    | Thursday -> Friday
-    | Friday -> Saturday
-    | Saturday -> Sunday
-    | Sunday -> Monday
+def increase (d: day): day =
+  match d with
+  | Monday -> Tuesday
+  | Tuesday -> Wednesday
+  | Wednesday -> Thursday
+  | Thursday -> Friday
+  | Friday -> Saturday
+  | Saturday -> Sunday
+  | Sunday -> Monday
 
-def to_int: day -> int =
-  fun (d: day) ->
-    match d: int with
-    | Monday -> 1
-    | Tuesday -> 2
-    | Wednesday -> 3
-    | Thursday -> 4
-    | Friday -> 5
-    | Saturday -> 6
-    | Sunday -> 7
+def to_int (d: day): int =
+  match d with
+  | Monday -> 1
+  | Tuesday -> 2
+  | Wednesday -> 3
+  | Thursday -> 4
+  | Friday -> 5
+  | Saturday -> 6
+  | Sunday -> 7
 
 def main: int =
-  let ds: list<day> = mk_days 10000
-  let xs: list<day> = map<day, day> increase ds
-  let ys: list<int> = map<day, int> to_int xs
+  let ds = mk_days 10000
+  let xs = map<day, day> increase ds
+  let ys = map<day, int> to_int xs
   last_or<int> 0 ys

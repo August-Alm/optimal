@@ -5,12 +5,14 @@ let family scope name =
   let owner, key = owner scope name in
   find "type" key owner.types
 
-let ty scope = map_ty (fun name ->
-  if (name = "int" || name = "bool") && not (List.mem_assoc name scope.types) then name
-  else (family scope name).declaration.family)
+let type_name scope name =
+  if Option.is_some (primitive name) && not (List.mem_assoc name scope.types) then name
+  else (family scope name).declaration.family
+
+let ty scope = map_ty (type_name scope)
 
 let declaration scope decl =
-  { decl with constructors = List.map (fun (tag, fields) -> tag, List.map (ty scope) fields) decl.constructors }
+  map_decl (fun name -> if name = decl.family then name else type_name scope name) decl
 
 let constructor ~pattern scope explicit tags =
   if pattern && tags = [] && explicit = None then Desugar.fail "empty match requires a family";
@@ -23,8 +25,7 @@ let constructor ~pattern scope explicit tags =
         List.map snd (match scopes with [] -> scope.types | first :: _ -> first.types)
   in
   let matches entry = not entry.abstract &&
-    (not pattern || List.map (fun (_, tag) -> snd (owner scope tag)) tags =
-      List.map fst entry.declaration.constructors) &&
+    (not pattern || List.length tags <= List.length entry.declaration.constructors) &&
     List.for_all (fun (qualifier, tag) ->
     let context, short = owner scope tag in
     let key = entry.declaration.family in
@@ -43,7 +44,9 @@ let expression scope =
   let rec visit locals expr =
     let emit = visit locals in
     match expr with
-    | Literal _ -> expr
+    | Literal _ | Impossible -> expr
+    | Ghost (name, dom, body) -> Ghost (name, annotation dom, visit (name :: locals) body)
+    | Inst (fn, arg) -> Inst (emit fn, arg)
     | Name (name, args) ->
         let symbol = if List.mem name locals then name else
           let context, short = owner scope name in (find "value" short context.values).symbol in
@@ -52,14 +55,14 @@ let expression scope =
     | Binary (op, left, right) -> Binary (op, emit left, emit right)
     | If (cond, yes, no) -> If (emit cond, emit yes, emit no)
     | Lam (name, dom, body) -> Lam (name, annotation dom, visit (name :: locals) body)
-    | Bind (name, ann, value, body) -> Bind (name, annotation ann, emit value, visit (name :: locals) body)
-    | Con ((qualifier, tag) as key, args, fields) ->
+    | Bind (name, ann, value, body) -> Bind (name, Option.map annotation ann, emit value, visit (name :: locals) body)
+    | Con (((qualifier, tag) as key), args, indices, fields) ->
         let family = constructor ~pattern:false scope qualifier [key] in
-        Con ((Some family, snd (owner scope tag)), List.map annotation args, List.map emit fields)
+        Con ((Some family, snd (owner scope tag)), List.map annotation args, indices, List.map emit fields)
     | Match (explicit, scrutinee, result, arms) ->
-        let family = constructor ~pattern:true scope explicit (List.map (fun (tag, _, _) -> tag) arms) in
-        let arm ((_, tag), names, body) =
-          (Some family, snd (owner scope tag)), names, visit (names @ locals) body in
-        Match (Some family, emit scrutinee, annotation result, List.map arm arms)
+        let family = constructor ~pattern:true scope explicit (List.map (fun (tag, _, _, _) -> tag) arms) in
+        let arm ((_, tag), indices, names, body) =
+          (Some family, snd (owner scope tag)), indices, names, visit (indices @ names @ locals) body in
+        Match (Some family, emit scrutinee, Option.map annotation result, List.map arm arms)
   in
   visit []

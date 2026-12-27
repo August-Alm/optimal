@@ -1,4 +1,9 @@
-type member = { name : string; signature : Types.ty; implementation : Template.t }
+type member = {
+  name : string;
+  dependent : string list * Core.ty;
+  signature : Types.ty;
+  implementation : Template.t;
+}
 [@@deriving yojson]
 
 type group = { scheme : Scheme.t; members : member list } [@@deriving yojson]
@@ -12,7 +17,7 @@ type t = {
   groups : group list;
 } [@@deriving yojson]
 
-let version = "optimal-library-v4"
+let version = "optimal-library-v6"
 
 let fingerprint library =
   to_yojson library |> Yojson.Safe.to_string |> Digest.string |> Digest.to_hex

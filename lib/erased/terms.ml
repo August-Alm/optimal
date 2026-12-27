@@ -2,6 +2,7 @@ open Types
 open Infer
 
 type expr =
+  | Impossible
   | Literal of Primitive.literal
   | Binary of Primitive.op * expr * expr
   | If of expr * expr * expr
@@ -57,8 +58,10 @@ let rec check scope mode ctx expr expected = match expr, expected.shape with
   | _ -> unify scope.state (infer scope mode ctx expr) expected
 
 and infer scope mode ctx = function
+  | Impossible -> raise (Error "unreachable marker outside match arm")
   | Literal (Int value) -> Primitive.check value; fresh scope.state Integer
   | Literal (Bool _) -> fresh scope.state Boolean
+  | Literal Unit -> fresh scope.state Singleton
   | Binary (op, left, right) ->
       let left = infer scope mode ctx left and right = infer scope mode ctx right in
       let shape = match op, left.shape, right.shape with
@@ -114,7 +117,7 @@ and infer scope mode ctx = function
         let fields = row scope.state data tag in
         let ctx = List.fold_left (fun ctx ty -> Binder (Local, ty) :: ctx)
             (Restrict result :: ctx) fields in
-        check scope Local ctx branch result) branches;
+        if branch <> Impossible then check scope Local ctx branch result) branches;
       result
 
 and restricted scope ctx expr ty = check scope Local (Restrict ty :: ctx) expr ty
@@ -165,6 +168,7 @@ let rec eval fuel { expr; env } =
     run { locals = []; owner; older } definition.body
   in
   match expr with
+  | Impossible -> raise (Error "reached an impossible branch")
   | Literal value -> Scalar value
   | Binary (op, left, right) ->
       (match run env left, run env right with

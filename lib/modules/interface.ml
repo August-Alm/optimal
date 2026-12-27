@@ -32,13 +32,13 @@ let overlay first rest =
     modules = merge first.modules rest.modules; signatures = merge first.signatures rest.signatures;
     application = None }
 
-let rec map_ty rename = function
-  | Data (name, args) -> Data (rename name, List.map (map_ty rename) args)
-  | Arr (dom, cod) -> Arr (map_ty rename dom, map_ty rename cod)
-  | (Base | Param _) as ty -> ty
+let map_ty rename = Substitution.apply ~rename ~builtin:primitive []
 
 let map_decl rename decl =
-  { decl with family = rename decl.family; constructors = List.map (fun (tag, fields) ->
+  let binders = List.map (fun (name, ty) -> name, map_ty rename ty) in
+  { decl with family = rename decl.family; indices = binders decl.indices;
+    rules = List.map (fun (tag, (locals, result)) -> tag, (binders locals, map_ty rename result)) decl.rules;
+    constructors = List.map (fun (tag, fields) ->
       tag, List.map (map_ty rename) fields) decl.constructors }
 
 let map_entries fn = List.map (fun (name, entry) -> name, fn entry)
