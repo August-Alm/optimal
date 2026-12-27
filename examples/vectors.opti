@@ -1,0 +1,12 @@
+type nat =
+  | Zero: nat
+  | Succ: nat -> nat
+
+type vec<'a>(n: nat) =
+  | Nil: vec<'a>(Zero)
+  | Cons: {n: nat} -> 'a -> vec<'a>(n) -> vec<'a>(Succ n)
+
+val head<'a>: {n: nat} -> vec<'a>(Succ n) -> 'a
+val tail<'a>: {n: nat} -> vec<'a>(Succ n) -> vec<'a>(n)
+val map<'a, 'b>: {n: nat} -> ('a -> 'b) -> vec<'a>(n) -> vec<'b>(n)
+val replicate<'a>: (n: nat) -> 'a -> vec<'a>(n)

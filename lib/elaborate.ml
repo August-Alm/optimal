@@ -53,7 +53,12 @@ let run libraries prefix items =
                 Desugar.fail "duplicate type %s" key) types;
               let view = { empty with types } in
               loop (overlay view scope) (overlay view public) remaining
-          | Definition group ->
+            | World (name, signature, operator) ->
+              if prefix <> "Io" then Desugar.fail "%s is private to Io" operator;
+              let value = { symbol = join prefix name; parameters = []; ty = Names.ty scope signature } in
+              Plan.add plan (World (value, operator));
+              extend { empty with values = [name, value] }
+            | Definition group ->
               let values = List.map (fun member -> member.name,
                 { symbol = join prefix member.name; parameters = group.params;
                   ty = Names.ty scope member.signature }) group.members in

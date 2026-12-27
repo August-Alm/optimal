@@ -12,8 +12,11 @@ int main(int argc, char **argv) {
     if (fread(im, 1, n, f) != n) return 1;
     sine_load(im);
     clock_t t = clock();
-    sine_show(stdout, sine_run());
-    putchar('\n');
+    port result = sine_run();
+    if (result != TOK) {
+        sine_show(stdout, result);
+        putchar('\n');
+    }
     double s = (double)(clock() - t) / CLOCKS_PER_SEC;
     if (argc > 2)
         fprintf(stderr, "%llu interactions, %.3f s, %.0f M/s\n",

@@ -143,6 +143,7 @@ let supplier input =
       end else if next = LET then Stack.push (column, InlineLet) levels;
       (match next with
          | _ when declaration && not fresh_line && next <> END -> fail first "expected an aligned declaration"
+         | SIG when !previous = None -> ()
          | _ when fresh_line && Stack.length levels = 1 && not declaration
           && next <> ELSE && next <> THEN && next <> RBRACE ->
            fail first "expected an indented block"

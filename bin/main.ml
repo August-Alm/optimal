@@ -59,18 +59,23 @@ let imports source files items =
 
 let () =
 	let name, libraries, source, output, stage = arguments () in
+	let current = ref source in
 	try
 		let text = In_channel.with_open_bin source In_channel.input_all in
 		match name with
 		| Some name ->
 			let items = Lang.library text in
-			Artifact.save output (Package.library ~name (imports source libraries items) items)
+			let file = Filename.remove_extension source ^ ".opti" in
+			if not (Sys.file_exists file) then Desugar.fail "missing required library signature: %s" file;
+			current := file;
+			let signature = Lang.signature (In_channel.with_open_bin file In_channel.input_all) in
+			Artifact.save output (Package.library ~name ~signature_file:file ~signature (imports source libraries items) items)
 		| None ->
 			let program = Lang.parse text in
 						Sine.save output (Compile.client ~stage (imports source libraries program.items) program)
 	with
 	| Lang.Error (position, message) ->
-			Printf.eprintf "%s:%d:%d: %s\n" source position.pos_lnum
+			Printf.eprintf "%s:%d:%d: %s\n" !current position.pos_lnum
 				(position.pos_cnum - position.pos_bol + 1) message;
 			exit 1
 	| Desugar.Error message | Types.Error message | Sys_error message ->

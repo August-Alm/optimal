@@ -10,3 +10,4 @@ let parse_with entry input =
 let parse_input = parse_with Parser.program
 let parse text = parse_input (Sedlexing.Utf8.from_string text)
 let library text = parse_with Parser.library (Sedlexing.Utf8.from_string text)
+let signature text = parse_with Parser.interface_file (Sedlexing.Utf8.from_string text)

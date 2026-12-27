@@ -3,7 +3,7 @@ open Sine
 let primitive op left right =
   let operation : Primitive.op = match op with
     | Add -> Add | Sub -> Sub | Mul -> Mul | Div -> Div | Rem -> Rem
-    | Eq -> Eq | Lt -> Lt | Swi | Native _ -> assert false in
+    | Eq -> Eq | Lt -> Lt | Swi | Push | Call | Native _ -> assert false in
   match Primitive.eval operation (Int left) (Int right) with
   | Int value -> Num value
   | Bool value -> Num (Bool.to_int value)
@@ -150,6 +150,7 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
                wire (selected branches) (second node);
                wire (unused branches) Era;
                remove branches; remove node; changed := true
+           | (Push | Call), _ -> residual := pair :: !residual
            | Swi, _ -> blocked := pair :: !blocked
            | _, Num right ->
                wire (second node) (primitive op left right);

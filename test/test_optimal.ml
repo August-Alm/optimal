@@ -96,15 +96,20 @@ let () =
 
 let surface text = Optimal.Desugar.program (Optimal.Lang.parse text)
 
-let run_image image =
+let run_bytes input image =
 	let file = Filename.temp_file "optimal" ".sine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
 		Optimal.Sine.save file image;
-		let channel = Unix.open_process_args_in "perl"
+		let channels = Unix.open_process_args "perl"
 			[| "perl"; "-e"; "alarm 3; exec @ARGV"; "./sine-runner"; file |] in
-		let output = In_channel.input_all channel |> String.trim in
-		assert (Unix.close_process_in channel = Unix.WEXITED 0);
+		let reader, writer = channels in
+		output_string writer input;
+		close_out writer;
+		let output = In_channel.input_all reader in
+		assert (Unix.close_process channels = Unix.WEXITED 0);
 		output)
+
+let run_image image = String.trim (run_bytes "" image)
 
 let native core = run_image (Optimal.Compile.executable core)
 
@@ -158,10 +163,12 @@ def main : int = spin 0
 
 let () =
 	let open Optimal in
-	let build name libraries text =
+	let read file = In_channel.with_open_text file In_channel.input_all in
+	let build ?(signature = "") name libraries text =
 		let file = Filename.temp_file "optimal" ".olib" in
 		Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
-			let library = Package.library ~name (Imports.create libraries) (Lang.library text) in
+			let library = Package.library ~name ~signature:(Lang.signature signature)
+				(Imports.create libraries) (Lang.library text) in
 			Artifact.save file library;
 			Artifact.load file)
 	in
@@ -169,6 +176,76 @@ let () =
 	let rejects action =
 		try ignore (action ()); false with Types.Error _ | Desugar.Error _ -> true
 	in
+	let io = build "io" [] ~signature:(read "../stdlib/io.opti") (read "../stdlib/io.opt") in
+	let action stage body = link ~stage [io] ("import Io\ndef main: Io.t<unit> = do Io {\n" ^ body ^ "\n}") in
+	List.iter (fun stage ->
+		let file = Filename.temp_file ~temp_dir:"." "optimal-io" ".bin" in
+		Fun.protect ~finally:(fun () -> if Sys.file_exists file then Sys.remove file) (fun () ->
+			Sys.remove file;
+			let write path bytes expected = action stage (Printf.sprintf {|
+  let! count = Io.write_file "%s" "%s"
+  let! _ = Io.write (if count = %d then "ok" else "bad")
+  return ()|} path bytes expected) in
+			let create = write file "a\\0b" 3 in
+			assert (not (Sys.file_exists file));
+			assert (run_bytes "" create = "ok" && read file = "a\000b");
+			assert (run_bytes "" (write file "x" 1) = "ok" && read file = "x");
+			assert (run_bytes "" (write (file ^ "\\0suffix") "bad" (-1)) = "ok");
+			assert (run_bytes "" (write (file ^ "/child") "bad" (-1)) = "ok");
+			assert (read file = "x"));
+		assert (run_bytes "" (action stage {|
+  let unused = Io.write "unused"
+  let message = Io.write "hello"
+  let! _ = message
+  let! _ = message
+  return ()|}) = "hellohello");
+		assert (run_bytes "a\000b" (action stage {|
+  let! bytes = Io.read
+  let! count = Io.write bytes
+  let! _ = Io.write (if count = 3 then "ok\n" else "bad")
+  return ()|}) = "a\000bok\n");
+		assert (run_bytes "" (action stage {|
+  let! bytes = Io.read
+  let! result = Io.return (bytes ++ "done")
+  let! _ = Io.write result
+  return ()|}) = "done")) [Fold.Off; Fold.Full];
+	List.iter (fun text -> assert (rejects (fun () -> link [io] ("import Io\n" ^ text)))) [
+		"def main: Io.t<string> = Io.read";
+		"def main: Io.world -> Io.world = fun token => token";
+		"def main: Io.t<unit> = Io.Action<unit> (fun token => (token, ()))";
+		"def main: int = Io.stdout";
+		"external raw : string -> int = \"STDOUT\"\ndef main: int = 0";
+		"external raw : string -> string -> int = \"WRITE_FILE\"\ndef main: int = 0";
+	];
+	assert (rejects (fun () -> build "io" [] {|external raw : string -> int = "STDOUT"|}));
+	let counter signature = build "counter" [] ~signature {|
+type t =
+  | Count: int -> t
+def hidden (x:int): int = x + 1
+def start: t = Count 41
+def next (value:t): int =
+  match value with
+  | Count n => hidden n
+|} in
+	let public = counter {|
+sig
+  type t
+  val start: t
+  val next: t -> int
+end
+|} in
+	let client body = link [public] ("import Counter\nopen Counter\ndef main: int = " ^ body) in
+	assert (run_image (client "Counter.next start") = "42");
+	List.iter (fun body -> assert (rejects (fun () -> client body)))
+		["Counter.hidden 41"; "hidden 41"; "next (Counter.Count 41)"; "next (Count 41)"];
+	List.iter (fun signature -> assert (rejects (fun () -> counter signature))) [
+		"val missing: int";
+		"type t\nval next: t -> bool";
+		"type t =\n  | Count: bool -> t";
+		"val start: int\nval start: int";
+		"signature Missing";
+	];
+	assert (rejects (fun () -> link [counter ""] "import Counter\ndef main: int = Counter.hidden 41"));
 	let constructors = {|
 type example =
   | A : int -> bool -> example
@@ -206,7 +283,16 @@ def main: int =
   let (n, flag) = id (use 42, use true)
   if flag then apply f n else 0
 |});
-	let effects = build "effects" [] {|
+	let effects = build "effects" [] ~signature:{|
+type option<'a> =
+	| None : option<'a>
+	| Some : 'a -> option<'a>
+module Maybe : sig
+	val return<'a>: 'a -> option<'a>
+	val bind<'a,'b>: option<'a> -> ('a -> option<'b>) -> option<'b>
+end
+val get: option<int> -> int
+|} {|
 type option<'a> =
   | None : option<'a>
   | Some : 'a -> option<'a>
@@ -286,7 +372,7 @@ def read (r:right): int =
   n + r.value
 def main: int = read { extra = (2, true); value = 40 }
 |};
-	let people = build "people" [] (person ^ {|
+	let people = build "people" [] ~signature:(person ^ "val ada: person\nval age: person -> int") (person ^ {|
 def ada: person = { name = "Ada"; age = 41 }
 def age (p:person): int = p.age
 |}) in
@@ -365,12 +451,12 @@ def main: pair<int> = bad<int> 1 2
 |} in
 	let checked = surface capture in
 	assert (rejects (fun () -> Compile.executable checked));
-	let producer = build "producer" [] {|
+	let producer = build "producer" [] ~signature:"val triple: int * bool * int" {|
 type local =
   | Only : local
 def triple: int * bool * int = (19, true, 23)
 |} in
-	let consumer = build "consumer" [] {|
+	let consumer = build "consumer" [] ~signature:"val read: int * bool * int -> int" {|
 def read (value:int * bool * int): int =
   match value with
   | (left, flag, right) => if flag then left + right else 0
@@ -392,8 +478,8 @@ def main: int = Consumer.read Producer.triple
 		"def main: int =\n  let (x, (x, _)) = (1, (2, 3))\n  x";
 		"def main: int =\n  let (_, _) = (1, 2)\n  _";
 	];
-		let strings = build "string" [] (In_channel.with_open_text "../stdlib/string.opt" In_channel.input_all) in
-		let data = build "data" [] {|def bytes: string = "\xFF\0λ"|} in
+		let strings = build "string" [] ~signature:(read "../stdlib/string.opti") (read "../stdlib/string.opt") in
+		let data = build "data" [] ~signature:"val bytes: string" {|def bytes: string = "\xFF\0λ"|} in
 		let string_client stage text = link ~stage [strings; data] ("import String\nimport Data\n" ^ text) in
 		List.iter (fun stage ->
 			let check text expected = assert (run_image (string_client stage text) = expected) in
@@ -473,7 +559,8 @@ def main: int =
 	let get = fun (u: unit) => answer ()
 	get ()
 |});
-		let units = build "units" [] "def token (): unit = ()\ndef get (u:int) (): int = u" in
+		let units = build "units" [] ~signature:"val token: unit -> unit\nval get: int -> unit -> int"
+			"def token (): unit = ()\ndef get (u:int) (): int = u" in
 		assert (run_image (link [units] {|
 import Units
 def main: int =
@@ -501,7 +588,7 @@ def main: int =
 |}));
 				ignore (link [] "type void =\ndef main (x:void): int = match[void] x with");
 				let vectors = In_channel.with_open_text "../examples/vectors.opt" In_channel.input_all in
-				let library = build "vectors" [] vectors in
+				let library = build "vectors" [] ~signature:(read "../examples/vectors.opti") vectors in
 				let client text = link [library] ("import Vectors\nopen Vectors\n" ^ text) in
 				assert (rejects (fun () -> client {|
 def id<'a> (x:'a): 'a = x
@@ -540,7 +627,7 @@ def main: int =
 					"def main : int = match Nil<int> : int with\n  | Cons x rest => x";
 					"def main : int = match Nil<int> : int with\n  | Nil => 1\n  | Cons x rest => x";
 				];
-				let api body = build "api" [library] ("import Vectors\nopen Vectors\n" ^ body) in
+				let api ?signature body = build ?signature "api" [library] ("import Vectors\nopen Vectors\n" ^ body) in
 				let nested =
 					let open Core in
 					let int = Int and nat = Data ("Vectors.nat", []) in
@@ -567,7 +654,7 @@ module Empty : Nonempty = struct
 	def xs : vec<int>(Zero) = Nil<int>
 end
 |}));
-				let sealed = api {|
+				let sealed = api ~signature:"module Read : First" {|
 signature First = sig
 	val first<'t> : {size:nat} -> vec<'t>(Succ size) -> 't
 end
@@ -599,13 +686,18 @@ def main : list<int> = map<int,int> (fun (x:int) => x + 1) (Cons<int> 41 Nil<int
 |} in
 				List.iter (fun stage -> assert (bytes (link ~stage [] vector) = bytes (link ~stage [] list)))
 					[Fold.Off; Fold.Full];
-				let small = build "small" [] "def inc : int -> int = fun (x:int) => x + 1" in
+				let small = build "small" [] ~signature:"val inc: int -> int" "def inc : int -> int = fun (x:int) => x + 1" in
 	let calls = "import Small\ndef main : int = Small.inc (Small.inc 40)" in
 	assert (Array.length (link ~stage:Fold.Local [small] calls) = 2);
 	let inlined = link ~stage:Fold.Inline [small] calls in
 	assert (Array.length inlined = 1);
 	assert (inlined.(0).slots = [|Sine.Era; Sine.Num 42|]);
-				let lists = build "lists" [] {|
+				let lists = build "lists" [] ~signature:{|
+type list =
+  | Nil : list
+  | Cons : int -> list -> list
+val inc: list -> list
+|} {|
 type list =
 	| Nil : list
 	| Cons : int -> list -> list
@@ -614,7 +706,7 @@ def inc : list -> list = fun (xs:list) =>
 	| Nil => Nil
 	| Cons x tail => Cons (x + 1) (inc tail)
 |} in
-				let totals = build "totals" [lists] {|
+				let totals = build "totals" [lists] ~signature:"val sum: int -> Lists.list -> int" {|
 import Lists
 open Lists
 def sum : int -> list -> int = fun (acc:int) => fun (xs:list) =>
@@ -653,7 +745,10 @@ def sum : int -> list -> int = fun (acc:int) => fun (xs:list) =>
 				let unchanged = link [lists; totals] shared in
 				assert (unchanged = link ~stage:Fold.Unfold [lists; totals] shared);
 				assert (run_image unchanged = "42");
-	let loops = build "loops" [] {|
+	let loops = build "loops" [] ~signature:{|
+val repeat: (int -> int) -> int -> int
+val both: (int -> int) -> int -> (int -> int) -> int
+|} {|
 def repeat : (int -> int) -> int -> int = fun (f:int -> int) => fun (n:int) =>
   if n = 0 then 1 else f (repeat f (n - 1))
 def both : (int -> int) -> int -> (int -> int) -> int =
@@ -682,7 +777,11 @@ def change : (int -> int) -> int -> int = fun (f:int -> int) => fun (n:int) =>
 def main : int = change inc 1
 |}) in
 	assert (run_image changing = "6");
-	let boxes = build "boxes" [] {|
+	let boxes = build "boxes" [] ~signature:{|
+type box<'a> =
+  | Box : 'a -> box<'a>
+val unbox<'a>: box<'a> -> 'a
+|} {|
 type box<'a> =
   | Box : 'a -> box<'a>
 def unbox<'a> : box<'a> -> 'a = fun (value:box<'a>) =>
@@ -690,7 +789,7 @@ def unbox<'a> : box<'a> -> 'a = fun (value:box<'a>) =>
   | Box item => item
 def unused : int = unused
 |} in
-	let math = build "math" [boxes] {|
+	let math = build "math" [boxes] ~signature:"val twice: Boxes.box<int> -> int\nval even: int -> bool" {|
 import Boxes
 open Boxes
 type flag =
@@ -718,7 +817,7 @@ def main : int =
 	assert (rejects (fun () -> link [math] client));
 	let stale = build "boxes" [] "def changed : int = 0" in
 	assert (rejects (fun () -> Imports.create [math; stale]));
-	let conflicting = build "other" [] "def unused : int = 1" in
+	let conflicting = build "other" [] ~signature:"val unused: int" "def unused : int = 1" in
 	assert (run_image (link [boxes; conflicting] "import Other\ndef main : int = Other.unused") = "1");
 	assert (rejects (fun () -> link [boxes] "def main : int = Boxes.unused"));
 	assert (rejects (fun () -> link [boxes] "import Boxes\ndef main : int = unused"));
@@ -734,7 +833,7 @@ def main : int = get (Boxes.Box<int> 42)
 	assert (try ignore (Lang.library "def main : int = 0"); false with Lang.Error _ -> true);
 	assert (rejects (fun () -> link [boxes] "import Boxes\nopen Boxes\ndef main : bool = unbox<int> (Box<int> 4)"));
 	assert (rejects (fun () -> build "wrong" [] "def bad<'a> : 'a -> int = fun (x:'a) => x"));
-	let restricted = build "restricted" [] {|
+	let restricted = build "restricted" [] ~signature:"val hold<'a,'b>: 'a -> 'b -> 'a" {|
 def hold<'a, 'b> : 'a -> 'b -> 'a = fun (x:'a) =>
   let keep : 'b -> 'a = fun (y:'b) => x
   if true then keep else keep
@@ -742,7 +841,13 @@ def hold<'a, 'b> : 'a -> 'b -> 'a = fun (x:'a) =>
 	assert (run_image (link [restricted] "import Restricted\ndef main : int = Restricted.hold<int, bool> 17 true") = "17");
 	assert (rejects (fun () -> build "invalid" [restricted]
 								"import Restricted\nopen Restricted\ndef bad<'a> : 'a -> 'a -> 'a = hold<'a, 'a>"));
-				let ops = build "ops" [] {|
+				let ops = build "ops" [] ~signature:{|
+signature Op
+module Inc : Op
+module Twice : functor (X : Op) -> sig
+  val run: int -> int
+end
+|} {|
 signature Op = sig
 	val step : int -> int
 end
@@ -754,7 +859,14 @@ module Inc : Op = struct
 	def step : int -> int = fun (n:int) => n + hidden
 end
 |} in
-				let applied = build "applied" [ops] {|
+				let applied = build "applied" [ops] ~signature:{|
+module AddTwo : sig
+  val run: int -> int
+end
+module TimesFour : sig
+  val run: int -> int
+end
+|} {|
 import Ops
 module Double : Ops.Op = struct
 	def step : int -> int = fun (n:int) => n + n
@@ -765,7 +877,7 @@ module TimesFour = Ops.Twice(Double)
 				let use = "import Applied\nopen Applied.AddTwo\ndef main : int = run (Applied.TimesFour.run 10)" in
 				assert (run_image (link [applied; ops] use) = "42");
 				assert (rejects (fun () -> link [ops] "import Ops\ndef main : int = Ops.Inc.hidden"));
-				let sealed = build "sealed" [ops] {|
+				let sealed = build "sealed" [ops] ~signature:"module Result : Ops.Op" {|
 			import Ops
 			signature Transform = functor (X : Ops.Op) -> Ops.Op
 			module Wrap : Transform = functor (X : Ops.Op) => struct
@@ -784,7 +896,11 @@ module Bool = struct
 end
 module Bad = Ops.Twice(Bool)
 |}));
-				let generic = build "generic" [] {|
+				let generic = build "generic" [] ~signature:{|
+module Read : functor (X : Box) -> sig
+  val number: X.box<int> -> int
+end
+|} {|
 signature Box = sig
 	type box<'t>
 	val unbox<'t> : box<'t> -> 't
@@ -799,7 +915,11 @@ import Boxes
 module Reader = Generic.Read(Boxes)
 def main : int = Reader.number (Boxes.box.Box<int> 42)
 |}) = "42");
-				let checker = build "checker" [] {|
+				let checker = build "checker" [] ~signature:{|
+module Check : functor (X : Hold) -> sig
+  val same<'a>: 'a -> 'a -> 'a
+end
+|} {|
 signature Hold = sig
 	val hold<'a, 'b> : 'a -> 'b -> 'a
 end

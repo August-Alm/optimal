@@ -35,7 +35,16 @@ let bind_call owner value name annotation body =
 %nonassoc LBRACE
 %start <Ast.program> program
 %start <Ast.library> library
+%start <Ast.signature> interface_file
 %%
+
+interface_file:
+  | specs=list(file_specification) EOF { Sig specs }
+  | SIG specs=module_block(file_specification) END EOF { Sig specs }
+
+file_specification:
+  | spec=specification { spec }
+  | SIGNATURE name=TAG { Export_signature name }
 
 library:
   | items=list(item) EOF { items }
@@ -50,7 +59,9 @@ item:
   | decl=declaration { Declaration decl }
   | value=group { Definition value }
   | EXTERNAL name=value_name COLON signature=ty EQUAL operator=STRING
-    { Definition (external_definition name signature operator) }
+    { match operator with
+      | "STDIN" | "STDOUT" | "STDERR" | "WRITE_FILE" -> World (name, signature, operator)
+      | _ -> Definition (external_definition name signature operator) }
   | SIGNATURE name=TAG EQUAL spec=signature { Signature (name, spec) }
   | MODULE name=TAG constraint_=option(preceded(COLON, signature)) EQUAL value=module_expr
     { Module (name, match constraint_ with None -> value | Some spec -> Seal (value, spec)) }

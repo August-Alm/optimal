@@ -1,5 +1,5 @@
 type operator =
-    Add | Sub | Mul | Div | Rem | Eq | Lt | Swi | Native of string
+    Add | Sub | Mul | Div | Rem | Eq | Lt | Swi | Push | Call | Native of string
   [@@deriving yojson]
 
 type data = string
@@ -46,6 +46,7 @@ let encode buffers port =
       let code = match op with
         | Add -> 0 | Sub -> 1 | Mul -> 2 | Div -> 3 | Rem -> 4
         | Eq -> 10 | Lt -> 11 | Swi -> 23
+        | Push -> 24 | Call -> 25
         | Native name -> (Operators.find name).code
       in
       pack node 17 (Int64.of_int ((code lsl 4) lor 10))

@@ -5,6 +5,7 @@ type specification =
   | Abstract of string * string list * binder list
   | Manifest of data_decl
   | Submodule of string * signature
+  | Export_signature of string
 and signature =
   | Named of string
   | Sig of specification list
@@ -22,6 +23,7 @@ and item =
   | Open of string
   | Declaration of data_decl
   | Definition of group
+  | World of string * ty * string
   | Module of string * module_expr
   | Signature of string * signature
 

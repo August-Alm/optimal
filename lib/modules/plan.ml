@@ -1,6 +1,7 @@
 type step =
   | Define of Ast.group
   | Parameter of Interface.value
+  | World of Interface.value * string
   | Instantiate of { prefix : string; symbols : string -> string; families : string -> string }
 
 type t = {

@@ -70,7 +70,12 @@ static port io_open(port *a) {      // path flags -> fd
 
 static port io_close(port *a) { return NUMP(close(INT(a[0]))); }
 
-port (*sine_ffi[64])(port *) = { io_write, io_read, io_open, io_close };
+port (*sine_ffi[64])(port *) = {
+    io_write, io_read, io_open, io_close,
+#ifdef SINE_FFI_ENTRIES
+    SINE_FFI_ENTRIES
+#endif
+};
 
 static port op(u64 o, port a, port b) {
     i64 x = INT(a), y = INT(b);

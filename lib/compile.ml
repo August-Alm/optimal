@@ -1,6 +1,6 @@
 let target owner group = match group with None -> owner | Some offset -> owner + 1 + offset
 
-let assemble ~stage ~linked ~import ~export (program : Desugar.program) =
+let assemble ?(io = false) ~stage ~linked ~import ~export (program : Desugar.program) =
   let program = Let_elimination.program ~linked program in
   ignore (Terms.admit ~linked program.decls program.library program.main program.result);
   let decls = Array.of_list program.decls in
@@ -16,7 +16,7 @@ let assemble ~stage ~linked ~import ~export (program : Desugar.program) =
         Lower.template decls (resolve owner) groups.(owner).(member).body
     | Export name -> export name
   in
-  Link.instances ~resolve:fetch (Lower.template decls (resolve (-1)) program.main)
+  Link.instances ~resolve:fetch (Lower.template ~io decls (resolve (-1)) program.main)
   |> Fold.image stage
 
 let executable ?(stage = Fold.Full) program =
@@ -31,5 +31,15 @@ let client ?(stage = Fold.Full) imports (source : Ast.program) =
   let result = Names.ty scope source.result in
   let main = Checking.expression core globals [] (Names.expression scope source.main) result in
   let program = finish main result in
-  assemble ~stage ~linked:(Imports.linked imports) ~import:(Imports.name imports)
+  let io = match result with
+    | Core.Data ("Io.t", [Unit]) ->
+        let action = List.find (fun decl -> decl.Core.family = "Io.t") imports.declarations in
+        let world = Core.Data ("Io.world", []) in
+        (match action.params, action.constructors with
+         | [param], [_, Arr (transition, _)] when
+             transition = Core.Arr (world, Product [world; Param param]) -> true
+         | _ -> Desugar.fail "invalid Io.t representation")
+    | Data ("Io.t", _) -> Desugar.fail "IO main must have type Io.t<unit>"
+    | _ -> false in
+  assemble ~io ~stage ~linked:(Imports.linked imports) ~import:(Imports.name imports)
     ~export:(Imports.export imports) program

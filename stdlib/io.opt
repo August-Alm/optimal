@@ -1,0 +1,27 @@
+type world =
+
+type t<'a> =
+  | Action: (world -> world * 'a) -> t<'a>
+
+def return<'a> (value: 'a): t<'a> = Action<'a> (fun token => (token, value))
+
+def run<'a> (action: t<'a>): world -> world * 'a =
+  match action with
+  | Action start => start
+
+def step<'a, 'b> (action: t<'a>) (next: 'a -> t<'b>) (token: world): world * 'b =
+  let (updated, value) = run action token
+  run (next value) updated
+
+def bind<'a, 'b> (action: t<'a>) (next: 'a -> t<'b>): t<'b> =
+  Action<'b> (step action next)
+
+external stdin : world -> world * string = "STDIN"
+external stdout : string -> world -> world * int = "STDOUT"
+external stderr : string -> world -> world * int = "STDERR"
+external output_file : string -> string -> world -> world * int = "WRITE_FILE"
+
+def read: t<string> = Action<string> stdin
+def write (text: string): t<int> = Action<int> (stdout text)
+def write_error (text: string): t<int> = Action<int> (stderr text)
+def write_file (path: string) (bytes: string): t<int> = Action<int> (output_file path bytes)

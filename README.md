@@ -26,11 +26,28 @@ Run `opam exec -- dune runtest` for the compiler and native readback tests.
 
 ## Separate compilation
 
-A library contains ordinary type declarations and definition groups, without `main`. For example, `math.opt`:
+Every library needs an implementation and a sibling signature with the same
+base name. Executable programs with `main` do not need a signature. For
+example, `math.opt`:
 
 ```ocaml
-def twice (x: int): int = x + x
+def add (x: int) (y: int): int = x + y
+def twice (x: int): int = add x x
 ```
+
+Its required `math.opti` lists the public interface:
+
+```ocaml
+val twice: int -> int
+```
+
+Only `twice` is visible to clients. `add` remains available to the compiled
+implementation. A missing file or a declaration that the implementation
+does not satisfy fails the build. An empty signature exports nothing.
+Use the same declarations as in `sig ... end`, with the wrapper optional.
+For example, `type t` hides the representation, while a full type declaration
+exposes its constructors or record fields. See [stdlib/string.opti](stdlib/string.opti)
+and [examples/vectors.opti](examples/vectors.opti).
 
 A client `client.opt` imports the compiled module by name:
 
@@ -49,7 +66,9 @@ An `.olib` output selects a library build and derives `Math` from `math.opt`.
 `import Math` looks for `math.olib` beside the source. Add `open Math` after
 the import to write `twice 21`. Qualified types and constructors work too:
 `Boxes.box<int>`, `Boxes.Box<int> 21` or `Boxes.box.Box<int> 21`.
-The client needs no library source and produces a standalone SINE image.
+The client needs only the compiled artifacts, not the `.opt` or `.opti` files.
+Changing the output path or using `--library NAME` does not change where
+the compiler looks for the signature: it always uses the source path.
 Use `--library NAME` to set the module name and `-l FILE` to supply artifacts
 in other locations. These flags do not put names into scope:
 
@@ -86,8 +105,19 @@ def main : int = AddTwo.run 40
 `Inc.one` is private. Signatures can specify abstract families (`type t`),
 constructor declarations, polymorphic values and nested modules. Abstract
 families hide constructors. Functors take structures and can return another
-functor. A library can export signatures and functors: omit `main` above,
-compile as `ops.olib` from `ops.opt`, then use `import Ops` and
+functor. To export the signature and functor above, omit `main` from
+`ops.opt` and provide `ops.opti`:
+
+```ocaml
+signature Op
+module Inc : Op
+module Twice : functor (X : Op) -> sig
+	val run: int -> int
+end
+```
+
+`signature Op` re-exports the named signature defined in the implementation.
+Compile as `ops.olib`, then use `import Ops` and
 `module AddTwo = Ops.Twice(Ops.Inc)` in another file. Application relocates
 compiled references and checks the argument's rank constraints. Same-group
 recursion remains monomorphic in type parameters. Rebuild older artifacts for
@@ -152,6 +182,52 @@ End each path with `return v` to call `M.return v`, or `return! t` to use
 an existing computation `t` unchanged. For example, the arm above could
 end with `return! Id.return (left + right)`. Blocks use ordinary calls and
 lambdas, so the same rank and capture restrictions apply.
+
+## Standard IO
+
+An `Io.t<'a>` describes an action returning an `'a`. Only `main: Io.t<unit>`
+receives SINE's world token. The [public signature](stdlib/io.opti) hides
+the token, the action constructor and the native transitions. Binding an
+action twice performs it twice; merely constructing it does nothing.
+
+```text
+import Io
+
+def main: Io.t<unit> = do Io {
+	let! bytes = Io.read
+	let! _ = Io.write bytes
+	return ()
+}
+```
+
+`Io.read` reads one chunk of at most 4096 bytes from stdin. SINE returns
+an empty string on EOF or read error. `Io.write` and `Io.write_error`
+make one write to stdout and stderr respectively, returning the byte count
+(possibly short) or -1 on error. Neither adds a newline. The runner does
+not print a result for IO programs.
+
+`Io.write_file path bytes` opens a file for binary output, creating it or
+**truncating an existing file**, writes the bytes and closes it. Relative
+paths use the runner's working directory. The action returns the byte count
+or `-1` on failure, including an embedded NUL in the path. A failed write
+may leave a partial file. The file handle stays inside the SINE C-FFI call.
+
+```text
+import Io
+
+def main: Io.t<unit> = do Io {
+	let! count = Io.write_file "hello.txt" "Hello!\n"
+	let! _ = if count < 0 then Io.write_error "Write failed\n" else Io.return 0
+	return ()
+}
+```
+
+```sh
+make -C SINE sine
+opam exec -- dune exec optimal -- stdlib/io.opt stdlib/io.olib
+opam exec -- dune exec optimal -- -l stdlib/io.olib client.opt client.sine
+printf hello | ./SINE/sine client.sine
+```
 
 ## Constructors and tuples
 

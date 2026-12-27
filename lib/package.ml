@@ -4,7 +4,8 @@ let build ?main name available items =
   let plan, scope, interface = Elaborate.run available.Imports.libraries name items in
   let imports = Imports.select available plan.imports in
   let declarations = List.rev plan.declarations in
-  let parameters = List.filter_map (function Plan.Parameter value -> Some value.ty | _ -> None) plan.steps in
+  let parameters = List.filter_map (function
+    | Plan.Parameter value | World (value, _) -> Some value.ty | _ -> None) plan.steps in
   let definitions = List.filter_map (function Plan.Define group -> Some group | _ -> None) plan.steps in
   let declarations = declarations @ Tuples.layouts ?main declarations parameters definitions in
   let all = Tuples.merge (imports.declarations @ declarations) in
@@ -29,6 +30,15 @@ let build ?main name available items =
     List.iter (fun entry -> register (Relocate.group mapping Fun.id entry)) (List.rev lib.groups)) imports.libraries;
   let imported = !groups in
   let step = function
+    | Plan.World (value, operator) ->
+        let expected, implementation = Lower.world_operator operator in
+        if value.ty <> expected then Desugar.fail "invalid signature for %s" operator;
+        let signature = ty [] expected in
+        let state = Types.Infer.create decls in
+        let result = Types.Infer.instantiate state [] signature in
+        let scheme = Scheme.capture state [] [result] in
+        register { scheme; members = [{ name = value.symbol; dependent = [], expected;
+                                        signature; implementation }] }
     | Plan.Parameter value ->
         ignore (Indices.annotation { core with params = value.parameters } value.ty);
         globals := (value.symbol, (value.parameters, value.ty)) :: !globals;
@@ -67,10 +77,19 @@ let build ?main name available items =
                   families = Array.of_list families; groups } in
   library, scope, imports, core, !globals
 
-let library ~name imports source =
+let library ?signature_file ~name ~signature imports source =
   let name = String.capitalize_ascii name in
   if name = "" || name.[0] < 'A' || name.[0] > 'Z' || List.mem_assoc name imports.Imports.requires ||
       not (String.for_all (function 'A'..'Z' | 'a'..'z' | '0'..'9' | '_' -> true | _ -> false) name)
   then Desugar.fail "invalid library name %s" name;
-  let library, _, _, _, _ = build name imports source in
-  library
+  let library, scope, _, core, _ = build name imports source in
+  let scope = { scope with signatures = library.interface.signatures } in
+  let interface =
+    try
+      let expected = Signature.resolve scope (Interface.join name "$spec") signature in
+      Signature.validate core expected;
+      Signature.seal expected library.interface
+    with Desugar.Error message | Types.Error message ->
+      let location = Option.value signature_file ~default:("signature of " ^ name) in
+      Desugar.fail "%s: %s" location message in
+  { library with interface }

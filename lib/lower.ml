@@ -31,6 +31,31 @@ let operator net op left right target =
   right operand;
   left (Opr (op, index))
 
+let world_operator name =
+  let net = Net.create ~fresh_label:(fun () -> assert false) in
+  let number value = Net.wire net (Num value) in
+  let transition index first second = lambda net (fun token ->
+    let push = operator net Push in
+    let args = push (push token first) second in
+    let pair, updated, result = Net.con net in
+    operator net Call args (number index) pair;
+    construct net 1 0 [Net.wire net updated; Net.wire net result]) in
+  let world = Core.Data ("Io.world", []) in
+  let returns value = Core.Arr (world, Product [world; value]) in
+  let ty, body, parameters = match name with
+    | "STDIN" -> returns Core.String, transition 1 (number 0) (number 4096), [false]
+    | "STDOUT" | "STDERR" ->
+        let descriptor = if name = "STDOUT" then 1 else 2 in
+        Core.Arr (String, returns Int), lambda net (transition 0 (number descriptor)), [false; false]
+      | "WRITE_FILE" ->
+        Core.Arr (String, Arr (String, returns Int)),
+        lambda net (fun path -> lambda net (transition 4 path)), [false; false; false]
+    | _ -> raise (Types.Error ("unknown IO operator " ^ name)) in
+  let root, input, output = Net.con net in
+  Net.wire net input Era;
+  body output;
+  ty, Template.{ dependencies = [||]; parameters; dispatch = []; fans = 0; graph = Net.finish net root }
+
 let binary net (op : Primitive.op) left right =
   let emit = operator net in
   let negate value = emit Eq value (Net.wire net (Num 0)) in
@@ -48,7 +73,7 @@ let binary net (op : Primitive.op) left right =
   | Ge -> negate (emit Lt left right)
   | Le -> negate (emit Lt right left)
 
-let definition net decls resolve expression =
+let definition ~io net decls resolve expression =
   let rec lower (env : term list) (expr : Terms.expr) target =
     let emit = lower env in
     let reference group member =
@@ -91,11 +116,18 @@ let definition net decls resolve expression =
         List.fold_left (apply net) (emit scrutinee) arms target
   in
   let root, input, output = Net.con net in
-  Net.wire net input Era;
-  lower [] expression output;
+  if io then begin
+    let unwrap = lambda net Fun.id in
+    let run = apply net (lower [] expression) unwrap in
+    let final = lambda net (fun token -> lambda net (fun _ -> token)) in
+    apply net (apply net run (Net.wire net input)) final output
+  end else begin
+    Net.wire net input Era;
+    lower [] expression output
+  end;
   Net.finish net root
 
-let template decls target expression =
+let template ?(io = false) decls target expression =
   let dependencies = Hashtbl.create 8 and ordered = Queue.create () in
   let resolve group member =
     let key = target group member in
@@ -109,7 +141,7 @@ let template decls target expression =
   in
   let fans = ref 0 in
   let fresh_label () = let index = !fans in incr fans; index in
-  let graph = definition (Net.create ~fresh_label) decls resolve expression in
+  let graph = definition ~io (Net.create ~fresh_label) decls resolve expression in
   let rec parameters = function
     | Terms.Lam (domain, body) -> (match domain with Types.Arr _ -> true | _ -> false) :: parameters body
     | _ -> [] in

@@ -31,6 +31,9 @@ let rec resolve scope prefix = function
       let add current spec =
         let env = overlay current scope in
         match spec with
+        | Export_signature key ->
+          let view = find "signature" key scope.signatures in
+          { current with signatures = bind key view current.signatures }
         | Value (key, parameters, annotation) ->
             Desugar.distinct "parameter" parameters;
             let value = { symbol = join prefix key; parameters; ty = Names.ty env annotation } in

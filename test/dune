@@ -5,5 +5,15 @@
 
 (test
  (name test_optimal)
- (deps ../lib/erased/spec.md ../examples/vectors.opt ../stdlib/string.opt demand.opt sine-runner)
+ (deps ../lib/erased/spec.md ../examples/vectors.opt ../examples/vectors.opti
+		 ../stdlib/string.opt ../stdlib/string.opti ../stdlib/io.opt ../stdlib/io.opti
+		 demand.opt sine-runner)
  (libraries optimal unix))
+
+(rule
+ (alias runtest)
+ (action
+  (progn
+	(copy %{dep:../stdlib/string.opt} unsigned.opt)
+	(with-accepted-exit-codes 1
+	 (run %{exe:../bin/main.exe} --library Renamed unsigned.opt unsigned.olib)))))
