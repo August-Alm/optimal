@@ -96,17 +96,21 @@ let () =
 
 let surface text = Optimal.Desugar.program (Optimal.Lang.parse text)
 
-let run_bytes input image =
+let run_bytes ?failure input image =
 	let file = Filename.temp_file "optimal" ".sine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
 		Optimal.Sine.save file image;
-		let channels = Unix.open_process_args "perl"
-			[| "perl"; "-e"; "alarm 3; exec @ARGV"; "./sine-runner"; file |] in
-		let reader, writer = channels in
+		let channels = Unix.open_process_args_full "perl"
+			[| "perl"; "-e"; "alarm 3; exec @ARGV"; "./sine-runner"; file |] (Unix.environment ()) in
+		let reader, writer, errors = channels in
 		output_string writer input;
 		close_out writer;
 		let output = In_channel.input_all reader in
-		assert (Unix.close_process channels = Unix.WEXITED 0);
+		let diagnostic = In_channel.input_all errors in
+		let status = Unix.close_process_full channels in
+		(match failure with
+		 | None -> assert (status = Unix.WEXITED 0 && diagnostic = "")
+		 | Some message -> assert (status = Unix.WEXITED 1 && diagnostic = message));
 		output)
 
 let run_image image = String.trim (run_bytes "" image)
@@ -176,23 +180,91 @@ let () =
 	let rejects action =
 		try ignore (action ()); false with Types.Error _ | Desugar.Error _ -> true
 	in
-	let io = build "io" [] ~signature:(read "../stdlib/io.opti") (read "../stdlib/io.opt") in
-	let action stage body = link ~stage [io] ("import Io\ndef main: Io.t<unit> = do Io {\n" ^ body ^ "\n}") in
+	let result = build "result" [] ~signature:(read "../stdlib/result.opti") (read "../stdlib/result.opt") in
+	let io = build "io" [result] ~signature:(read "../stdlib/io.opti") (read "../stdlib/io.opt") in
+	let io_client stage text = link ~stage [io; result] ("import Io\n" ^ text) in
+	let action stage body = io_client stage ("def main: Io.t<unit> = do Io {\n" ^ body ^ "\n}") in
+	assert (run_image (link [result] {|
+import Result
+def main: int =
+  let result: Result.t<int, string> = do Result {
+    let! x = Result.Err<int, string> "stop"
+    return x
+  }
+  match result with
+  | Result.Ok _ => 0
+  | _ => 42|}) = "42");
+	assert (run_image (link [] "def main: int =\n  match 0 with\n  | _ => 42") = "42");
+	assert (run_image (link [] "def main: int =\n  match 0 : int with\n  | _ => 42") = "42");
+	assert (rejects (fun () -> link [] "def main: int =\n  match 0 : bool with\n  | _ => 42"));
+	List.iter (fun arms -> assert (rejects (fun () -> link [result]
+		("import Result\ndef main: int =\n  match Result.Ok<int, int> 2 with\n" ^ arms)))) [
+		"  | _ => 1\n  | Result.Ok x => x";
+		"  | Result.Ok x => x\n  | Result.Err _ => 0\n  | _ => 1";
+	];
 	List.iter (fun stage ->
+		assert (run_bytes ~failure:"Io.get_line_handle: End of file\n" ""
+			(io_client stage "def main: Io.t<unit> = Io.bind Io.get_line Io.put_line") = "");
+		assert (run_bytes "" (io_client stage {|
+def invalid (err: Io.error): Io.t<unit> =
+	match err.kind with
+	| Io.InvalidArgument => Io.put_str err.operation
+	| _ => Io.fail err
+def main: Io.t<unit> = do Io {
+	let! _ = Io.catch (Io.write_handle Io.stdin "x") invalid
+	return! Io.catch (Io.bind (Io.read_handle Io.stdin (-1)) Io.put_str) invalid
+}|}) = "Io.write_handleIo.read_handle");
+		assert (run_bytes "" (io_client stage {|
+def main: Io.t<unit> =
+	Io.catch (Io.finally (Io.bind Io.get_line Io.put_str) (Io.close_handle Io.stdout)) (fun err => Io.put_str err.operation)|}) = "Io.get_line_handle");
 		let file = Filename.temp_file ~temp_dir:"." "optimal-io" ".bin" in
 		Fun.protect ~finally:(fun () -> if Sys.file_exists file then Sys.remove file) (fun () ->
 			Sys.remove file;
-			let write path bytes expected = action stage (Printf.sprintf {|
-  let! count = Io.write_file "%s" "%s"
-  let! _ = Io.write (if count = %d then "ok" else "bad")
-  return ()|} path bytes expected) in
-			let create = write file "a\\0b" 3 in
+			let program body = io_client stage (Printf.sprintf
+				"def path: string = %S\ndef main: Io.t<unit> = do Io {\n%s\n}" file body) in
+			let create = program {|  return! Io.write_file path "a\0b"|} in
 			assert (not (Sys.file_exists file));
-			assert (run_bytes "" create = "ok" && read file = "a\000b");
-			assert (run_bytes "" (write file "x" 1) = "ok" && read file = "x");
-			assert (run_bytes "" (write (file ^ "\\0suffix") "bad" (-1)) = "ok");
-			assert (run_bytes "" (write (file ^ "/child") "bad" (-1)) = "ok");
-			assert (read file = "x"));
+			assert (run_bytes "" create = "" && read file = "a\000b");
+			assert (run_bytes "" (program {|
+	let! file = Io.open_file path Io.Write
+	let! _ = Io.write_handle file "x"
+	let! _ = Io.write_handle file "y"
+	let! _ = Io.flush_handle file
+	return! Io.close_handle file|}) = "" && read file = "xy");
+			assert (run_bytes "" (program {|
+	let! _ = Io.append_file path "z"
+	let! bytes = Io.read_file path
+	return! Io.put_line bytes|}) = "xyz\n");
+			assert (run_bytes "" (program {|
+	let! stale = Io.with_file path Io.Append Io.return
+	return! Io.catch (Io.write_handle stale "bad") (fun err => Io.put_str err.operation)|}) = "Io.write_handle");
+			assert (run_bytes "" (program {|
+	let! stale = Io.open_file path Io.Append
+	let! _ = Io.close_handle stale
+	let! fresh = Io.open_file path Io.Append
+	let! _ = Io.catch (Io.write_handle stale "bad") (fun err => Io.put_str err.operation)
+	return! Io.close_handle fresh|}) = "Io.write_handle");
+			assert (run_bytes "" (program {|
+	return! Io.catch (Io.write_file (path ++ "\0suffix") "bad") (fun err => Io.put_str err.operation)|}) = "Io.open_file");
+			assert (read file = "xyz"));
+		assert (run_bytes "abc\ndef" (action stage {|
+	let! line = Io.get_line
+	let! _ = Io.put_line line
+	let! rest = Io.read_handle Io.stdin 3
+	return! Io.put_str rest|}) = "abc\ndef");
+		assert (run_bytes "" (io_client stage {|
+def handle (err: Io.error): Io.t<unit> =
+	match err.kind with
+	| Io.EndOfFile => Io.put_str err.operation
+	| _ => Io.fail err
+def main: Io.t<unit> = Io.catch (Io.finally (Io.bind Io.get_line Io.put_line) (Io.put_str "cleanup:")) handle|}) = "cleanup:Io.get_line_handle");
+		assert (run_bytes "" (io_client stage {|
+import Result
+def main: Io.t<unit> = do Io {
+	match! Io.return (Result.Ok<int, string> 42) with
+	| Result.Err _ => return! Io.put_str "bad"
+	| _ => return! Io.put_str "ok"
+}|}) = "ok");
 		assert (run_bytes "" (action stage {|
   let unused = Io.write "unused"
   let message = Io.write "hello"
@@ -209,15 +281,15 @@ let () =
   let! result = Io.return (bytes ++ "done")
   let! _ = Io.write result
   return ()|}) = "done")) [Fold.Off; Fold.Full];
-	List.iter (fun text -> assert (rejects (fun () -> link [io] ("import Io\n" ^ text)))) [
+	List.iter (fun text -> assert (rejects (fun () -> io_client Fold.Full text))) [
 		"def main: Io.t<string> = Io.read";
 		"def main: Io.world -> Io.world = fun token => token";
 		"def main: Io.t<unit> = Io.Action<unit> (fun token => (token, ()))";
 		"def main: int = Io.stdout";
-		"external raw : string -> int = \"STDOUT\"\ndef main: int = 0";
-		"external raw : string -> string -> int = \"WRITE_FILE\"\ndef main: int = 0";
+		"def main: Io.handle = Io.Handle 1";
+		"external raw : string -> int = \"OPEN\"\ndef main: int = 0";
 	];
-	assert (rejects (fun () -> build "io" [] {|external raw : string -> int = "STDOUT"|}));
+	assert (rejects (fun () -> build "io" [] {|external raw : string -> int = "WRITE"|}));
 	let counter signature = build "counter" [] ~signature {|
 type t =
   | Count: int -> t
@@ -351,7 +423,7 @@ def main: int = get (do Maybe {
 		"import Effects\nopen Effects\ndef main: option<int> = do Maybe {\n  let! x:bool = Maybe.return 42\n  return 1\n}";
 		"import Effects\nopen Effects\ndef main: option<int> = do Maybe { return! 42 }";
 	];
-	let person = "type person = { name: string; age: int }\n" in
+	let person = "type person =\n  { name: string; age: int }\n" in
 	check_both (person ^ {|
 type box<'a> = { value: 'a }
 def loop: string = loop
@@ -374,7 +446,10 @@ def main: int = read { extra = (2, true); value = 40 }
 |};
 	let people = build "people" [] ~signature:(person ^ "val ada: person\nval age: person -> int") (person ^ {|
 def ada: person = { name = "Ada"; age = 41 }
-def age (p:person): int = p.age
+def age
+		(p:person)
+		: int =
+	p.age
 |}) in
 	assert (run_image (link [people] {|
 import People

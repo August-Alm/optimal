@@ -1,5 +1,5 @@
 CFLAGS = -O3 -std=gnu11 -Wall -Wextra
-EXTENSIONS ?= ../runtime/operators.h ../runtime/operators.def
+EXTENSIONS ?= ../runtime/operators.h ../runtime/operators.def ../runtime/io.h
 ifneq ($(EXTENSIONS),)
 CPPFLAGS += -I$(dir $(firstword $(EXTENSIONS))) -DSINE_EXTENSIONS='"$(notdir $(firstword $(EXTENSIONS)))"'
 endif

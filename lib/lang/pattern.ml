@@ -31,10 +31,16 @@ let arm tag indices fields body =
   tag, indices, variables, wrap body
 
 let cases family value result = function
+  | [`Wildcard body] when family = None ->
+      let body = match result with
+        | None -> body
+        | Some _ -> Bind ("$result", result, body, Name ("$result", [])) in
+      Bind ("$ignored", None, value, body)
   | [`Tuple (fields, body)] when family = None ->
       Indices.distinct (List.concat_map names fields);
       let variables, wrap = bind_fields "$tuple" fields in
       Unpack (variables, value, result, wrap body)
   | arms -> Match (family, value, result, List.map (function
       | `Constructor arm -> arm
+      | `Wildcard body -> (None, "_"), [], [], body
       | `Tuple _ -> raise (Types.Error "tuple match requires a single unqualified arm")) arms)

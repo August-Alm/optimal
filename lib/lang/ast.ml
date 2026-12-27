@@ -30,6 +30,17 @@ and item =
 type library = item list
 type program = { items : item list; result : ty; main : expr }
 
+let world_operators : (string * (int * ty list * ty)) list = [
+  "OPEN", (5, [String; Int], Int);
+  "CLOSE", (6, [Int], Unit);
+  "FLUSH", (7, [Int], Unit);
+  "READ", (8, [Int; Int], String);
+  "WRITE", (9, [Int; String], Int);
+  "COLLECT", (10, [Int; Int], String);
+  "ERROR_INFO", (11, [Int], String);
+  "UNHANDLED", (12, [String], Unit);
+]
+
 let external_definition name signature operator : group =
   let op = Operators.find operator in
   let left = Name ("$left", []) in

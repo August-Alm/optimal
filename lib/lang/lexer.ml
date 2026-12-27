@@ -100,6 +100,7 @@ type level = Root | InlineLet | Block | AlignedArms
 let supplier input =
   let pending = Queue.create () and levels = Stack.create () in
   let previous = ref None and after_with = ref false in
+  let function_header = ref false in
   let accepts_args = ref false in
   let fill () =
     let next = token input in
@@ -127,7 +128,8 @@ let supplier input =
       while Stack.length levels > 1 do close () done
     end else begin
       if Stack.is_empty levels then Stack.push (column, Root) levels;
-      if fresh_line then begin
+      let continuation = !function_header && column > top () && not declaration in
+      if fresh_line && not continuation then begin
         if !after_with && next = BAR && column = top () then begin
           Stack.push (column, AlignedArms) levels;
           emit INDENT
@@ -144,11 +146,15 @@ let supplier input =
       (match next with
          | _ when declaration && not fresh_line && next <> END -> fail first "expected an aligned declaration"
          | SIG when !previous = None -> ()
-         | _ when fresh_line && Stack.length levels = 1 && not declaration
+         | _ when fresh_line && not continuation && Stack.length levels = 1 && not declaration
           && next <> ELSE && next <> THEN && next <> RBRACE ->
            fail first "expected an indented block"
        | _ -> ())
     end;
+    (match next with
+     | DEF | AND -> function_header := true
+     | EQUAL -> function_header := false
+     | _ -> ());
     after_with := next = WITH;
     accepts_args := (match next with NAME _ | RETURN | QNAME _ | TAG _ | PATH _ | QUALIFIED _ -> true | _ -> false);
     previous := Some last.pos_lnum;

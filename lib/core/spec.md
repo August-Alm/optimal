@@ -96,8 +96,13 @@ freshen its local indices and unify its result indices with the scrutinee's.
 Matching a local of ordinary data type also relates that local to the tag
 applied to the pattern fields. These equations apply only inside the arm.
 Equal constructor heads decompose; distinct heads clash. Cyclic refinements
-are rejected. A clash permits omission of that arm. All reachable arms must
-occur in declaration order. `| Cons {m} x xs => body` names the local predecessor;
+are rejected. A clash permits omission of that arm. Named arms occur in
+declaration order. An optional final `| _ => body` covers all remaining
+reachable constructors, including earlier omitted ones. The checker expands
+it under each constructor's refinement without exposing any fields. A
+redundant fallback is rejected. A lone unqualified wildcard discards the
+scrutinee without forcing it. The same rules apply in `match!`.
+`| Cons {m} x xs => body` names the local predecessor;
 its scope ends at the arm. See [vectors.opt](../../examples/vectors.opt).
 
 Tuple types `A * B * C` and terms `(a, b, c)` have the same flat arity,

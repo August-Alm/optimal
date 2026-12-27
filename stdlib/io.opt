@@ -1,27 +1,183 @@
+import Result
+
+type error_kind =
+  | NotFound: error_kind
+  | AlreadyExists: error_kind
+  | PermissionDenied: error_kind
+  | InvalidArgument: error_kind
+  | ResourceBusy: error_kind
+  | ResourceExhausted: error_kind
+  | ClosedHandle: error_kind
+  | EndOfFile: error_kind
+  | Other: error_kind
+
+type error =
+  { kind: error_kind; operation: string; message: string; code: int }
+
 type world =
 
 type t<'a> =
-  | Action: (world -> world * 'a) -> t<'a>
+  | Action: (world -> world * Result.t<'a, error>) -> t<'a>
 
-def return<'a> (value: 'a): t<'a> = Action<'a> (fun token => (token, value))
+def return<'a> (value: 'a): t<'a> =
+  Action<'a> (fun token => (token, Result.Ok<'a, error> value))
 
-def run<'a> (action: t<'a>): world -> world * 'a =
+def fail<'a> (reason: error): t<'a> =
+  Action<'a> (fun token => (token, Result.Err<'a, error> reason))
+
+def run<'a> (action: t<'a>): world -> world * Result.t<'a, error> =
   match action with
   | Action start => start
 
-def step<'a, 'b> (action: t<'a>) (next: 'a -> t<'b>) (token: world): world * 'b =
+def step<'a, 'b>
+    (action: t<'a>) (next: Result.t<'a, error> -> t<'b>) (token: world)
+    : world * Result.t<'b, error> =
   let (updated, value) = run action token
   run (next value) updated
 
-def bind<'a, 'b> (action: t<'a>) (next: 'a -> t<'b>): t<'b> =
+def continue<'a, 'b>
+    (action: t<'a>) (next: Result.t<'a, error> -> t<'b>): t<'b> =
   Action<'b> (step action next)
 
-external stdin : world -> world * string = "STDIN"
-external stdout : string -> world -> world * int = "STDOUT"
-external stderr : string -> world -> world * int = "STDERR"
-external output_file : string -> string -> world -> world * int = "WRITE_FILE"
+def success<'a, 'b> (next: 'a -> t<'b>) (result: Result.t<'a, error>): t<'b> =
+  match result with
+  | Result.Ok value => next value
+  | Result.Err reason => fail reason
 
-def read: t<string> = Action<string> stdin
-def write (text: string): t<int> = Action<int> (stdout text)
-def write_error (text: string): t<int> = Action<int> (stderr text)
-def write_file (path: string) (bytes: string): t<int> = Action<int> (output_file path bytes)
+def bind<'a, 'b> (action: t<'a>) (next: 'a -> t<'b>): t<'b> =
+  continue action (success next)
+
+def recover<'a> (handler: error -> t<'a>) (result: Result.t<'a, error>): t<'a> =
+  match result with
+  | Result.Ok value => return value
+  | Result.Err reason => handler reason
+
+def catch<'a> (action: t<'a>) (handler: error -> t<'a>): t<'a> =
+  continue action (recover handler)
+
+def preserve<'a>
+    (result: Result.t<'a, error>) (status: Result.t<unit, error>)
+    : Result.t<'a, error> =
+  match result with
+  | Result.Ok value =>
+    match status with
+    | Result.Ok _ => Result.Ok<'a, error> value
+    | Result.Err reason => Result.Err<'a, error> reason
+  | Result.Err reason => Result.Err<'a, error> reason
+
+def cleanup<'a>
+    (action: t<'a>) (after: t<unit>) (token: world)
+    : world * Result.t<'a, error> =
+  let (updated, result) = run action token
+  let (last, status) = run after updated
+  (last, preserve result status)
+
+def finally<'a> (action: t<'a>) (after: t<unit>): t<'a> =
+  Action<'a> (cleanup action after)
+
+def bracket<'a, 'b>
+    (acquire: t<'a>) (release: 'a -> t<unit>) (body: 'a -> t<'b>): t<'b> =
+  bind acquire (fun resource => finally (body resource) (release resource))
+
+external native_open: string -> int -> world -> world * (int * int) = "OPEN"
+external native_close: int -> world -> world * (int * unit) = "CLOSE"
+external native_flush: int -> world -> world * (int * unit) = "FLUSH"
+external native_read: int -> int -> world -> world * (int * string) = "READ"
+external native_write: int -> string -> world -> world * (int * int) = "WRITE"
+external native_collect: int -> int -> world -> world * (int * string) = "COLLECT"
+external native_error: int -> world -> world * (int * string) = "ERROR_INFO"
+external native_abort: string -> world -> world * (int * unit) = "UNHANDLED"
+
+def classify (kind: int): error_kind =
+  if kind = 0 then NotFound
+  else if kind = 1 then AlreadyExists
+  else if kind = 2 then PermissionDenied
+  else if kind = 3 then InvalidArgument
+  else if kind = 4 then ResourceBusy
+  else if kind = 5 then ResourceExhausted
+  else if kind = 6 then ClosedHandle
+  else if kind = 7 then EndOfFile else Other
+
+def make_error (operation: string) (code: int) (info: int * string): error =
+  let (kind, message) = info
+  { kind = classify kind; operation = "Io." ++ operation; message = message; code = 0 - code }
+
+def failure<'a> (operation: string) (code: int) (token: world): world * Result.t<'a, error> =
+  let (updated, info) = native_error code token
+  let reason = make_error operation code info
+  (updated, Result.Err<'a, error> reason)
+
+def decode<'a, 'b> (convert: 'a -> 'b) (operation: string) (response: int * 'a): t<'b> =
+  let (code, value) = response
+  if code = 0 then return (convert value) else Action<'b> (failure operation code)
+
+def invoke<'a, 'b>
+    (convert: 'a -> 'b) (operation: string) (call: world -> world * (int * 'a)) (token: world)
+    : world * Result.t<'b, error> =
+  let (updated, response) = call token
+  run (decode convert operation response) updated
+
+def native<'a> (operation: string) (call: world -> world * (int * 'a)): t<'a> =
+  Action<'a> (invoke (fun value => value) operation call)
+
+def abort (reason: error) (token: world): world =
+  let (last, _) = native_abort (reason.operation ++ ": " ++ reason.message) token
+  last
+
+def complete (result: Result.t<unit, error>): world -> world =
+  match result with
+  | Result.Ok _ => fun token => token
+  | Result.Err reason => abort reason
+
+def finish (action: t<unit>) (token: world): world =
+  let (updated, result) = run action token
+  complete result updated
+
+type handle =
+  | Handle: int -> handle
+
+type mode =
+  | Read: mode
+  | Write: mode
+  | Append: mode
+  | ReadWrite: mode
+
+def stdin: handle = Handle 0
+def stdout: handle = Handle 1
+def stderr: handle = Handle 2
+
+def mode_code (mode: mode): int =
+  match mode with
+  | Read => 0
+  | Write => 1
+  | Append => 2
+  | ReadWrite => 3
+
+def number (file: handle): int =
+  match file with
+  | Handle id => id
+
+def open_file (path: string) (mode: mode): t<handle> =
+  Action<handle> (invoke Handle "open_file" (native_open path (mode_code mode)))
+
+def close_handle (file: handle): t<unit> = native "close_handle" (native_close (number file))
+def flush_handle (file: handle): t<unit> = native "flush_handle" (native_flush (number file))
+def read_handle (file: handle) (limit: int): t<string> = native "read_handle" (native_read (number file) limit)
+def get_line_handle (file: handle): t<string> = native "get_line_handle" (native_collect (number file) 1)
+def contents (file: handle): t<string> = native "read_file" (native_collect (number file) 0)
+def write_count (file: handle) (bytes: string): t<int> = native "write_handle" (native_write (number file) bytes)
+def write_handle (file: handle) (bytes: string): t<unit> = bind (write_count file bytes) (fun _ => return ())
+
+def with_file<'a> (path: string) (mode: mode) (body: handle -> t<'a>): t<'a> =
+  bracket (open_file path mode) close_handle body
+
+def read_file (path: string): t<string> = with_file path Read contents
+def write_file (path: string) (bytes: string): t<unit> = with_file path Write (fun file => write_handle file bytes)
+def append_file (path: string) (bytes: string): t<unit> = with_file path Append (fun file => write_handle file bytes)
+
+def read: t<string> = read_handle stdin 4096
+def write (bytes: string): t<int> = write_count stdout bytes
+def write_error (bytes: string): t<int> = write_count stderr bytes
+def get_line: t<string> = get_line_handle stdin
+def put_str (text: string): t<unit> = write_handle stdout text
+def put_line (text: string): t<unit> = put_str (text ++ "\n")

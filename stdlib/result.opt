@@ -1,0 +1,10 @@
+type t<'a, 'e> =
+  | Ok: 'a -> t<'a, 'e>
+  | Err: 'e -> t<'a, 'e>
+
+def return<'a, 'e> (value: 'a): t<'a, 'e> = Ok<'a, 'e> value
+
+def bind<'a, 'b, 'e> (value: t<'a, 'e>) (next: 'a -> t<'b, 'e>): t<'b, 'e> =
+  match value with
+  | Ok item => next item
+  | Err error => Err<'b, 'e> error

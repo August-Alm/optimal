@@ -1,12 +1,13 @@
 (rule
  (target sine-runner)
- (deps ../SINE/main.c ../SINE/sine.c ../SINE/sine.h ../SINE/sine_ops.h ../SINE/scheduler.h ../runtime/operators.h ../runtime/operators.def)
+ (deps ../SINE/main.c ../SINE/sine.c ../SINE/sine.h ../SINE/sine_ops.h ../SINE/scheduler.h ../runtime/operators.h ../runtime/operators.def ../runtime/io.h)
  (action (run cc -std=gnu11 -I../runtime "-DSINE_EXTENSIONS=\"operators.h\"" -o %{target} ../SINE/main.c ../SINE/sine.c)))
 
 (test
  (name test_optimal)
  (deps ../lib/erased/spec.md ../examples/vectors.opt ../examples/vectors.opti
 		 ../stdlib/string.opt ../stdlib/string.opti ../stdlib/io.opt ../stdlib/io.opti
+		../stdlib/result.opt ../stdlib/result.opti
 		 demand.opt sine-runner)
  (libraries optimal unix))
 

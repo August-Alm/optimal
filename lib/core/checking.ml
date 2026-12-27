@@ -284,7 +284,10 @@ let expression initial (globals : globals) recursive value expected =
         let family, args, indices = shape ty in
         let decl = find "family" family env.families in
         if Option.fold ~none:false ~some:((<>) family) owner then fail "wrong match family";
-        let remaining = ref arms in
+        let named, fallback = match List.rev arms with
+          | ((_, "_"), [], [], body) :: rest -> List.rev rest, Some body
+          | _ -> arms, None in
+        let used = ref false and remaining = ref named in
         let branch (tag, signature) =
           let local = fork env in
           let locals, fields, target = constructor_parts signature in
@@ -302,6 +305,13 @@ let expression initial (globals : globals) recursive value expected =
             true
           with Clash -> false in
           let key = Some family, tag in
+            let unused = List.mapi (fun number _ -> "$unused" ^ string_of_int number) fields in
+            (match !remaining, fallback with
+             | ((_, name), _, _, _) :: _, _ when name = tag -> ()
+             | _, Some body when reachable ->
+               used := true;
+               remaining := (key, [], unused, body) :: !remaining
+             | _ -> ());
           match !remaining with
           | ((qualifier, name), ghosts, names, body) :: rest when name = tag ->
               if not reachable then fail "impossible alternative %s" tag;
@@ -329,10 +339,11 @@ let expression initial (globals : globals) recursive value expected =
                 motive := Some candidate
               end;
               key, ghosts, names, body
-          | _ when not reachable -> key, [], List.mapi (fun number _ -> "$unused" ^ string_of_int number) fields, Impossible
+          | _ when not reachable -> key, [], unused, Impossible
           | _ -> fail "missing or out-of-order alternative %s" tag in
         let arms = List.map branch decl.constructors in
         if !remaining <> [] then fail "unexpected match alternative";
+        if Option.is_some fallback && not !used then fail "unreachable wildcard";
         let ty = match !motive with Some ty -> ty | None -> fail "empty match needs a result type" in
         Match (Some family, scrutinee, ty, arms), ty
   in

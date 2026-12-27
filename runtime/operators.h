@@ -30,23 +30,6 @@ static inline port string_drop(port value, port count) { return string_part(valu
 
 #define SINE_OPERATOR_LIST "operators.def"
 
-static inline port write_file(port *args) {
-    buf *path = BUFP(args[0]), *bytes = BUFP(args[1]);
-    port result = NUMP(-1);
-    if (!memchr(path->d, 0, path->len)) {
-        char *name = strndup((const char *)path->d, path->len);
-        FILE *file = name ? fopen(name, "wb") : NULL;
-        free(name);
-        if (file) {
-            size_t written = fwrite(bytes->d, 1, bytes->len, file);
-            if (fclose(file) == 0 && written == bytes->len) result = NUMP(written);
-        }
-    }
-    drop(args[0]);
-    drop(args[1]);
-    return result;
-}
-
-#define SINE_FFI_ENTRIES [4] = write_file,
+#include "io.h"
 
 #endif

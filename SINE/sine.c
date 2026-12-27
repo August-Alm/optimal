@@ -23,6 +23,13 @@ static inline u64 mk(void) {
 
 static inline void rm(u64 n) { mem[n] = fl; fl = n; }
 
+port sine_pair(port first, port second) {
+    u64 node = mk();
+    mem[node] = first;
+    mem[node + 1] = second;
+    return CON | node << 16;
+}
+
 #include "scheduler.h"
 
 static inline void wire(port a, port b) {
@@ -119,6 +126,7 @@ static port op(u64 o, port a, port b) {
 #endif
     case PUSH: arg[na++ & 15] = b; return a;
     case CALL:
+        if (!sine_ffi[y & 63]) die("unregistered FFI slot; rebuild the image and runtime");
         r = sine_ffi[y & 63](arg), na = 0, n = mk();
         mem[n] = a, mem[n + 1] = r;
         return CON | n << 16;
@@ -219,6 +227,9 @@ static void run(u64 root) {
 }
 
 void sine_load(const port *im) {
+#ifdef SINE_FFI_RESET
+    SINE_FFI_RESET();
+#endif
     u64 nd = *im++, nb = *im++, mx = 0;
     if (sine_cap < 4 || sine_cap % 2) die("invalid heap size");
     prepare_demand(nd);

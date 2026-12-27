@@ -1,9 +1,51 @@
 type t<'a>
 
+type error_kind =
+	| NotFound: error_kind
+	| AlreadyExists: error_kind
+	| PermissionDenied: error_kind
+	| InvalidArgument: error_kind
+	| ResourceBusy: error_kind
+	| ResourceExhausted: error_kind
+	| ClosedHandle: error_kind
+	| EndOfFile: error_kind
+	| Other: error_kind
+
+type error = { kind: error_kind; operation: string; message: string; code: int }
+
 val return<'a>: 'a -> t<'a>
 val bind<'a, 'b>: t<'a> -> ('a -> t<'b>) -> t<'b>
+
+val fail<'a>: error -> t<'a>
+val catch<'a>: t<'a> -> (error -> t<'a>) -> t<'a>
+val finally<'a>: t<'a> -> t<unit> -> t<'a>
+val bracket<'a, 'b>: t<'a> -> ('a -> t<unit>) -> ('a -> t<'b>) -> t<'b>
+
+type handle
+
+type mode =
+	| Read: mode
+	| Write: mode
+	| Append: mode
+	| ReadWrite: mode
+
+val stdin: handle
+val stdout: handle
+val stderr: handle
+val open_file: string -> mode -> t<handle>
+val close_handle: handle -> t<unit>
+val flush_handle: handle -> t<unit>
+val read_handle: handle -> int -> t<string>
+val get_line_handle: handle -> t<string>
+val write_handle: handle -> string -> t<unit>
+val with_file<'a>: string -> mode -> (handle -> t<'a>) -> t<'a>
+val read_file: string -> t<string>
+val write_file: string -> string -> t<unit>
+val append_file: string -> string -> t<unit>
 
 val read: t<string>
 val write: string -> t<int>
 val write_error: string -> t<int>
-val write_file: string -> string -> t<int>
+val get_line: t<string>
+val put_str: string -> t<unit>
+val put_line: string -> t<unit>

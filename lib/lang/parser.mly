@@ -59,9 +59,8 @@ item:
   | decl=declaration { Declaration decl }
   | value=group { Definition value }
   | EXTERNAL name=value_name COLON signature=ty EQUAL operator=STRING
-    { match operator with
-      | "STDIN" | "STDOUT" | "STDERR" | "WRITE_FILE" -> World (name, signature, operator)
-      | _ -> Definition (external_definition name signature operator) }
+    { if List.mem_assoc operator world_operators then World (name, signature, operator)
+      else Definition (external_definition name signature operator) }
   | SIGNATURE name=TAG EQUAL spec=signature { Signature (name, spec) }
   | MODULE name=TAG constraint_=option(preceded(COLON, signature)) EQUAL value=module_expr
     { Module (name, match constraint_ with None -> value | Some spec -> Seal (value, spec)) }
@@ -130,9 +129,13 @@ tuple_pattern:
 declaration:
   | TYPE family=NAME params=angles(PARAM) indices=fields(binder) EQUAL rows=block(alternative)
     { { family; params; indices; labels = []; constructors = rows } }
-  | TYPE family=NAME params=angles(PARAM) indices=fields(binder) EQUAL LBRACE fields=record_fields(binder) RBRACE
+  | TYPE family=NAME params=angles(PARAM) indices=fields(binder) EQUAL fields=record_body
     { if indices <> [] then raise (Types.Error "records cannot declare indices");
       record_decl family params fields }
+
+record_body:
+  | LBRACE fields=record_fields(binder) RBRACE { fields }
+  | INDENT LBRACE fields=record_fields(binder) RBRACE DEDENT { fields }
 
 record_fields(item):
   | fields=record_items(item) { fields }
@@ -231,6 +234,9 @@ unary:
       | _ -> Binary (Sub, Literal (Int 0), value) }
 
 arm_pattern:
+  | BAR name=NAME FAT_ARROW
+    { if name <> "_" then raise (Types.Error "expected wildcard or constructor");
+      fun value -> `Wildcard value }
   | BAR tag=tag indices=list(delimited(LBRACE, NAME, RBRACE)) fields=list(pattern) FAT_ARROW
     { fun value -> `Constructor (Pattern.arm tag indices fields value) }
   | BAR fields=tuple_pattern FAT_ARROW { fun value -> `Tuple (fields, value) }

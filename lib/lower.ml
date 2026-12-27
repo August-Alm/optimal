@@ -33,24 +33,20 @@ let operator net op left right target =
 
 let world_operator name =
   let net = Net.create ~fresh_label:(fun () -> assert false) in
-  let number value = Net.wire net (Num value) in
-  let transition index first second = lambda net (fun token ->
-    let push = operator net Push in
-    let args = push (push token first) second in
+  let index, inputs, payload = List.assoc name Ast.world_operators in
+  let body = abstract net (List.length inputs) [] (fun args -> lambda net (fun token ->
+    let args = List.fold_left (operator net Push) token (List.rev args) in
     let pair, updated, result = Net.con net in
-    operator net Call args (number index) pair;
-    construct net 1 0 [Net.wire net updated; Net.wire net result]) in
+    operator net Call args (Net.wire net (Num index)) pair;
+    let response, status, value = Net.con net in
+    Net.wire net result response;
+    let tuple = construct net 1 0 [Net.wire net status; Net.wire net value] in
+    construct net 1 0 [Net.wire net updated; tuple])) in
   let world = Core.Data ("Io.world", []) in
-  let returns value = Core.Arr (world, Product [world; value]) in
-  let ty, body, parameters = match name with
-    | "STDIN" -> returns Core.String, transition 1 (number 0) (number 4096), [false]
-    | "STDOUT" | "STDERR" ->
-        let descriptor = if name = "STDOUT" then 1 else 2 in
-        Core.Arr (String, returns Int), lambda net (transition 0 (number descriptor)), [false; false]
-      | "WRITE_FILE" ->
-        Core.Arr (String, Arr (String, returns Int)),
-        lambda net (fun path -> lambda net (transition 4 path)), [false; false; false]
-    | _ -> raise (Types.Error ("unknown IO operator " ^ name)) in
+  let domains = inputs @ [world] in
+  let ty = List.fold_right (fun dom cod -> Core.Arr (dom, cod)) domains
+    (Core.Product [world; Product [Int; payload]]) in
+  let parameters = List.map (fun _ -> false) domains in
   let root, input, output = Net.con net in
   Net.wire net input Era;
   body output;
@@ -116,12 +112,8 @@ let definition ~io net decls resolve expression =
         List.fold_left (apply net) (emit scrutinee) arms target
   in
   let root, input, output = Net.con net in
-  if io then begin
-    let unwrap = lambda net Fun.id in
-    let run = apply net (lower [] expression) unwrap in
-    let final = lambda net (fun token -> lambda net (fun _ -> token)) in
-    apply net (apply net run (Net.wire net input)) final output
-  end else begin
+  if io then apply net (lower [] expression) (Net.wire net input) output
+  else begin
     Net.wire net input Era;
     lower [] expression output
   end;

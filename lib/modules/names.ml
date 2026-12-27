@@ -81,7 +81,8 @@ let expression scope =
         let family = constructor ~pattern:false scope qualifier [key] in
         Con ((Some family, snd (owner scope tag)), List.map annotation args, indices, List.map emit fields)
     | Match (explicit, scrutinee, result, arms) ->
-        let family = constructor ~pattern:true scope explicit (List.map (fun (tag, _, _, _) -> tag) arms) in
+        let tags = List.filter_map (function ((_, "_"), _, _, _) -> None | (tag, _, _, _) -> Some tag) arms in
+        let family = constructor ~pattern:true scope explicit tags in
         let arm ((_, tag), indices, names, body) =
           (Some family, snd (owner scope tag)), indices, names, visit (indices @ names @ locals) body in
         Match (Some family, emit scrutinee, Option.map annotation result, List.map arm arms)

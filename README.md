@@ -200,34 +200,76 @@ def main: Io.t<unit> = do Io {
 }
 ```
 
-`Io.read` reads one chunk of at most 4096 bytes from stdin. SINE returns
-an empty string on EOF or read error. `Io.write` and `Io.write_error`
-make one write to stdout and stderr respectively, returning the byte count
-(possibly short) or -1 on error. Neither adds a newline. The runner does
-not print a result for IO programs.
+Build [Result](stdlib/result.opti) before Io. The compiler finds transitive
+dependencies beside the importing library. Rebuild old IO images and the
+runtime together: the native calling convention has changed.
 
-`Io.write_file path bytes` opens a file for binary output, creating it or
-**truncating an existing file**, writes the bytes and closes it. Relative
-paths use the runner's working directory. The action returns the byte count
-or `-1` on failure, including an embedded NUL in the path. A failed write
-may leave a partial file. The file handle stays inside the SINE C-FFI call.
+```sh
+make -C SINE sine
+opam exec -- dune exec optimal -- stdlib/result.opt stdlib/result.olib
+opam exec -- dune exec optimal -- stdlib/io.opt stdlib/io.olib
+opam exec -- dune exec optimal -- -l stdlib/io.olib examples/hello.opt examples/hello.sine
+printf hello | ./SINE/sine examples/hello.sine
+```
+
+`Io.read` reads up to 4096 bytes from stdin. `Io.write` and `Io.write_error`
+return byte counts. `Io.put_str` and `Io.put_line` return `unit`; only the
+latter adds a newline. `Io.get_line` removes the terminating LF and raises
+`Io.EndOfFile` if there are no more bytes.
+
+### Files and errors
+
+`Io.with_file` opens once, runs the callback and closes the handle on both
+success and IO failure. `Io.open_file` and `Io.close_handle` give manual
+control over the lifetime. A closed handle stays invalid even if another
+file reuses its slot. The standard streams cannot be closed.
 
 ```text
 import Io
 
+def write_lines (file: Io.handle): Io.t<unit> = do Io {
+	let! _ = Io.write_handle file "First\n"
+	return! Io.write_handle file "Second\n"
+}
+
+def main: Io.t<unit> = Io.with_file "output.txt" Io.Write write_lines
+```
+
+`Io.Read` requires an existing file. `Io.Write` creates or truncates,
+`Io.Append` creates or appends, and `Io.ReadWrite` creates or opens without
+truncating. `Io.read_file`, `Io.write_file`, and `Io.append_file` manage
+the handle for you. Both file writers now return `Io.t<unit>`, not a count.
+Writes are not atomic: failure may leave a partial file.
+
+`Io.read_handle file limit` accepts 0 through 1048576 bytes and returns an
+empty string at EOF. `Io.get_line_handle` follows `Io.get_line` semantics.
+The prototype supports 253 simultaneous file handles and uses unbuffered
+descriptors, so `Io.flush_handle` validates the handle but does not sync to disk.
+
+`Result.t<'a, 'e>` has `Ok` and `Err` constructors and supports `do Result`.
+Io uses it internally. A failed action skips subsequent binds. `Io.catch`
+receives an `Io.error` with `kind`, `operation`, `message` and `code` (OS
+error number, or -1 for EOF). `Io.fail` raises or propagates an IO error.
+
+```text
+import Io
+
+def recover (err: Io.error): Io.t<string> =
+	match err.kind with
+	| Io.NotFound => Io.return "missing"
+	| _ => Io.fail err
+
 def main: Io.t<unit> = do Io {
-	let! count = Io.write_file "hello.txt" "Hello!\n"
-	let! _ = if count < 0 then Io.write_error "Write failed\n" else Io.return 0
-	return ()
+	let! bytes = Io.catch (Io.read_file "input.txt") recover
+	return! Io.put_line bytes
 }
 ```
 
-```sh
-make -C SINE sine
-opam exec -- dune exec optimal -- stdlib/io.opt stdlib/io.olib
-opam exec -- dune exec optimal -- -l stdlib/io.olib client.opt client.sine
-printf hello | ./SINE/sine client.sine
-```
+`Io.finally action cleanup` always runs cleanup after the action returns a
+result. `Io.bracket acquire release body` does so only after acquisition
+succeeds. If both body and cleanup fail, the body's error wins. These
+guarantees cover synchronous IO errors, not process termination. Uncaught
+errors go to stderr and exit with status 1.
 
 ## Constructors and tuples
 

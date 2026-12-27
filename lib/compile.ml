@@ -29,17 +29,17 @@ let client ?(stage = Fold.Full) imports (source : Ast.program) =
   let imports = Imports.create (unit_ :: selected.libraries) in
   let _, _, _, finish = Desugar.resolve imports.names imports.declarations [] in
   let result = Names.ty scope source.result in
-  let main = Checking.expression core globals [] (Names.expression scope source.main) result in
-  let program = finish main result in
-  let io = match result with
+  let main = Names.expression scope source.main in
+  let io, main, result = match result with
     | Core.Data ("Io.t", [Unit]) ->
-        let action = List.find (fun decl -> decl.Core.family = "Io.t") imports.declarations in
         let world = Core.Data ("Io.world", []) in
-        (match action.params, action.constructors with
-         | [param], [_, Arr (transition, _)] when
-             transition = Core.Arr (world, Product [world; Param param]) -> true
-         | _ -> Desugar.fail "invalid Io.t representation")
+        let transition = Core.Arr (world, world) in
+        if List.assoc_opt "Io.finish" globals <> Some ([], Core.Arr (result, transition)) then
+          Desugar.fail "invalid Io entry point; rebuild the Io library";
+        true, Core.App (Name ("Io.finish", []), main), transition
     | Data ("Io.t", _) -> Desugar.fail "IO main must have type Io.t<unit>"
-    | _ -> false in
+    | _ -> false, main, result in
+  let main = Checking.expression core globals [] main result in
+  let program = finish main result in
   assemble ~io ~stage ~linked:(Imports.linked imports) ~import:(Imports.name imports)
     ~export:(Imports.export imports) program

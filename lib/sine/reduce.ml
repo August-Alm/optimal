@@ -73,16 +73,23 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
     wire (first node) value;
     wire (second node) value;
     remove node in
-  let erase_calls () =
+  let erase_calls residual =
     if not (Stack.is_empty discarded) then begin
       let parents = Array.make (Dynarray.length removed) (-1) in
       Dynarray.iteri (fun index port -> match port with
         | Con node when not (Dynarray.get removed (index / 2)) -> parents.(node) <- index
         | _ -> ()) slots;
+      let protect = function
+        | Opr (Call, node) when not (Dynarray.get removed node) ->
+            (match second node with Con pair -> parents.(pair) <- -1 | _ -> ())
+        | _ -> () in
+      protect graph.root;
+      Dynarray.iter protect slots;
+      List.iter (fun (left, right) -> protect left; protect right) residual;
       while not (Stack.is_empty discarded) do
         let node = Stack.pop discarded in
         let parent = parents.(node) in
-        if parent >= 0 && not (Dynarray.get removed node) && second node = Era &&
+          if parent >= 0 && not (Dynarray.get removed node) && second node = Era &&
            Dynarray.get slots parent = Con node then begin
           remove node;
           wire (Slot parent) Era;
@@ -158,7 +165,7 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
            | _ -> blocked := pair :: !blocked)
       | _ -> residual := pair :: !residual
     done;
-    erase_calls ();
+    erase_calls !residual;
     if not (Queue.is_empty pending) || (!changed && !blocked <> []) then begin
       List.iter (fun pair -> Queue.add pair pending) (List.rev !blocked);
       blocked := [];

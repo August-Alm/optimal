@@ -37,6 +37,7 @@ typedef struct { uint64_t rc, len; unsigned char d[]; } buf;    // BUF payload: 
 
 extern uint64_t sine_cap, sine_itrs;     // memory size in slots; interactions done
 extern port (*sine_ffi[64])(port *arg);  // foreign functions; they own their arguments
+port sine_pair(port first, port second);
 void sine_load(const port *image);
 port sine_run(void);                     // normalises main, returns its result
 void sine_show(FILE *f, port p);
