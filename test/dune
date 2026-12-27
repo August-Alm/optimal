@@ -1,7 +1,7 @@
 (rule
  (target sine-runner)
- (deps ../SINE/main.c ../SINE/sine.c ../SINE/sine.h ../SINE/sine_ops.h ../SINE/scheduler.h ../runtime/operators.h ../runtime/operators.def ../runtime/io.h)
- (action (run cc -std=gnu11 -I../runtime "-DSINE_EXTENSIONS=\"operators.h\"" -o %{target} ../SINE/main.c ../SINE/sine.c)))
+ (deps ../SINE/main.c ../SINE/sine.c ../SINE/sine.h ../SINE/sine_ops.h ../SINE/scheduler.h ../SINE/parallel.h ../runtime/operators.h ../runtime/operators.def ../runtime/io.h)
+ (action (run cc -std=gnu11 -pthread -I../runtime "-DSINE_EXTENSIONS=\"operators.h\"" -o %{target} ../SINE/main.c ../SINE/sine.c)))
 
 (test
  (name test_optimal)

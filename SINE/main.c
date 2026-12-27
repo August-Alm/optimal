@@ -11,14 +11,17 @@ int main(int argc, char **argv) {
     port *im = malloc(n);
     if (fread(im, 1, n, f) != n) return 1;
     sine_load(im);
-    clock_t t = clock();
+    free(im);
+    struct timespec start, finish;
+    clock_gettime(CLOCK_MONOTONIC, &start);
     port result = sine_run();
+    clock_gettime(CLOCK_MONOTONIC, &finish);
     if (result != TOK) {
         sine_show(stdout, result);
         putchar('\n');
     }
-    double s = (double)(clock() - t) / CLOCKS_PER_SEC;
+    double s = finish.tv_sec - start.tv_sec + (finish.tv_nsec - start.tv_nsec) / 1e9;
     if (argc > 2)
         fprintf(stderr, "%llu interactions, %.3f s, %.0f M/s\n",
-                (long long)sine_itrs, s, sine_itrs / s / 1e6);
+                (long long)sine_itrs, s, s > 0 ? sine_itrs / s / 1e6 : 0.0);
 }

@@ -1,6 +1,6 @@
 # SINE: Symmetric interaction net engine
 
-SINE is a small single-threaded runtime, written in C, for an experimental functional language and for exploring optimal reduction. It reduces nets of symmetric interaction combinators, extended with references, numbers, operators, byte buffers and IO. The design is inspired by HVM2 and keeps its node set, but it uses a different memory layout, has native buffers, and performs IO inside the reduction instead of in an outer loop.
+SINE is a small C runtime with optional parallel reduction for an experimental functional language and for exploring optimal reduction. It reduces nets of symmetric interaction combinators, extended with references, numbers, operators, byte buffers and IO. The design is inspired by HVM2 and keeps its node set, but it uses a different memory layout, has native buffers, and performs IO inside the reduction instead of in an outer loop.
 
 ## 1. Symmetric interaction combinators (2-SIC)
 
@@ -160,6 +160,44 @@ Files: [sine.h](sine.h) (formats, API), [sine.c](sine.c) (engine), [main.c](main
 * **Reading order:** within a rule, each slot is read just before it is wired, because an earlier wiring may have changed it.
 * **Evaluation is demand-driven.** Active pairs outside the requested result do not have to reduce. The compiler does not insert activation lambdas around arguments or branches.
 
+#### Parallel reduction
+
+`SINE_WORKERS` selects 1 (default) through 32 POSIX threads including the
+caller. No compiler or image changes are needed. From the project root:
+
+```sh
+SINE_WORKERS=8 SINE_PROFILE=1 ./SINE/sine examples/sharing.sine -s
+SINE_WORKERS=8 opam exec -- perl examples/bench_percent.pl
+```
+
+While following the first operand of a demanded strict builtin, the reducer
+can offer the other operand to an idle worker. The [scheduler](parallel.h)
+looks for a component of at most 128 nodes that contains a reference and has
+only one connection to the caller. It may first distribute available numbers
+or buffers through fans and reduce ready index arithmetic feeding a fan.
+It never follows both arms of a switch speculatively. References that can
+reach `PUSH`, `CALL` or a world token are excluded transitively. Custom pure
+operators can run inside a worker and must be thread-safe.
+
+Each handoff relocates the component into a queue entry **once** and frees
+the source nodes. A worker steals the entry, restores its wires and fan
+identities in its own arena, and returns a number or buffer at the join.
+Shared producers that still connect the two operands prevent the handoff.
+This requires well-formed nets whose demanded strict operands produce scalar
+values. The scheduler does not distribute arbitrary active pairs.
+
+Each worker owns its slots, free list, demand stack and collector. `sine_cap`
+is per worker. There are no cross-heap wires or global collection pauses.
+Definitions and literals are immutable. Dynamic buffers use atomic reference
+counts; to avoid contention, a handoff can copy up to 1 MiB of shared buffer
+payload. Larger buffers stay shared. The IO stack stays with the caller.
+
+Each split divides the remaining worker budget between its two branches.
+With N workers there are at most N-1 handoffs for the entire run, so a join
+cannot exhaust the pool with queued children. This favors balanced recursion;
+early small tasks, long dependency chains and shared inputs can limit speedup.
+Use one worker for small programs where thread startup dominates.
+
 ### 3.3 Definitions
 
 A definition is stored as a template: its node slots, a root port and its redexes, with nodes numbered locally. Expansion relocates the nodes, records the principal connections and wires the root to the requesting port. Each distinct fan label in one expansion gets a fresh runtime identity. Repeated labels in that expansion denote descendants of the same fan, including those produced by static commutation. Independent fan sites in one definition must use distinct labels. Commutation copies the identity; separate expansions never share it.
@@ -233,8 +271,8 @@ def   = nnodes nredexes root slots[2 * nnodes] redexes[2 * nredexes]
 
 There are two ways to run an image:
 
-* **As a file:** `sine image` prints the result; a second argument `-s` adds the interaction count and time.
-* **Linked in:** compile [sine.c](sine.c) into the executable, then call `sine_load(image)` and `sine_run()`. `sine_show` prints a result, `sine_cap` sets the memory size before loading, and `sine_itrs` counts interactions. Results belong to the loaded image. Loading another image releases the previous graph, its buffer references, literals and definitions.
+* **As a file:** `sine image` prints the result; a second argument `-s` adds the aggregate interaction count and elapsed wall time.
+* **Linked in:** compile [sine.c](sine.c) with `-pthread`, then call `sine_load(image)` and `sine_run()` on the same thread. `sine_show` prints a result, `sine_cap` sets the memory size before loading, `sine_itrs` counts interactions and `sine_tasks` reports handoffs in the last run. The embedding API is not reentrant. Results belong to the loaded image. Loading another image releases the previous graph, its buffer references, literals and definitions.
 
 Example, using the shorthand macros of [test.c](test.c):
 
@@ -249,38 +287,29 @@ Port image[] = { 1, 0,      // one def, no buffers:  λw. (2 + 3) * 7
 
 There is no text assembler yet.
 
-### 4.1 Linking libraries (not implemented)
-
-A library could be compiled to an image plus two tables. A linker would join such files into an ordinary image, so the runtime would not change.
-
-```text
-object  = image exports imports
-exports = (qualified name, type, def number)*
-imports = (qualified name, type)*       (REF number ndefs + k means import k)
-```
-
-* **Linking:** concatenate the buffers and defs, put `main` first and renumber. `REF` and `BUF` ports are recognised by their tag, so no relocation table is needed.
-* **Helper defs:** one source definition may become several defs; only its entry def is exported.
-* **Labels:** constructor labels must agree. Fan labels identify both template-local equivalence classes and profiling sites; they do not limit the number of dynamic identities.
-* **Also to agree on:** how types map to nets, and the foreign function numbers. The type in the tables is for the compiler only.
-
 ## 5. Tests and measurements
 
-`make && ./test` builds everything and runs six hand-assembled images.
+`make && ./test` builds everything and runs the hand-assembled images.
 
 | Test | Program | Exercises | Interactions |
 | :--- | :--- | :--- | ---: |
 | `arith` | (2 + 3) * 7 | operators | 4 |
 | `copy` | duplicate λx. x and apply both copies | commutation, annihilation | 6 |
+| `residual` | read back a pair | exposed ports | 3 |
 | `sum` | 1 + … + 10^6 by recursion | references, switch, waiting operators | 11,000,009 |
 | `pow2` | 2^24 by double recursion | the same, as a benchmark | 301,989,879 |
 | `bufs` | length of a buffer joined to itself | buffer literal, copy, `CAT`, `LEN` | 5 |
 | `gc` | nested FFI result on a 128-slot heap | shared buffer, collection during readback, image reload | 4 |
 | `io` | write "hello" to stdout | token, `PUSH`, `CALL` | 5 |
+| `shared` | `(x * 2) + (x * 3)` for one recursive tree | indirect sharing, 1 and 4 workers | 73,724 / 73,721 |
+| `strings` | length of a tree of concatenations | 4 workers, 256-slot heaps, garbage collection | 73,717 |
 
 Each demanded rewrite or reference expansion counts once. `SINE_PROFILE=1`
 reports the slot high-water mark, collection count, total nodes reclaimed by
-collection, expansions and fan crossings by static site.
+collection, expansions and fan crossings by static site. In parallel mode
+`slots` is the caller's high-water mark, `total_slots` sums the per-worker
+high-water marks, and `tasks` counts successful handoffs. The other counters
+include all workers. A join can save an operator reversal interaction.
 `fresh` counts new fan identities, not copies from commutation. A fan-fan
 commutation contributes to the counters of both participants.
 

@@ -20,6 +20,9 @@ opam exec -- dune exec optimal -- examples/sharing.opt examples/sharing.sine
 ./SINE/sine examples/sharing.sine -s
 ```
 
+Set `SINE_WORKERS=8` to try [parallel reduction](SINE/README.md#parallel-reduction)
+without recompiling the image. The default is one worker.
+
 The compiler emits direct sharing graphs. Set `SINE_PROFILE=1`
 to see definition expansions and fan commutations grouped by compilation site.
 Run `opam exec -- dune runtest` for the compiler and native readback tests.

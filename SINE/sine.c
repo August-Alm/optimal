@@ -1,5 +1,6 @@
 #include "sine_ops.h"
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -10,29 +11,83 @@ typedef struct { port a, b; } pair;
 #define ISVAL(p) (TAG(p) - NUM < 3)     // NUM, BUF or TOK
 
 u64 sine_cap = 1ull << 28, sine_itrs;
-static port *mem, **defs, arg[16];
+static port **defs, arg[16];
 static buf **literals;
 static u64 literal_count;
-static u64 *loc, top, fl, na, allocated, threshold, collections, reclaimed;
+static u64 na, max_nodes;
+enum { CUT_LIMIT = 128, MAX_WORKERS = 32 };
+static _Thread_local struct reducer {
+    port *mem, *waiting;
+    pair *links;
+    u64 *loc, *identity, *expansions;
+    u64 top, fl, allocated, threshold, collections, reclaimed, interactions;
+    u64 depth, labels, epoch;
+    unsigned budget, pending, attempts, worker_id;
+    struct task *outstanding[MAX_WORKERS];
+    u64 instances[4096], crossings[4096][3], class_id[4096], class_epoch[4096];
+} local;
 
 static void die(const char *s) { fprintf(stderr, "sine: %s\n", s); exit(1); }
 
 static inline u64 mk(void) {
-    allocated++;
-    if (fl) { u64 n = fl; fl = mem[n]; return n; }
-    if (top == sine_cap) die("out of memory");
-    return (top += 2) - 2;
+    local.allocated++;
+    if (local.fl) { u64 n = local.fl; local.fl = local.mem[n]; return n; }
+    if (local.top == sine_cap) die("out of memory");
+    return (local.top += 2) - 2;
 }
 
-static inline void rm(u64 n) { allocated--; mem[n] = fl; fl = n; }
+static inline void rm(u64 n) { local.allocated--; local.mem[n] = local.fl; local.fl = n; }
 
+static __attribute__((noinline)) void offer(port agent);
+static void join_operand(u64 slot);
 #include "scheduler.h"
+
+static unsigned char *impure;
+typedef struct {
+    u64 source[CUT_LIMIT], count;
+    u64 copy_left;
+    int has_ref;
+} cut;
+
+static int include_peer(cut *part, port peer, u64 slot) {
+    if (TAG(peer) == REF) {
+        part->has_ref = 1;
+        return !impure[peer >> 4];
+    }
+    if (TAG(peer) != VAR && TAG(peer) < CON) return TAG(peer) != TOK;
+    u64 node = peer >> 17;
+    if (node == slot / 2) return peer == (slot << 16);
+    if (!node || !local.links[node].a) return 0;
+    if (TAG(local.links[node].a) == OPR) {
+        u64 code = (KIND(local.links[node].a) >> 4) & 0x7ff;
+        if (code == PUSH || code == CALL) return 0;
+    }
+    for (u64 index = 0; index < part->count; index++)
+        if (part->source[index] == node) return 1;
+    if (part->count == CUT_LIMIT) return 0;
+    part->source[part->count++] = node;
+    return 1;
+}
+
+static int isolate(cut *part, u64 slot) {
+    part->count = 0;
+    part->has_ref = 0;
+    if (!include_peer(part, local.mem[slot], slot)) return 0;
+    for (u64 index = 0; index < part->count; index++) {
+        u64 node = part->source[index];
+        if (!include_peer(part, local.links[node].b, slot) ||
+            !include_peer(part, local.mem[2 * node], slot) ||
+            !include_peer(part, local.mem[2 * node + 1], slot)) return 0;
+    }
+    return part->count != 0;
+}
+
 
 port sine_pair(port first, port second) {
     u64 node = mk();
-    links[node / 2].a = 0;
-    mem[node] = first;
-    mem[node + 1] = second;
+    local.links[node / 2].a = 0;
+    local.mem[node] = first;
+    local.mem[node + 1] = second;
     record(first, node << 16);
     record(second, (node + 1) << 16);
     return CON | node << 16;
@@ -48,46 +103,46 @@ static inline void mark(port value, unsigned char *seen, u64 *stack, u64 *size) 
 }
 
 static void schedule_collection(void) {
-    threshold = 2 * allocated + 16384;
-    if (threshold >= sine_cap / 2) threshold = (allocated + sine_cap / 2) / 2;
+    local.threshold = 2 * local.allocated + 16384;
+    if (local.threshold >= sine_cap / 2) local.threshold = (local.allocated + sine_cap / 2) / 2;
 }
 
 static void trace(unsigned char *seen) {
-    u64 *stack = malloc(top / 2 * sizeof *stack), size = 0;
+    u64 *stack = malloc(local.top / 2 * sizeof *stack), size = 0;
     if (!stack) die("collector allocation failed");
-    mark(mem[0], seen, stack, &size);
-    for (u64 index = 0; index < depth; index++) mark(waiting[index], seen, stack, &size);
+    mark(local.mem[0], seen, stack, &size);
+    for (u64 index = 0; index < local.depth; index++) mark(local.waiting[index], seen, stack, &size);
     while (size) {
         u64 index = stack[--size];
-        mark(mem[2 * index], seen, stack, &size);
-        mark(mem[2 * index + 1], seen, stack, &size);
-        if (links[index].a) mark(links[index].b, seen, stack, &size);
+        mark(local.mem[2 * index], seen, stack, &size);
+        mark(local.mem[2 * index + 1], seen, stack, &size);
+        if (local.links[index].a) mark(local.links[index].b, seen, stack, &size);
     }
     free(stack);
 }
 
 static void sweep(int keep_roots) {
-    unsigned char *seen = calloc(top / 2, 1);
+    unsigned char *seen = calloc(local.top / 2, 1);
     if (!seen) die("collector allocation failed");
-    for (u64 slot = fl; slot; slot = mem[slot]) seen[slot / 2] = 1;
+    for (u64 slot = local.fl; slot; slot = local.mem[slot]) seen[slot / 2] = 1;
     if (keep_roots) trace(seen);
-    u64 before = allocated;
-    for (u64 index = top / 2 - 1; index; index--) {
+    u64 before = local.allocated;
+    for (u64 index = local.top / 2 - 1; index; index--) {
         if (seen[index]) continue;
-        drop(mem[2 * index]);
-        drop(mem[2 * index + 1]);
-        if (links[index].a) drop(links[index].b);
+        drop(local.mem[2 * index]);
+        drop(local.mem[2 * index + 1]);
+        if (local.links[index].a) drop(local.links[index].b);
         rm(2 * index);
     }
     free(seen);
-    collections++;
-    reclaimed += before - allocated;
+    local.collections++;
+    local.reclaimed += before - local.allocated;
     schedule_collection();
 }
 
 static inline void wire(port a, port b) {
-    if (!TAG(a)) mem[a >> 16] = b;
-    if (!TAG(b)) mem[b >> 16] = a;
+    if (!TAG(a)) local.mem[a >> 16] = b;
+    if (!TAG(b)) local.mem[b >> 16] = a;
     push(a, b);
 }
 
@@ -186,93 +241,122 @@ static port op(u64 o, port a, port b) {
     return ERA;
 }
 
+static int separate(cut *part) {
+    for (u64 index = 0; index < part->count; index++) {
+        u64 node = part->source[index], slot = 2 * node;
+        port agent = local.links[node].a, value = local.links[node].b;
+        if (TAG(agent) == DUP && (TAG(value) == NUM || TAG(value) == BUF)) {
+            if (TAG(value) == BUF) retain(BUFP(value));
+            wire(value, local.mem[slot]);
+            wire(value, local.mem[slot + 1]);
+        } else if (TAG(agent) == OPR && (KIND(agent) >> 4) <= DIV &&
+                   TAG(value) == NUM && TAG(local.mem[slot]) == NUM && TAG(local.mem[slot + 1]) == DUP) {
+            wire(op(KIND(agent) >> 4, value, local.mem[slot]), local.mem[slot + 1]);
+        } else continue;
+        rm(slot);
+        local.interactions++;
+        return 1;
+    }
+    return 0;
+}
+
 static inline port rel(port p) {
     if (TAG(p) == DUP) {
         u64 site = KIND(p) >> 4;
-        if (class_epoch[site] != epoch) {
-            class_epoch[site] = epoch;
-            class_id[site] = ++labels;
-            if (profiling) instances[site]++;
+        if (local.class_epoch[site] != local.epoch) {
+            local.class_epoch[site] = local.epoch;
+            local.class_id[site] = ++local.labels;
+            if (profiling) local.instances[site]++;
         }
-        identity[loc[p >> 17] >> 1] = class_id[site];
+        local.identity[local.loc[p >> 17] >> 1] = local.class_id[site];
     }
-    return TAG(p) - 1 < 7 ? p : KIND(p) | (loc[p >> 17] + (p >> 16 & 1)) << 16;
+    return TAG(p) - 1 < 7 ? p : KIND(p) | (local.loc[p >> 17] + (p >> 16 & 1)) << 16;
 }
 
 static void call(port *d, port a) {
-    epoch++;
+    local.epoch++;
     u64 nn = d[0], nr = d[1];
     port *t = d + 3, *r = t + 2 * nn;
-    for (u64 i = 0; i < nn; i++) loc[i] = mk();
+    for (u64 i = 0; i < nn; i++) local.loc[i] = mk();
     for (u64 i = 0; i < 2 * nn; i++) {
-        u64 slot = loc[i / 2] + (i & 1);
-        mem[slot] = rel(t[i]);
-        record(mem[slot], slot << 16);
+        u64 slot = local.loc[i / 2] + (i & 1);
+        local.mem[slot] = rel(t[i]);
+        record(local.mem[slot], slot << 16);
     }
     for (u64 i = 0; i < 2 * nr; i += 2) push(rel(r[i]), rel(r[i + 1]));
     wire(rel(d[2]), a);
 }
 
+static void run(u64 root);
+#include "parallel.h"
+
 // Each slot is read just before it is linked: an earlier link may have changed it.
-static void run(u64 root) {
+static inline __attribute__((always_inline)) void reduce(u64 root, int parallel) {
     u64 it = 0;
-    for (; depth || TAG(mem[root]) == VAR || TAG(mem[root]) == REF; it++) {
-        if (allocated >= threshold) sweep(1);
-        pair next = demand(root);
+    for (; local.depth || TAG(local.mem[root]) == VAR || TAG(local.mem[root]) == REF; it++) {
+        if (local.allocated >= local.threshold) sweep(1);
+        pair next = demand(root, parallel);
         port a = next.a, b = next.b;
         if (!b) break;
         if (TAG(b) == REF) {
-            if (profiling) expansions[b >> 4]++;
+            if (profiling) local.expansions[b >> 4]++;
             call(defs[b >> 4], a);
             continue;
         }
+        if (parallel && local.pending && TAG(a) == OPR) join_operand(a >> 16);
         if (TAG(a) < TAG(b)) { port t = a; a = b; b = t; }
         u64 x = a >> 16, y = b >> 16;
         if (TAG(a) < CON) drop(a), drop(b);
         else if (TAG(b) >= CON) {
-            if (KIND(a) == KIND(b) && (TAG(a) != DUP || identity[x >> 1] == identity[y >> 1])) {
-                wire(mem[x], mem[y]);
-                wire(mem[x + 1], mem[y + 1]);
+            if (KIND(a) == KIND(b) && (TAG(a) != DUP || local.identity[x >> 1] == local.identity[y >> 1])) {
+                wire(local.mem[x], local.mem[y]);
+                wire(local.mem[x + 1], local.mem[y + 1]);
             } else {
                 if (profiling) {
                     profile_fan(a, b);
                     profile_fan(b, a);
                 }
                 u64 p = mk(), q = mk(), r = mk(), s = mk();
-                mem[p] = r << 16, mem[r] = p << 16;
-                mem[p + 1] = s << 16, mem[s] = (p + 1) << 16;
-                mem[q] = (r + 1) << 16, mem[r + 1] = q << 16;
-                mem[q + 1] = (s + 1) << 16, mem[s + 1] = (q + 1) << 16;
-                wire(relocate_agent(b, p), mem[x]);
-                wire(relocate_agent(b, q), mem[x + 1]);
-                wire(relocate_agent(a, r), mem[y]);
-                wire(relocate_agent(a, s), mem[y + 1]);
+                local.mem[p] = r << 16, local.mem[r] = p << 16;
+                local.mem[p + 1] = s << 16, local.mem[s] = (p + 1) << 16;
+                local.mem[q] = (r + 1) << 16, local.mem[r + 1] = q << 16;
+                local.mem[q + 1] = (s + 1) << 16, local.mem[s + 1] = (q + 1) << 16;
+                wire(relocate_agent(b, p), local.mem[x]);
+                wire(relocate_agent(b, q), local.mem[x + 1]);
+                wire(relocate_agent(a, r), local.mem[y]);
+                wire(relocate_agent(a, s), local.mem[y + 1]);
             }
             rm(x), rm(y);
         } else if (TAG(a) == OPR && ISVAL(b)) {
             u64 o = a >> 4 & 0x7FF;
-            port c = mem[x];
+            port c = local.mem[x];
             if (o == SWI) {
                 u64 k = b >> 4 != 0, u = mk();
-                mem[u + !k] = ERA;
-                wire((u + k) << 16, mem[x + 1]);
-                wire(CON | u << 16, mem[x]);
+                local.mem[u + !k] = ERA;
+                wire((u + k) << 16, local.mem[x + 1]);
+                wire(CON | u << 16, local.mem[x]);
                 rm(x);
             } else if (ISVAL(c)) {
-                wire(a & FLIP << 4 ? op(o, c, b) : op(o, b, c), mem[x + 1]);
+                wire(a & FLIP << 4 ? op(o, c, b) : op(o, b, c), local.mem[x + 1]);
                 rm(x);
-            } else mem[x] = b, wire(a ^ FLIP << 4, c);
+            } else local.mem[x] = b, wire(a ^ FLIP << 4, c);
         } else {
-            if (TAG(b) == BUF) BUFP(b)->rc++;
-            wire(b, mem[x]);
-            wire(b, mem[x + 1]);
+            if (TAG(b) == BUF) retain(BUFP(b));
+            wire(b, local.mem[x]);
+            wire(b, local.mem[x + 1]);
             rm(x);
         }
     }
-    sine_itrs += it;
-    if (TAG(mem[root]) >= CON) {
-        u64 node = mem[root] >> 16;
-        links[node >> 1].a = 0;
+    local.interactions += it;
+}
+
+static void run(u64 root) {
+    if (local.budget > 1) reduce(root, 1);
+    else reduce(root, 0);
+    while (local.pending) join_operand(local.outstanding[local.pending - 1]->slot);
+    if (TAG(local.mem[root]) >= CON) {
+        u64 node = local.mem[root] >> 16;
+        local.links[node >> 1].a = 0;
         run(node);
         run(node + 1);
     }
@@ -282,9 +366,9 @@ void sine_load(const port *im) {
 #ifdef SINE_FFI_RESET
     SINE_FFI_RESET();
 #endif
-    if (mem) {
+    if (local.mem) {
         sweep(0);
-        drop(mem[0]);
+        drop(local.mem[0]);
         for (u64 index = 0; index < na && index < 16; index++) drop(arg[index]);
         for (u64 index = 0; index < definitions; index++) free(defs[index]);
         for (u64 index = 0; index < literal_count; index++) free(literals[index]);
@@ -293,12 +377,14 @@ void sine_load(const port *im) {
     }
     u64 nd = *im++, nb = *im++, mx = 0;
     if (sine_cap < 4 || sine_cap % 2) die("invalid heap size");
+    definitions = nd;
+    profiling = getenv("SINE_PROFILE") != NULL;
     prepare_demand(nd);
     literal_count = nb;
     literals = malloc(nb * sizeof *literals);
     for (u64 i = 0; i < nb; i++) {
         u64 n = *im++;
-        literals[i] = bnew(n), literals[i]->rc = 1ull << 62;
+        literals[i] = bnew(n), literals[i]->rc = UINT64_MAX;
         memcpy(literals[i]->d, im, n), im += (n + 7) / 8;
     }
     defs = malloc(nd * sizeof *defs);
@@ -309,26 +395,31 @@ void sine_load(const port *im) {
         for (u64 j = 0; j < n; j++, im++)
             d[j] = j > 1 && TAG(*im) == BUF ? (port)literals[*im >> 4] | BUF : *im;
     }
-    free(mem), free(loc);
-    mem = calloc(sine_cap, 8), loc = malloc(mx * 8);
-    if (!mem || (mx && !loc)) die("heap allocation failed");
-    top = 2, fl = na = 0;
-    allocated = collections = reclaimed = 0;
+    max_nodes = mx;
+    free(local.mem), free(local.loc);
+    local.mem = calloc(sine_cap, 8), local.loc = malloc(mx * 8);
+    if (!local.mem || (mx && !local.loc)) die("heap allocation failed");
+    local.top = 2, local.fl = na = 0;
+    local.allocated = local.collections = local.reclaimed = 0;
     schedule_collection();
 }
 
 port sine_run(void) {
     u64 n = mk();
-    mem[n] = TOK, mem[n + 1] = 0, mem[0] = (n + 1) << 16;
+    local.mem[n] = TOK, local.mem[n + 1] = 0, local.mem[0] = (n + 1) << 16;
     push(REF, CON | n << 16);
+    local.interactions = 0;
+    start_workers();
     run(0);
+    stop_workers();
+    sine_itrs += local.interactions;
     report_demand();
-    return mem[0];
+    return local.mem[0];
 }
 
 void sine_show(FILE *f, port p) {
     u64 t = TAG(p), v = p >> 16;
-    if (t == VAR) fprintf(f, "x%lld", (long long)(v < mem[v] >> 16 ? v : mem[v] >> 16));
+    if (t == VAR) fprintf(f, "x%lld", (long long)(v < local.mem[v] >> 16 ? v : local.mem[v] >> 16));
     else if (t == ERA) fputc('*', f);
     else if (t == NUM) fprintf(f, "%lld", (long long)INT(p));
     else if (t == BUF) {
@@ -340,7 +431,7 @@ void sine_show(FILE *f, port p) {
     else if (t == TOK) fputc('!', f);
     else if (t == REF) fprintf(f, "@%lld", (long long)(p >> 4));
     else {
-        fputc("({$"[t - CON], f), sine_show(f, mem[v]), fputc(' ', f);
-        sine_show(f, mem[v + 1]), fputc(")})"[t - CON], f);
+        fputc("({$"[t - CON], f), sine_show(f, local.mem[v]), fputc(' ', f);
+        sine_show(f, local.mem[v + 1]), fputc(")})"[t - CON], f);
     }
 }

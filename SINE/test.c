@@ -38,11 +38,21 @@ static port sum[] = { 4, 0, MAIN(1000000), F, K(0),     // @3 = λm. m + (@1 (m 
     V(2, 1), V(3, 0),
     R(1), C(4) };
 
-static port pow2[] = { 4, 0, MAIN(24), F, K(1),     // @3 = λm. (@1 (m-1)) + (@1 (m-1))
-    6, 2, C(0),
-    O(SUB, 1), V(3, 1),  I(1), D(2),  V(4, 0), V(5, 0),  V(5, 1), V(0, 1),
-    V(2, 0), O(ADD, 3),  V(2, 1), V(3, 0),
-    R(1), C(4),  R(1), C(5) };
+#define TREE(op) O(SUB, 1), V(3, 1),  I(1), D(2),  V(4, 0), V(5, 0),  V(5, 1), V(0, 1), \
+                 V(2, 0), O(op, 3),  V(2, 1), V(3, 0)
+#define BRANCHES R(1), C(4),  R(1), C(5)
+
+static port pow2[] = { 4, 0, MAIN(24), F, K(1), 6, 2, C(0), TREE(ADD), BRANCHES };
+
+static port indirect[] = { 4, 0,
+    6, 1, C(0), ERA, V(5, 1), I(12), D(2), O(MUL, 3), O(MUL, 4),
+    I(2), O(ADD, 5), I(3), V(5, 0), V(4, 1), V(0, 1), R(1), C(1),
+    F, K(1), 6, 2, C(0), TREE(ADD), BRANCHES };
+
+static port strings[] = { 4, 1, HELLO,
+    3, 1, C(0), ERA, V(2, 1), I(12), O(LEN, 2), I(0), V(0, 1), R(1), C(1),
+    F, 1, 0, C(0), ERA, SINE_BUF(0),
+    7, 3, C(0), TREE(CAT), ERA, SINE_BUF(0), BRANCHES, ERA, C(6) };
 
 static port bufs[] = { 1, 1, HELLO,     // λw. len (s ++ s)
     4, 1, C(0),
@@ -76,9 +86,11 @@ static int check(const char *name, const port *im, const char *want) {
     size_t n;
     FILE *f = open_memstream(&got, &n);
     sine_itrs = 0, sine_load(im);
-    clock_t t = clock();
+    struct timespec start, finish;
+    clock_gettime(CLOCK_MONOTONIC, &start);
     sine_show(f, sine_run());
-    double s = (double)(clock() - t) / CLOCKS_PER_SEC;
+    clock_gettime(CLOCK_MONOTONIC, &finish);
+    double s = finish.tv_sec - start.tv_sec + (finish.tv_nsec - start.tv_nsec) / 1e9;
     fclose(f);
     int bad = strcmp(got, want) != 0;
     printf("%-5s %-4s %s  (%llu interactions, %.2f s)\n", name, bad ? "FAIL" : "ok", got,
@@ -103,8 +115,24 @@ int main(void) {
         failed++;
     }
     drop((port)shared | BUF);
-    return failed + check("copy", copy, "(1 2)")
+    failed += check("copy", copy, "(1 2)")
         + check("residual", residual, "(1 2)")
         + check("sum", sum, "500000500000") + check("pow2", pow2, "16777216")
         + check("bufs", bufs, "12") + check("io", io, "(! 6)");
+    sine_cap = 256;
+    setenv("SINE_WORKERS", "1", 1);
+    failed += check("shared", indirect, "20480");
+    uint64_t serial = sine_itrs;
+    setenv("SINE_WORKERS", "4", 1);
+    failed += check("shared", indirect, "20480");
+    if (sine_tasks != 3 || sine_itrs > serial) {
+        fprintf(stderr, "parallel reduction did not split the tree or repeated shared work\n");
+        failed++;
+    }
+    failed += check("strings", strings, "24576");
+    if (sine_tasks != 3) {
+        fprintf(stderr, "parallel string reduction did not split the tree\n");
+        failed++;
+    }
+    return failed;
 }

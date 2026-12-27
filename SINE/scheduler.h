@@ -1,31 +1,25 @@
-static pair *links;
-static port *waiting;
-static u64 *identity, depth, labels, instances[4096], crossings[4096][3];
-static u64 class_id[4096], class_epoch[4096], epoch;
-static u64 *expansions, definitions;
+static u64 definitions;
 static int profiling;
 
 static void prepare_demand(u64 count) {
-    profiling = getenv("SINE_PROFILE") != NULL;
-    free(links);
-    free(identity);
-    free(waiting);
-    links = calloc(sine_cap / 2, sizeof *links);
-    identity = calloc(sine_cap / 2, sizeof *identity);
-    waiting = malloc(sine_cap / 2 * sizeof *waiting);
-    definitions = count;
-    free(expansions);
-    expansions = calloc(count, sizeof *expansions);
-    if (!links || !identity || !waiting || !expansions) die("demand allocation failed");
-    depth = labels = 0;
-    epoch = 0;
-    memset(class_epoch, 0, sizeof class_epoch);
-    memset(instances, 0, sizeof instances);
-    memset(crossings, 0, sizeof crossings);
+    free(local.links);
+    free(local.identity);
+    free(local.waiting);
+    local.links = calloc(sine_cap / 2, sizeof *local.links);
+    local.identity = calloc(sine_cap / 2, sizeof *local.identity);
+    local.waiting = malloc(sine_cap / 2 * sizeof *local.waiting);
+    free(local.expansions);
+    local.expansions = calloc(count, sizeof *local.expansions);
+    if (!local.links || !local.identity || !local.waiting || !local.expansions) die("demand allocation failed");
+    local.depth = local.labels = 0;
+    local.epoch = 0;
+    memset(local.class_epoch, 0, sizeof local.class_epoch);
+    memset(local.instances, 0, sizeof local.instances);
+    memset(local.crossings, 0, sizeof local.crossings);
 }
 
 static inline void record(port agent, port other) {
-    if (TAG(agent) >= CON) links[agent >> 17] = (pair){agent, other};
+    if (TAG(agent) >= CON) local.links[agent >> 17] = (pair){agent, other};
 }
 
 static inline void push(port left, port right) {
@@ -36,19 +30,24 @@ static inline void push(port left, port right) {
 }
 
 static inline port relocate_agent(port agent, u64 slot) {
-    if (TAG(agent) == DUP) identity[slot >> 1] = identity[agent >> 17];
+    if (TAG(agent) == DUP) local.identity[slot >> 1] = local.identity[agent >> 17];
     return KIND(agent) | slot << 16;
 }
 
-static pair demand(u64 root) {
-    port agent = depth ? waiting[--depth] : 0;
-    port other = agent ? links[agent >> 17].b : mem[root];
+static inline __attribute__((always_inline)) pair demand(u64 root, int parallel) {
+    port agent = local.depth ? local.waiting[--local.depth] : 0;
+    port other = agent ? local.links[agent >> 17].b : local.mem[root];
     while (TAG(other) == VAR) {
-        if (depth == sine_cap / 2) die("demand: path overflow");
-        if (agent) waiting[depth++] = agent;
-        pair link = links[other >> 17];
+        if (parallel && local.budget > 1 && TAG(agent) == OPR) {
+            offer(agent);
+            other = local.links[agent >> 17].b;
+            if (TAG(other) != VAR) break;
+        }
+        if (local.depth == sine_cap / 2) die("demand: path overflow");
+        if (agent) local.waiting[local.depth++] = agent;
+        pair link = local.links[other >> 17];
         if (!link.a) {
-            depth = 0;
+            local.depth = 0;
             return (pair){0, 0};
         }
         agent = link.a;
@@ -58,20 +57,22 @@ static pair demand(u64 root) {
 }
 
 static void profile_fan(port fan, port other) {
-    if (TAG(fan) == DUP) crossings[KIND(fan) >> 4][TAG(other) - CON]++;
+    if (TAG(fan) == DUP) local.crossings[KIND(fan) >> 4][TAG(other) - CON]++;
 }
 
 static void report_demand(void) {
     if (!profiling) return;
-    fprintf(stderr, "slots=%llu fresh=%llu\n", (unsigned long long)top, (unsigned long long)labels);
-        fprintf(stderr, "collections=%llu reclaimed=%llu nodes\n",
-            (unsigned long long)collections, (unsigned long long)reclaimed);
+    u64 fresh = 0;
+    for (unsigned site = 0; site < 4096; site++) fresh += local.instances[site];
+    fprintf(stderr, "slots=%llu fresh=%llu\n", (unsigned long long)local.top, (unsigned long long)fresh);
+    fprintf(stderr, "collections=%llu reclaimed=%llu nodes\n",
+            (unsigned long long)local.collections, (unsigned long long)local.reclaimed);
     for (u64 key = 0; key < definitions; key++)
-        fprintf(stderr, "def %u: %llu expansions\n", (unsigned)key, (unsigned long long)expansions[key]);
+        fprintf(stderr, "def %u: %llu expansions\n", (unsigned)key, (unsigned long long)local.expansions[key]);
     for (unsigned site = 0; site < 4096; site++) {
-        if (!instances[site]) continue;
+        if (!local.instances[site]) continue;
         fprintf(stderr, "fan %u: %llu fresh, CON=%llu DUP=%llu OPR=%llu\n", site,
-                (unsigned long long)instances[site], (unsigned long long)crossings[site][0],
-                (unsigned long long)crossings[site][1], (unsigned long long)crossings[site][2]);
+                (unsigned long long)local.instances[site], (unsigned long long)local.crossings[site][0],
+                (unsigned long long)local.crossings[site][1], (unsigned long long)local.crossings[site][2]);
     }
 }
