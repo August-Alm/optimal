@@ -45,39 +45,79 @@ let close env variables ty =
     key, value) variables in
   Substitution.apply solutions ty
 
+let rec specialize ty expr =
+  let visit = specialize ty in
+  match expr with
+  | (Literal _ | Impossible) as value -> value
+  | Name (name, args) -> Name (name, List.map ty args)
+  | Lam (name, dom, body) -> Lam (name, ty dom, visit body)
+  | Ghost (name, dom, body) -> Ghost (name, ty dom, visit body)
+  | App (fn, arg) -> App (visit fn, visit arg)
+  | Inst (fn, arg) -> Inst (visit fn, arg)
+  | Binary (op, left, right) -> Binary (op, visit left, visit right)
+  | If (cond, yes, no) -> If (visit cond, visit yes, visit no)
+  | Bind (name, ann, value, body) -> Bind (name, ty ann, visit value, visit body)
+  | Tuple (ann, fields) -> Tuple (ty ann, List.map visit fields)
+  | Unpack (names, value, ann, body) -> Unpack (names, visit value, ty ann, visit body)
+  | Con (tag, args, indices, fields) -> Con (tag, List.map ty args, indices, List.map visit fields)
+  | Match (owner, value, ann, arms) ->
+      let arm (tag, ghosts, names, body) = tag, ghosts, names, visit body in
+      Match (owner, visit value, ty ann, List.map arm arms)
+  | Do _ | Lambda _ | Record _ | Project _ -> fail "unexpected unchecked expression"
+
 let expression initial (globals : globals) recursive value expected =
+  let initial = { initial with solutions = ref [] } in
+  let holes = ref [] in
+  let unknown env origin =
+    let key = fresh env "?type" in
+    holes := (key, origin) :: !holes;
+    Param key in
+  let scoped outer env keys result =
+    List.iter (fun (key, origin) ->
+      let ty = head env (Param key) in
+      if List.exists (fun index -> mentions index ty) keys then
+        fail "local index escapes through inferred type of %s" origin) outer;
+    resolve env result in
   let rec infer ?expected env (expr : expr) : checked_expr * ty =
-    let value, actual = elaborate expected env expr in
+    let expected = Option.map (head env) expected in
+    let goal = match expected with Some (Param key) when flexible key -> None | _ -> expected in
+    let value, actual = elaborate goal env expr in
     Option.iter (fun ty -> equal env ty actual) expected;
-    value, Option.value expected ~default:actual
+    value, head env (Option.value expected ~default:actual)
   and elaborate expected env expr =
     let visit = infer env and ann = annotation env in
     match expr with
     | Impossible -> fail "unexpected impossible branch"
+    | Do _ -> fail "do blocks require module elaboration"
     | Literal (Int _ as value) -> Literal value, Int
     | Literal (Bool _ as value) -> Literal value, Bool
     | Literal Unit -> Literal Unit, Unit
     | Literal (String bytes) -> Literal (String bytes), String
     | Name (name, args) ->
-        let ty = match List.assoc_opt name env.locals with
+        let args, ty = match List.assoc_opt name env.locals with
           | Some (Erased, _, _) -> fail "erased index %s used computationally" name
-          | Some (Relevant, ty, _) -> if args <> [] then fail "local type application"; ty
+          | Some (Relevant, ty, _) -> if args <> [] then fail "local type application"; [], ty
           | None ->
               match List.assoc_opt name recursive with
-              | Some ty -> if args <> [] then fail "recursive type application"; ty
+              | Some ty -> if args <> [] then fail "recursive type application"; [], ty
               | None ->
                   let params, ty = find "value" name globals in
-                  instance env params (List.map ann args) ty in
+                  let args = if args = [] then List.map (fun _ -> unknown env name) params
+                    else List.map ann args in
+                  args, instance env params args ty in
         Name (name, args), ty
+      | Binary ((Primitive.Eq | Ne) as op, left, right) ->
+        let left, domain = visit left in
+        let right, _ = infer ~expected:domain env right in
+        (match head env domain with
+         | Int | Bool -> Binary (op, left, right), Bool
+         | _ -> fail "expected integer or boolean operands")
     | Binary (op, left, right) ->
         let left, dom, result = match op with
           | Primitive.Native name ->
             let operator = Operators.find name in
             fst (infer ~expected:(scalar operator.left) env left), scalar operator.right, scalar operator.result
-          | Primitive.Eq | Ne ->
-              let left, dom = visit left in
-                if dom <> Int && dom <> Bool then fail "expected integer or boolean operands";
-                left, dom, Bool
+          | Primitive.Eq | Ne -> assert false
               | Add | Sub | Mul | Div | Rem -> fst (infer ~expected:Int env left), Int, Int
               | Lt | Le | Gt | Ge -> fst (infer ~expected:Int env left), Int, Bool in
         let right, _ = infer ~expected:dom env right in
@@ -87,18 +127,25 @@ let expression initial (globals : globals) recursive value expected =
         let yes, ty = infer ?expected env yes in
         let no, _ = infer ~expected:ty env no in
         If (cond, yes, no), ty
-    | Lam (name, dom, body) | Ghost (name, dom, body) ->
-        let mode = match expr with Lam _ -> Relevant | _ -> Erased in
-        let domain = ann dom and key = fresh env "$" in
+    | Lam (name, _, body) | Ghost (name, _, body) | Lambda (name, body) ->
+      let mode, domain = match expr with
+        | Ghost (_, dom, _) -> Erased, ann dom
+        | Lam (_, dom, _) -> Relevant, ann dom
+        | _ -> Relevant, (match expected with
+          | Some (Arr (dom, _) | Pi (Relevant, _, dom, _)) -> dom
+          | _ -> unknown env name) in
+      let key = fresh env "$" in
         if mode = Erased then sort env domain;
         let codomain = match expected with
           | Some (Arr (dom, cod)) when mode = Relevant -> equal env dom domain; Some cod
           | Some (Pi (kind, var, dom, cod)) when mode = kind ->
               equal env dom domain; Some (Substitution.apply [var, Variable key] cod)
           | _ -> None in
+        let outer = !holes in
         let body, result = infer ?expected:codomain (bind env name mode domain (Variable key)) body in
-        if mode = Erased then Ghost (name, dom, body), Pi (mode, key, domain, result)
-        else Lam (name, dom, body),
+        let result = scoped outer env [key] result in
+        if mode = Erased then Ghost (name, domain, body), Pi (mode, key, domain, result)
+        else Lam (name, domain, body),
           (if mentions key result then Pi (mode, key, domain, result) else Arr (domain, result))
     | Inst (fn, arg) ->
         let fn, ty = visit fn in
@@ -109,29 +156,44 @@ let expression initial (globals : globals) recursive value expected =
         let rec spine args = function
           | App (fn, arg) -> spine (arg :: args) fn
           | head -> head, args in
-        let rec apply pending (fn, ty) args = match args, ty with
+        let rec apply ty args = match args, head env ty with
           | [], _ ->
-              if pending <> [] then Option.iter (fun goal -> equal env goal ty) expected;
-              fn, close env pending ty
+            Option.iter (fun goal -> equal env goal ty) expected;
+            [], [], ty
           | _, Pi (Erased, key, _, cod) ->
               let meta = fresh env "?" in
-              apply (meta :: pending) (fn, Substitution.apply [key, Variable meta] cod) args
+            let values, pending, result = apply (Substitution.apply [key, Variable meta] cod) args in
+            values, meta :: pending, result
           | arg :: rest, Pi (Relevant, key, dom, cod) ->
               let arg, _ = infer ~expected:dom env arg in
               let result = if mentions key cod then Substitution.apply [key, as_index env arg] cod else cod in
-              apply pending (App (fn, arg), result) rest
+            let values, pending, ty = apply result rest in
+            arg :: values, pending, ty
           | arg :: rest, Arr (dom, cod) ->
-              let arg, _ = infer ~expected:dom env arg in
-              apply pending (App (fn, arg), cod) rest
-          | _ -> fail "expected a function" in
+            let check () = fst (infer ~expected:dom env arg) in
+            let arg, (values, pending, result) = match arg, head env dom with
+            | Lambda _, (Arr _ | Pi (Relevant, _, _, _)) ->
+              let tail = apply cod rest in check (), tail
+            | _ -> let value = check () in value, apply cod rest in
+            arg :: values, pending, result
+            | _ :: _, Param key when flexible key ->
+              let arrow = Arr (unknown env "argument", unknown env "result") in
+              equal env ty arrow;
+              apply arrow args
+            | _ -> fail "expected a function" in
         (match spine [] expr with
          | Con (tag, types, indices, fields), args ->
              elaborate expected env (Con (tag, types, indices, fields @ args))
-         | head, args -> apply [] (visit head) args)
+         | fn, args ->
+           let fn, ty = visit fn in
+           let values, pending, result = apply ty args in
+           List.fold_left (fun fn arg -> App (fn, arg)) fn values, close env pending result)
     | Bind (name, ty, value, body) ->
         let value, domain = infer ?expected:(Option.map ann ty) env value in
         let key = fresh env "$" in
+        let outer = !holes in
         let body, result = infer ?expected (bind env name Relevant domain (Variable key)) body in
+        let result = scoped outer env [key] result in
         let result = if mentions key result then Substitution.apply [key, as_index env value] result else result in
         Bind (name, domain, value, body), result
     | Record (visible, fields) ->
@@ -181,7 +243,9 @@ let expression initial (globals : globals) recursive value expected =
         let local = List.fold_left2 (fun ctx (name, ty) key ->
           bind ctx name Relevant ty (Variable key)) env (zip "tuple pattern" names types) keys in
         let expected = match result with None -> expected | Some ty -> Some (ann ty) in
+        let outer = !holes in
         let body, ty = infer ?expected local body in
+        let ty = scoped outer local keys ty in
         if List.exists (fun key -> mentions key ty) keys then fail "tuple index escapes pattern";
         Unpack (names, value, ty, body), ty
     | Con ((owner, tag), args, indices, fields) ->
@@ -249,15 +313,19 @@ let expression initial (globals : globals) recursive value expected =
                   bind ctx name Erased (List.assoc var locals) value) local (zip tag ghosts bindings) in
               let local = List.fold_left2 (fun ctx (name, ty) value ->
                 bind ctx name Relevant (inst ty) value) local (zip tag names fields) variables in
+              let outer = !holes in
               let body, actual = infer ?expected:!motive local body in
+              let indices = List.map snd bindings @ variables in
+              let keys = List.filter_map (function Variable key -> Some key | _ -> None) indices in
+              let actual = scoped outer local keys actual in
               if !motive = None then begin
                 let candidate = List.fold_left (fun ty -> function
                   | Variable key as var when mentions key ty ->
                       Substitution.apply [key, normal local var] ty
-                  | _ -> ty) actual (List.map snd bindings @ variables) in
+                  | _ -> ty) actual indices in
                 List.iter (function
                   | Variable key when mentions key candidate -> fail "pattern index escapes match; annotate the result"
-                  | _ -> ()) (List.map snd bindings @ variables);
+                  | _ -> ()) indices;
                 motive := Some candidate
               end;
               key, ghosts, names, body
@@ -269,7 +337,11 @@ let expression initial (globals : globals) recursive value expected =
         Match (Some family, scrutinee, ty, arms), ty
   in
   let expected = annotation initial expected in
-  fst (infer ~expected initial value)
+    let checked, _ = infer ~expected initial value in
+    List.iter (fun (key, origin) ->
+      if not (List.mem_assoc key !(initial.solutions)) then
+        fail "cannot infer type for %s; add an annotation or explicit type arguments" origin) !holes;
+    if !holes = [] then checked else specialize (resolve initial) checked
 
 let group env globals (source : group) =
   let env = { env with params = source.params } in

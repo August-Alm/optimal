@@ -51,6 +51,14 @@ let expression scope =
     let emit = visit locals in
     match expr with
     | Literal _ | Impossible -> expr
+    | Do (name, body) ->
+        let view = path scope name in
+        List.iter (fun key ->
+          let value = find ("operation in " ^ name) key view.values in
+          match value.ty with
+          | Arr _ | Pi _ -> ()
+          | _ -> Desugar.fail "%s.%s must be a function" name key) ["bind"; "return"];
+        emit body
     | Ghost (name, dom, body) -> Ghost (name, annotation dom, visit (name :: locals) body)
     | Inst (fn, arg) -> Inst (emit fn, arg)
     | Name (name, args) ->
@@ -67,6 +75,7 @@ let expression scope =
     | Binary (op, left, right) -> Binary (op, emit left, emit right)
     | If (cond, yes, no) -> If (emit cond, emit yes, emit no)
     | Lam (name, dom, body) -> Lam (name, annotation dom, visit (name :: locals) body)
+    | Lambda (name, body) -> Lambda (name, visit (name :: locals) body)
     | Bind (name, ann, value, body) -> Bind (name, Option.map annotation ann, emit value, visit (name :: locals) body)
     | Con (((qualifier, tag) as key), args, indices, fields) ->
         let family = constructor ~pattern:false scope qualifier [key] in

@@ -39,7 +39,7 @@ let layouts ?main declarations parameters groups =
     | Project (_, value, _) -> term value
     | Con (_, args, _, fields) -> List.iter ty args; List.iter term fields
     | Lam (_, domain, body) | Ghost (_, domain, body) -> ty domain; term body
-    | Inst (value, _) -> term value
+    | Inst (value, _) | Lambda (_, value) | Do (_, value) -> term value
     | App (left, right) | Binary (_, left, right) -> term left; term right
     | If (cond, yes, no) -> term cond; term yes; term no
     | Bind (_, ann, value, body) -> Option.iter ty ann; term value; term body

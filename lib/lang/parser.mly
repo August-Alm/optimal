@@ -11,7 +11,14 @@ let lambdas parameters body =
     match mode with
     | Erased -> Ghost (name, domain, body)
     | Relevant -> Lam (name, domain, wrap body)) parameters body
+
+let bind_call owner value name annotation body =
+  let continuation = match annotation with
+    | None -> Lambda (name, body)
+    | Some domain -> Lam (name, domain, body) in
+  App (App (Name (owner ^ ".bind", []), value), continuation)
 %}
+%token DO LET_BANG MATCH_BANG RETURN RETURN_BANG
 %token TYPE DEF AND MAIN FUN LET MATCH WITH
 %token EXTERNAL CONCAT
 %token <string> STRING
@@ -42,7 +49,7 @@ item:
   | OPEN name=module_path { Open name }
   | decl=declaration { Declaration decl }
   | value=group { Definition value }
-  | EXTERNAL name=NAME COLON signature=ty EQUAL operator=STRING
+  | EXTERNAL name=value_name COLON signature=ty EQUAL operator=STRING
     { Definition (external_definition name signature operator) }
   | SIGNATURE name=TAG EQUAL spec=signature { Signature (name, spec) }
   | MODULE name=TAG constraint_=option(preceded(COLON, signature)) EQUAL value=module_expr
@@ -73,20 +80,24 @@ signature:
     { Arrow (name, input, output) }
 
 specification:
-  | VAL name=NAME params=angles(PARAM) COLON value=ty { Value (name, params, value) }
+  | VAL name=value_name params=angles(PARAM) COLON value=ty { Value (name, params, value) }
   | TYPE name=NAME params=angles(PARAM) indices=fields(binder) { Abstract (name, params, indices) }
   | decl=declaration { Manifest decl }
   | MODULE name=TAG COLON spec=signature { Submodule (name, spec) }
 
+value_name:
+  | name=NAME { name }
+  | RETURN { "return" }
+
 identifier:
-  | name=NAME | name=QNAME { name }
+  | name=value_name | name=QNAME { name }
 
 group:
-  | DEF name=NAME params=angles(PARAM) pair=function_body others=list(member)
+  | DEF name=value_name params=angles(PARAM) pair=function_body others=list(member)
     { let signature, body = pair in { params; members = { name; signature; body } :: others } }
 
 member:
-  | AND name=NAME pair=function_body { let signature, body = pair in { name; signature; body } }
+  | AND name=value_name pair=function_body { let signature, body = pair in { name; signature; body } }
 
 function_body:
   | parameters=list(parameter) COLON result=ty EQUAL value=body
@@ -172,6 +183,7 @@ body:
 expr:
   | IF condition=expr THEN yes=body ELSE no=body { If (condition, yes, no) }
   | FUN param=parameter FAT_ARROW value=body { lambdas [param] value }
+  | FUN name=NAME FAT_ARROW value=body { Lambda ((if name = "_" then "$unused" else name), value) }
   | LET pat=pattern parameters=list(parameter) ann=option(preceded(COLON, ty)) EQUAL value=body NEWLINE rest=expr
     { let name, wrap = Pattern.single pat in
       Bind (name, Option.map (function_type parameters) ann, lambdas parameters value, wrap rest) }
@@ -207,10 +219,41 @@ unary:
       | Literal (Int number) -> Literal (Int (-number))
       | _ -> Binary (Sub, Literal (Int 0), value) }
 
+arm_pattern:
+  | BAR tag=tag indices=list(delimited(LBRACE, NAME, RBRACE)) fields=list(pattern) FAT_ARROW
+    { fun value -> `Constructor (Pattern.arm tag indices fields value) }
+  | BAR fields=tuple_pattern FAT_ARROW { fun value -> `Tuple (fields, value) }
+
 arm:
-  | BAR tag=tag indices=list(delimited(LBRACE, NAME, RBRACE)) fields=list(pattern) FAT_ARROW value=body
-    { `Constructor (Pattern.arm tag indices fields value) }
-  | BAR fields=tuple_pattern FAT_ARROW value=body { `Tuple (fields, value) }
+  | build=arm_pattern value=body { build value }
+
+do_arm:
+  | build=arm_pattern value=do_body { fun owner -> build (value owner) }
+
+do_body:
+  | step=do_step { step }
+  | INDENT step=do_step DEDENT { step }
+
+do_step:
+  | RETURN value=body { fun owner -> App (Name (owner ^ ".return", []), value) }
+  | RETURN_BANG value=body { fun _ -> value }
+  | LET_BANG pat=pattern ann=option(preceded(COLON, ty)) EQUAL value=body NEWLINE rest=do_step
+    { let name, wrap = Pattern.single pat in
+      fun owner -> bind_call owner value name ann (wrap (rest owner)) }
+  | LET pat=pattern parameters=list(parameter) ann=option(preceded(COLON, ty)) EQUAL value=body NEWLINE rest=do_step
+    { let name, wrap = Pattern.single pat in
+      fun owner -> Bind (name, Option.map (function_type parameters) ann, lambdas parameters value, wrap (rest owner)) }
+  | monadic=do_match family=option(delimited(LBRACKET, identifier, RBRACKET)) value=expr WITH arms=block(do_arm)
+    { fun owner ->
+        let cases = Pattern.cases family in
+        let arms = List.map (fun arm -> arm owner) arms in
+        let name = "$matched" in
+        if monadic then bind_call owner value name None (cases (Name (name, [])) None arms)
+        else cases value None arms }
+
+do_match:
+  | MATCH { false }
+  | MATCH_BANG { true }
 
 tag:
   | name=TAG { None, name }
@@ -223,6 +266,7 @@ application:
   | fn=application LBRACE arg=index_term RBRACE { Inst (fn, arg) }
 
 atom:
+  | DO owner=module_path LBRACE body=do_body RBRACE { Do (owner, body owner) }
   | RECORD_OPEN fields=record_fields(assignment) RBRACE { Record (None, fields) }
   | value=atom DOT label=NAME { Project (None, value, label) }
   | bytes=STRING { Literal (String bytes) }

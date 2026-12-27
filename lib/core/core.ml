@@ -57,6 +57,8 @@ type 'ann term =
   | If of 'ann term * 'ann term * 'ann term
   | Name of string * ty list
   | Lam of string * ty * 'ann term
+  | Lambda of string * 'ann term
+  | Do of string * 'ann term
   | Ghost of string * ty * 'ann term
   | App of 'ann term * 'ann term
   | Inst of 'ann term * index

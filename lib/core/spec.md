@@ -66,6 +66,22 @@ Use `f{m}` for explicit erased instantiation; an ordinary application can
 infer leading erased binders from its argument when that determines them.
 A relevant argument needed in a type must be a variable or constructor tree.
 
+Each reference to a polymorphic definition without explicit type arguments
+gets fresh type unknowns. Equality solves them structurally with an occurs
+check. The expected result and later arguments can constrain an earlier
+callback. An unannotated `fun x => body` uses the expected domain when
+available, otherwise a fresh unknown. Let bindings are not generalized;
+recursive references still use their group's own parameters. A solution
+cannot export a local index through an outer unknown. Checking rejects
+unsolved unknowns and fills in explicit instantiations and lambda domains
+before erasure.
+
+Module resolution validates the `bind` and `return` operations of `do M`.
+Its `let!` and `match!` forms elaborate to ordinary `M.bind` applications
+with continuations, using a fresh scrutinee binder for `match!`. `return`
+calls `M.return`; `return!` introduces no operation. No computation form
+survives into checked Core.
+
 Parsed Core uses `ty option term` for optional let and match annotations.
 Checking elaborates it to `ty term` before erasure. A let without a type
 synthesizes the type of its value; a supplied type is checked. A match uses

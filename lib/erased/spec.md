@@ -60,7 +60,7 @@ binder      ::= '(' pattern ':' type ')' | '()'
 group       ::= 'def' name params? binder* ':' type '=' expr
                 ( 'and' name binder* ':' type '=' expr )*
 expr        ::= name | name args | '()' | '(' expr ')' | expr expr
-              | 'fun' binder '=>' expr
+              | 'fun' (binder | name) '=>' expr
               | 'let' pattern binder* [ ':' type ] '=' expr newline expr
               | Tag args? | '(' expr ( ',' expr )+ ')'
               | 'match' expr [ ':' type ] 'with' block of arms

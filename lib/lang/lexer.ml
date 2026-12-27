@@ -15,6 +15,7 @@ let keyword = function
   | "type" -> TYPE | "def" -> DEF | "and" -> AND | "external" -> EXTERNAL
   | "main" -> MAIN | "fun" -> FUN | "let" -> LET
   | "match" -> MATCH | "with" -> WITH
+  | "do" -> DO | "return" -> RETURN
   | "true" -> TRUE | "false" -> FALSE
   | "if" -> IF | "then" -> THEN | "else" -> ELSE
   | text -> NAME text
@@ -51,6 +52,7 @@ let rec token input = match%sedlex input with
       (match int_of_string_opt (Sedlexing.Utf8.lexeme input) with
        | Some value when value <= 1 lsl 59 -> NUMBER value
        | _ -> fail (fst (Sedlexing.lexing_positions input)) "integer outside signed 60-bit range")
+  | "let!" -> LET_BANG | "match!" -> MATCH_BANG | "return!" -> RETURN_BANG
   | name -> keyword (Sedlexing.Utf8.lexeme input)
   | '\'', name -> PARAM (Sedlexing.Utf8.lexeme input)
   | tag -> TAG (Sedlexing.Utf8.lexeme input)
@@ -147,7 +149,7 @@ let supplier input =
        | _ -> ())
     end;
     after_with := next = WITH;
-    accepts_args := (match next with NAME _ | QNAME _ | TAG _ | PATH _ | QUALIFIED _ -> true | _ -> false);
+    accepts_args := (match next with NAME _ | RETURN | QNAME _ | TAG _ | PATH _ | QUALIFIED _ -> true | _ -> false);
     previous := Some last.pos_lnum;
     Queue.add (next, first, last) pending
   in

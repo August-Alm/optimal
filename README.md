@@ -118,8 +118,40 @@ def main: int =
 
 `let` bindings and `match` results accept optional type annotations. The
 checker infers a binding from its value. It checks match arms against the
-surrounding type or infers a result from the first reachable arm. Parameter
-types and definition results remain explicit.
+surrounding type or infers a result from the first reachable arm. Definition
+parameters and results remain annotated, but lambdas can use `fun x => x + 1`.
+Calls to polymorphic definitions can omit the entire type argument list:
+`map increase ds` and `map (fun x => x + 1) xs` infer their instantiations
+from the arguments and expected result. Explicit applications such as
+`map<int, int>` remain available. Local bindings are monomorphic; unresolved
+types need an annotation or explicit instantiation.
+
+## Computation blocks
+
+```text
+module Id = struct
+	def bind<'a, 'b> (value: 'a) (next: 'a -> 'b): 'b = next value
+	def return<'a> (value: 'a): 'a = value
+end
+
+def main: int = do Id {
+	let! x = Id.return 20
+	let! y: int = Id.return (x + 1)
+	match! Id.return (y, 21) with
+	| (left, right) => return left + right
+}
+```
+
+`do M { ... }` requires an in-scope module path with `bind` and `return`.
+`let! x = e` passes `e` and `fun x => rest` to `M.bind`. An annotation on
+`x` applies to the continuation parameter, not to `e`. `match! e with`
+binds the result to a fresh name and matches it. Ordinary `let` and `match`
+inside the block do not call `bind`.
+
+End each path with `return v` to call `M.return v`, or `return! t` to use
+an existing computation `t` unchanged. For example, the arm above could
+end with `return! Id.return (left + right)`. Blocks use ordinary calls and
+lambdas, so the same rank and capture restrictions apply.
 
 ## Constructors and tuples
 
@@ -142,7 +174,7 @@ Every tag has a signature, including nullary tags. `A : int -> bool -> example`
 takes two fields (`A 1 true`), while `B : int * bool -> example` takes one
 tuple (`B (1, true)`). Match them as `| A n flag => ...` and
 `| B (n, flag) => ...`. Constructors can be passed as functions or partially
-applied. Type arguments remain explicit.
+applied. Constructor type arguments remain explicit.
 
 `int * bool * string` is a flat triple, distinct from `int * (bool * string)`.
 Tuple patterns can nest in constructor fields, `let`, a single tuple match arm,

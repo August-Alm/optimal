@@ -86,6 +86,7 @@ let resolve imports declarations groups =
     let rec expr locals = function
       | Impossible -> Terms.Impossible
       | Record _ | Project _ -> fail "unelaborated record expression"
+      | Do _ | Lambda _ -> fail "unelaborated expression"
       | Inst (value, _) | Ghost (_, _, value) -> expr locals value
       | Literal literal ->
           (match literal with Int value -> Primitive.check value | Bool _ | Unit | String _ -> ());

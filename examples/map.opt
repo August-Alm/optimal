@@ -67,6 +67,6 @@ def to_int (d: day): int =
 
 def main: int =
   let ds = mk_days 10000
-  let xs = map<day, day> increase ds
-  let ys = map<day, int> to_int xs
-  last_or<int> 0 ys
+  let xs = map increase ds
+  let ys = map to_int xs
+  last_or 0 ys

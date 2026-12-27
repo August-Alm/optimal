@@ -184,6 +184,87 @@ def use (make: int -> bool -> example): int = read (make 10 true)
 	let check_both text =
 		assert (native (surface text) = "42");
 		assert (run_image (link ~stage:Fold.Off [] text) = "42") in
+	let apply = "def apply<'a,'b> (f:'a -> 'b) (x:'a): 'b = f x\n" in
+	let implicit = apply ^ "def main: int = apply (fun x => x + 1) 41" in
+	let explicit = apply ^ "def main: int = apply<int,int> (fun (x:int) => x + 1) 41" in
+	assert (surface implicit = surface explicit);
+	check_both implicit;
+	check_both {|
+def main: int =
+  let zero = fun x => x = 0
+  if zero 0 then 42 else 0
+|};
+	check_both (apply ^ {|
+type person = { age:int }
+def main: int = apply (fun p => p.age) { age = 42 }
+|});
+	check_both (apply ^ {|
+def id<'a> (x:'a): 'a = x
+def use<'a> (x:'a): 'a = apply id x
+def main: int =
+  let f: int -> int = fun x => x
+  let (n, flag) = id (use 42, use true)
+  if flag then apply f n else 0
+|});
+	let effects = build "effects" [] {|
+type option<'a> =
+  | None : option<'a>
+  | Some : 'a -> option<'a>
+module Maybe = struct
+  def return<'a> (value:'a): option<'a> = Some<'a> value
+  def bind<'a,'b> (value:option<'a>) (next:'a -> option<'b>): option<'b> =
+    match value with
+    | None => None<'b>
+    | Some x => next x
+end
+def get (value:option<int>): int =
+  match value with
+  | None => 0
+  | Some n => n
+|} in
+	let computation = {|
+import Effects
+open Effects
+def choose (flag: bool): option<int> = do Effects.Maybe {
+	let! base = Maybe.return 20
+	let! delta: int = Maybe.return 1
+	let total = base + delta
+	match! Maybe.return (if flag then Some<int> total else None<int>) with
+	| None => return! Maybe.return 21
+	| Some x =>
+		let! y = Maybe.return x
+		return y
+}
+def main: int = get (choose true) + get (choose false)
+|} in
+	List.iter (fun stage -> assert (run_image (link ~stage [effects] computation) = "42"))
+		[Fold.Off; Fold.Full];
+	let cases prefix = link ~stage:Fold.Off [effects] ("import Effects\nopen Effects\ndef main: int = get (do Maybe {\n" ^ prefix ^ {|
+	| None => return 0
+	| Some x => return x
+})|}) in
+	let short = cases "\tmatch! Maybe.return (Some<int> 42) with" in
+	let long = cases "\tlet! item = Maybe.return (Some<int> 42)\n\tmatch item with" in
+	assert (short = long);
+	assert (run_image short = "42");
+	assert (run_image (link [effects] {|
+import Effects
+open Effects
+def main: int = get (do Maybe {
+  let! x = None<int>
+  return x + 1
+})
+|}) = "0");
+	List.iter (fun text -> assert (rejects (fun () -> link [effects] text))) [
+		apply ^ "def main: int = apply (fun x => x + 1) true";
+		"def main: int =\n  let f = fun x => x x\n  0";
+		"def id<'a> (x:'a): 'a = x\ndef main: int =\n  let unused = id\n  0";
+		"def main: int = do Missing { return! 42 }";
+		"module Bad = struct\n  def bind: int = 0\n  def return (x:int): int = x\nend\ndef main: int = do Bad { return! 42 }";
+		"module Bad = struct\n  def return (x:int): int = x\nend\ndef main: int = do Bad { return 42 }";
+		"import Effects\nopen Effects\ndef main: option<int> = do Maybe {\n  let! x:bool = Maybe.return 42\n  return 1\n}";
+		"import Effects\nopen Effects\ndef main: option<int> = do Maybe { return! 42 }";
+	];
 	let person = "type person = { name: string; age: int }\n" in
 	check_both (person ^ {|
 type box<'a> = { value: 'a }
@@ -422,6 +503,13 @@ def main: int =
 				let vectors = In_channel.with_open_text "../examples/vectors.opt" In_channel.input_all in
 				let library = build "vectors" [] vectors in
 				let client text = link [library] ("import Vectors\nopen Vectors\n" ^ text) in
+				assert (rejects (fun () -> client {|
+def id<'a> (x:'a): 'a = x
+def main: int =
+	let f = id
+	let g = fun (n:nat) => fun (xs:vec<int>(n)) => f xs
+	42
+|}));
 				let demo = {|
 def main : int =
 	head<int>{Zero} (tail<int>{Succ Zero} (map<int,int>{Succ (Succ Zero)} (fun (x:int) => x + 1) (replicate<int> (Succ (Succ Zero)) 41)))

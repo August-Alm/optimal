@@ -21,6 +21,7 @@ type context = {
   params : string list;
   locals : (string * (relevance * ty * index)) list;
   equations : (string * index) list ref;
+  solutions : (string * ty) list ref;
   serial : int ref;
 }
 
@@ -62,15 +63,37 @@ let rec unify ~refine env left right =
       List.iter2 (unify ~refine env) fields args
   | _ -> raise Clash
 
+let resolve env ty = match !(env.solutions) with
+  | [] -> ty
+  | params -> Substitution.apply ~params [] ty
+
+let rec head env = function
+  | Param key as ty when flexible key ->
+      (match List.assoc_opt key !(env.solutions) with None -> ty | Some value -> head env value)
+  | ty -> ty
+
+let solve env key ty =
+  let ty = resolve env ty in
+  let rec occurs = function
+    | Param name -> name = key
+    | Arr (domain, body) | Pi (_, _, domain, body) -> occurs domain || occurs body
+    | Product args | Data (_, args) | Indexed (_, args, _) -> List.exists occurs args
+    | Int | Bool | Unit | String -> false in
+  if occurs ty then fail "infinite type in inferred application";
+  let replace = Substitution.apply ~params:[key, ty] [] in
+  env.solutions := (key, ty) :: List.map (fun (name, value) -> name, replace value) !(env.solutions)
+
 let rec equal env left right =
   let mismatch () = fail "dependent type mismatch" in
   let same = equal env in
   let args xs ys =
     if List.length xs <> List.length ys then mismatch (); List.iter2 same xs ys
   in
-  match left, right with
+  match head env left, head env right with
   | Int, Int | Bool, Bool | Unit, Unit | String, String -> ()
   | Param name, Param other when name = other -> ()
+  | Param key, ty when flexible key -> solve env key ty
+  | ty, Param key when flexible key -> solve env key ty
   | Product xs, Product ys -> args xs ys
   | Data (name, xs), Data (other, ys) when name = other -> args xs ys
   | Indexed (name, xs, indices), Indexed (other, ys, values) when name = other ->
@@ -83,7 +106,8 @@ let rec equal env left right =
       let rigid = fresh env "$" in
       let open_body key body = Substitution.apply [key, Variable rigid] body in
       same (open_body key cod) (open_body name result);
-      if List.exists (fun (_, value) -> occurs rigid value) !(env.equations) then
+      if List.exists (fun (_, value) -> occurs rigid value) !(env.equations) ||
+        List.exists (fun (_, ty) -> mentions rigid ty) !(env.solutions) then
         fail "inferred index escapes a product binder"
   | (Pi (Relevant, _, _, _) as product), Arr (domain, result)
   | Arr (domain, result), (Pi (Relevant, _, _, _) as product) ->
@@ -168,5 +192,5 @@ let extend initial declarations =
 
 let create declarations =
   extend
-    { families = []; params = []; locals = []; equations = ref []; serial = ref 0 }
+    { families = []; params = []; locals = []; equations = ref []; solutions = ref []; serial = ref 0 }
     declarations
