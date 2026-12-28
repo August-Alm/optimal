@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 288" font-family="sans-serif" font-size="17" text-anchor="middle" fill="#192f38">
+  <title>Applying the identity function to 42</title>
+  <rect width="560" height="288" rx="6" fill="#f7f9fa"/>
+  <g fill="none" stroke="#192f38" stroke-width="2.5">
+    <path d="M92 72V39Q92 20 111 20H169Q188 20 188 39V72 M140 106V158 M92 192V232 M188 192V254"/>
+    <path d="M418 232V130Q418 111 437 111H495Q514 111 514 130V254"/>
+    <path d="M278 132H346 M334 120L346 132 334 144" stroke="#516772" stroke-width="3"/>
+  </g>
+  <g fill="#006c63">
+    <rect x="74" y="72" width="132" height="34" rx="5"/>
+    <rect x="74" y="158" width="132" height="34" rx="5"/>
+    <circle cx="140" cy="106" r="5"/><circle cx="140" cy="158" r="5"/>
+  </g>
+  <g fill="#8c4822">
+    <rect x="51" y="232" width="82" height="34" rx="5"/><circle cx="92" cy="232" r="5"/>
+    <rect x="377" y="232" width="82" height="34" rx="5"/><circle cx="418" cy="232" r="5"/>
+  </g>
+  <g fill="white" font-weight="bold">
+    <text x="140" y="95">CON</text><text x="140" y="181">CON</text>
+    <text x="92" y="255">NUM 42</text><text x="418" y="255">NUM 42</text>
+  </g>
+  <text x="50" y="58">binder</text><text x="225" y="58">body</text>
+  <text x="140" y="58" font-style="italic">x</text>
+  <text x="218" y="95" text-anchor="start">abstraction</text>
+  <text x="218" y="181" text-anchor="start">application</text>
+  <text x="188" y="274">caller</text><text x="514" y="274">caller</text>
+</svg>

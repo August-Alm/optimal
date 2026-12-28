@@ -1,0 +1,6 @@
+import Stdlib
+open Stdlib
+
+def add (acc: int) (x: int): int = acc + x
+
+def main: int = List.foldl add 0 (Cons 10 (Cons 32 Nil))

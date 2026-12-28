@@ -1,0 +1,28 @@
+:root {
+    --content-max-width: 760px;
+    --sidebar-width: 275px;
+}
+.light {
+    --links: #006c63;
+    --sidebar-active: #006c63;
+    --sidebar-bg: #f3f6f5;
+}
+.content main {
+    font-family: Charter, 'Bitstream Charter', 'Sitka Text', Georgia, serif;
+    font-size: 1.8rem;
+}
+.content main :is(h1, h2, h3, h4, h5, h6) {
+    font-family: 'Open Sans', 'Helvetica Neue', sans-serif;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.content main h1 {
+    border-bottom: 2px solid var(--links);
+    padding-bottom: .45em;
+}
+.content main h2 { margin-top: 1.6em; }
+.content main p, .content main li { line-height: 1.65; }
+.content pre code.language-optml { border-left: 3px solid var(--links); }
+code.language-optml :is(.hljs-type, .hljs-built_in) { color: #1458b0; }
+:is(.ayu, .coal, .navy) code.language-optml :is(.hljs-type, .hljs-built_in) { color: #82bcff; }
+.mermaid { text-align: center; background: white; padding: 1rem; }

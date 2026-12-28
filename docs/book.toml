@@ -1,0 +1,19 @@
+[book]
+title = "The OptML Book"
+description = "Functional programming, dependent types and optimal reduction"
+language = "en"
+
+[build]
+create-missing = false
+
+[output.html]
+mathjax-support = true
+additional-js = ["theme/optml.js"]
+additional-css = ["theme/book.css"]
+no-section-label = true
+default-theme = "light"
+preferred-dark-theme = "ayu"
+
+[output.html.fold]
+enable = true
+level = 0

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 480" font-family="sans-serif" font-size="18" text-anchor="middle" fill="#192f38">
+  <title>Three annihilation rules for symmetric interaction combinators</title>
+  <defs>
+    <g id="boundary">
+      <text x="88" y="24">a1</text><text x="152" y="24">a2</text>
+      <text x="88" y="176">b1</text><text x="152" y="176">b2</text>
+    </g>
+    <g id="pair">
+      <use href="#boundary"/>
+      <path d="M88 30V42 M152 30V42 M120 74V114 M88 146V158 M152 146V158" stroke="#192f38" stroke-width="2.5"/>
+      <rect x="74" y="42" width="92" height="32" rx="5"/>
+      <rect x="74" y="114" width="92" height="32" rx="5"/>
+      <circle cx="120" cy="74" r="5"/><circle cx="120" cy="114" r="5"/>
+    </g>
+    <g id="arrow" stroke="#516772" stroke-width="3" fill="none">
+      <path d="M232 94H288 M276 82L288 94 276 106"/>
+    </g>
+    <g id="result">
+      <use href="#arrow"/>
+      <use href="#boundary" x="280"/>
+      <path d="M368 30V158 M432 30V158" stroke="#192f38" stroke-width="2.5"/>
+    </g>
+  </defs>
+  <rect width="520" height="480" rx="6" fill="#f7f9fa"/>
+  <path d="M20 188H500 M20 376H500" stroke="#cad6da"/>
+  <use href="#pair" fill="#006c63"/>
+  <use href="#result"/>
+  <use href="#pair" y="188" fill="#315a9b"/>
+  <use href="#result" y="188"/>
+  <path d="M93 428H147" stroke="#192f38" stroke-width="2.5"/>
+  <g fill="#983c2e">
+    <rect x="25" y="412" width="68" height="32" rx="16"/><circle cx="93" cy="428" r="5"/>
+    <rect x="147" y="412" width="68" height="32" rx="16"/><circle cx="147" cy="428" r="5"/>
+  </g>
+  <g fill="white" font-weight="bold">
+    <text x="120" y="64">CON</text><text x="120" y="136">CON</text>
+    <text x="120" y="252">DUP<tspan dy="4" font-size="15">i</tspan></text>
+    <text x="120" y="324">DUP<tspan dy="4" font-size="15">i</tspan></text>
+    <text x="59" y="434">ERA</text><text x="181" y="434">ERA</text>
+  </g>
+  <use href="#arrow" y="334"/>
+  <text x="400" y="434">empty net</text>
+</svg>

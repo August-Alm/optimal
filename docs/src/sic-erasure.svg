@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 324" font-family="sans-serif" font-size="18" text-anchor="middle" fill="#192f38">
+  <title>Propagation of erasure through constructors and duplicators</title>
+  <defs>
+    <g id="eraser">
+      <rect x="-34" width="68" height="32" rx="16" fill="#983c2e"/>
+      <circle r="5" fill="#983c2e"/>
+      <text y="22" fill="white" font-weight="bold">ERA</text>
+    </g>
+    <g id="rule">
+      <text x="88" y="24">a1</text><text x="152" y="24">a2</text>
+      <text x="344" y="24">a1</text><text x="456" y="24">a2</text>
+      <g stroke="#192f38" stroke-width="2.5" fill="none">
+        <path d="M88 30V42 M152 30V42 M120 74V114 M344 30V78 M456 30V78"/>
+        <path d="M232 94H288 M276 82L288 94 276 106" stroke="#516772" stroke-width="3"/>
+      </g>
+      <use href="#eraser" x="120" y="114"/>
+      <use href="#eraser" x="344" y="78"/><use href="#eraser" x="456" y="78"/>
+    </g>
+  </defs>
+  <rect width="520" height="324" rx="6" fill="#f7f9fa"/>
+  <path d="M20 162H500" stroke="#cad6da"/>
+  <use href="#rule"/><use href="#rule" y="162"/>
+  <g fill="#006c63">
+    <rect x="74" y="42" width="92" height="32" rx="5"/><circle cx="120" cy="74" r="5"/>
+  </g>
+  <g fill="#315a9b">
+    <rect x="74" y="204" width="92" height="32" rx="5"/><circle cx="120" cy="236" r="5"/>
+  </g>
+  <g fill="white" font-weight="bold">
+    <text x="120" y="64">CON</text><text x="120" y="226">DUP<tspan dy="4" font-size="15">i</tspan></text>
+  </g>
+</svg>

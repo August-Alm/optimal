@@ -3,6 +3,10 @@
 OptML (pronounced "optimal") is an experimental functional programming
 language based on optimal reduction. The compiler command remains `optimal`.
 
+[The OptML Book](docs/src/index.md) starts with sharing and length indices.
+See [building and publishing the book](docs/README.md) for the searchable
+site and automatically generated standard library reference.
+
 Install the build dependencies with `opam install . --deps-only`.
 The library codec uses `yojson` and `ppx_deriving_yojson`. The
 frontend uses Menhir and Sedlex.

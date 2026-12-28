@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 496" font-family="sans-serif" font-size="18" text-anchor="middle" fill="#192f38">
+  <title>Commutation of a constructor and a fan, and of two differently labelled fans</title>
+  <defs>
+    <g id="con">
+      <rect width="80" height="32" rx="5"/>
+      <text x="40" y="22" fill="white" font-weight="bold">CON</text>
+    </g>
+    <g id="other">
+      <rect width="80" height="32" rx="5"/>
+      <text x="40" y="22" fill="white" font-weight="bold">DUP<tspan dy="4" font-size="15">j</tspan></text>
+    </g>
+    <g id="dup">
+      <rect width="80" height="32" rx="5" fill="#315a9b"/>
+      <text x="40" y="22" fill="white" font-weight="bold">DUP<tspan dy="4" font-size="15">i</tspan></text>
+    </g>
+  </defs>
+  <rect width="520" height="496" rx="6" fill="#f7f9fa"/>
+  <path d="M20 248H500" stroke="#cad6da"/>
+  <g id="wiring">
+  <text x="88" y="24">a1</text><text x="152" y="24">a2</text>
+  <text x="88" y="236">b1</text><text x="152" y="236">b2</text>
+  <text x="334" y="24">a1</text><text x="466" y="24">a2</text>
+  <text x="334" y="236">b1</text><text x="466" y="236">b2</text>
+  <g stroke="#192f38" stroke-width="2.5" fill="none">
+    <path d="M88 30V54 M152 30V54 M120 86V162 M88 194V218 M152 194V218"/>
+    <path d="M220 124H276 M264 112L276 124 264 136" stroke="#516772" stroke-width="3"/>
+    <path d="M334 30V54 M466 30V54 M334 194V218 M466 194V218"/>
+    <path d="M310 86V162 M490 86V162 M358 86L442 162"/>
+    <path d="M442 86L358 162" stroke="#f7f9fa" stroke-width="11"/>
+    <path d="M442 86L358 162"/>
+  </g>
+  <use href="#dup" x="80" y="162"/>
+  <use href="#dup" x="294" y="54"/><use href="#dup" x="426" y="54"/>
+  <g fill="#315a9b">
+    <circle cx="120" cy="162" r="5"/><circle cx="334" cy="54" r="5"/><circle cx="466" cy="54" r="5"/>
+  </g>
+  </g>
+  <use href="#wiring" y="248"/>
+  <g fill="#006c63">
+    <use href="#con" x="80" y="54"/>
+    <use href="#con" x="294" y="162"/><use href="#con" x="426" y="162"/>
+    <g id="ports">
+      <circle cx="120" cy="86" r="5"/><circle cx="334" cy="194" r="5"/><circle cx="466" cy="194" r="5"/>
+    </g>
+  </g>
+  <g transform="translate(0 248)" fill="#864578">
+    <use href="#other" x="80" y="54"/>
+    <use href="#other" x="294" y="162"/><use href="#other" x="426" y="162"/>
+    <use href="#ports"/>
+    <text x="248" y="100">i &#x2260; j</text>
+  </g>
+</svg>

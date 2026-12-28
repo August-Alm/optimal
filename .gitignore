@@ -1,6 +1,12 @@
 # Dune build directory
 _build/
 
+# Generated book and standard library reference
+/docs/book/
+/docs/src/SUMMARY.md
+/docs/src/reference/
+/docs/src/mermaid.min.js*
+
 # What the editor extension is installed with
 node_modules/
 

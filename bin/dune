@@ -11,8 +11,18 @@
  (modules main native embedded)
  (libraries optimal unix))
 
+(library
+ (name editor)
+ (modules editor)
+ (libraries optimal))
+
+(executable
+ (name reference)
+ (modules reference)
+ (libraries optimal editor))
+
 (executable
  (public_name optml-lsp)
  (name lsp)
- (modules lsp language_server editor)
- (libraries optimal unix yojson))
+ (modules lsp language_server)
+ (libraries optimal editor unix yojson))
