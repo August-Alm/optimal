@@ -10,3 +10,9 @@
  (name main)
  (modules main native embedded)
  (libraries optimal unix))
+
+(executable
+ (public_name optml-lsp)
+ (name lsp)
+ (modules lsp language_server)
+ (libraries optimal unix yojson))

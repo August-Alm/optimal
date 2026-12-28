@@ -1,0 +1,6 @@
+package.js
+test.js
+protocol.test.js
+**/*.d.ts
+**/*.js.map
+**/*.vsix

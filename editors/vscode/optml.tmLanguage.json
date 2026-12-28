@@ -1,0 +1,19 @@
+{
+  "scopeName": "source.optml",
+  "patterns": [
+    { "name": "comment.line.double-slash.optml", "match": "//.*$" },
+    { "name": "string.quoted.double.optml", "begin": "\"", "end": "\"", "patterns": [
+      { "name": "constant.character.escape.optml", "match": "\\\\." }
+    ] },
+    { "name": "storage.modifier.optml", "match": "@total\\b" },
+    { "match": "\\b(def|and|val|external)\\s+([a-z_][\\w]*)", "captures": {
+      "1": { "name": "storage.type.function.optml" }, "2": { "name": "entity.name.function.optml" }
+    } },
+    { "name": "keyword.control.optml", "match": "\\b(?:if|then|else|fun|do|let|match|return|with|type|module|import|open|signature|sig|struct|end|functor)\\b!?" },
+    { "name": "constant.language.optml", "match": "\\b(?:true|false)\\b" },
+    { "name": "constant.numeric.optml", "match": "\\b[0-9]+(?:\\.[0-9]*)?(?:[eE][+-]?[0-9]+)?" },
+    { "name": "support.type.optml", "match": "'[a-z_][\\w]*|\\b(?:int|float|string|bool|unit)\\b" },
+    { "name": "entity.name.type.optml", "match": "\\b[A-Z][\\w]*" },
+    { "name": "keyword.operator.optml", "match": "=>|->|[=+*/<>!%|-]+" }
+  ]
+}

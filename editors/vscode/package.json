@@ -1,0 +1,34 @@
+{
+  "name": "optml",
+  "displayName": "OptML",
+  "description": "OptML syntax highlighting and compiler diagnostics for programs, libraries and signatures.",
+  "version": "0.1.0",
+  "publisher": "optml",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "capabilities": { "untrustedWorkspaces": { "supported": false } },
+  "contributes": {
+    "languages": [{
+      "id": "optml", "aliases": ["OptML", "optml"], "extensions": [".opt", ".opti"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{ "language": "optml", "scopeName": "source.optml", "path": "./optml.tmLanguage.json" }],
+    "commands": [{ "command": "optml.restart", "title": "OptML: Restart Language Server" }],
+    "configuration": {
+      "title": "OptML",
+      "properties": {
+        "optml.serverPath": {
+          "type": "string", "default": "", "scope": "machine",
+          "description": "Path to optml-lsp. Leave empty to use the bundled server."
+        },
+        "optml.libraryPaths": {
+          "type": "array", "items": { "type": "string" }, "default": [],
+          "description": "Directories containing compiled .olib files, relative to the workspace or absolute."
+        }
+      }
+    }
+  },
+  "scripts": { "package": "node package.js", "test": "node protocol.test.js" },
+  "dependencies": { "vscode-languageclient": "9.0.1" }
+}

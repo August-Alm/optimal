@@ -1,11 +1,44 @@
-# Optimal
+# OptML
 
-This is an experimental compiler for a functional programming language,
-based on optimal reduction.
+OptML (pronounced "optimal") is an experimental functional programming
+language based on optimal reduction. The compiler command remains `optimal`.
 
 Install the build dependencies with `opam install . --deps-only`.
 The library codec uses `yojson` and `ppx_deriving_yojson`. The
 frontend uses Menhir and Sedlex.
+
+## VS Code
+
+With Node.js 22 or later, npm, and the compiler dependencies installed, run
+from the repository root:
+
+```bash
+npm --prefix editors/vscode ci
+opam exec -- npm --prefix editors/vscode run package
+code --install-extension editors/vscode/optml.vsix --force
+```
+
+Reload the VS Code window and open a `.opt` or `.opti` file in a trusted
+workspace. The extension includes syntax highlighting, the native language
+server and the standard library for the platform it was built on. Repackage
+and reinstall after compiler changes, or set `optml.serverPath` to the
+absolute path of `_build/default/bin/lsp.exe` for development.
+
+The server checks unsaved changes and shows parser, type, signature and rank
+errors in Problems. A `.opt` file with a matching `.opti` is a library;
+otherwise it is a program requiring `main`. An unpaired `.opti` is parsed
+only. Both buffers of a pair can be edited at once. Imports use compiled
+`.olib` files, so rebuild dependencies before saving the importing file.
+Search order is `optml.libraryPaths` (absolute or workspace-relative),
+`_build/default/stdlib/compiled` in the workspace, the importing file's
+directory, then the bundled standard library. Run **OptML: Restart Language
+Server** after changing settings.
+
+Other editors can launch `opam exec -- dune exec optml-lsp` over stdio
+with full-document synchronization. Use `initializationOptions.libraryPaths`
+for search directories or pass `-I DIR` to the server for fallback directories.
+Run `opam exec -- dune build bin/lsp.exe @stdlib` and then
+`npm --prefix editors/vscode test` to test the protocol.
 
 ## Usage
 
