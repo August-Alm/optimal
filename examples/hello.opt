@@ -1,7 +1,7 @@
 import Io
 
-def main: Io.t<unit> = do Io {
-  let! bytes = Io.read
-  let! _ = Io.write bytes
-  return ()
-}
+def main: Io.t<unit> =
+  do Io
+    let! bytes = Io.read
+    let! _ = Io.write bytes
+    return ()

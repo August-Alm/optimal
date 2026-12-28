@@ -21,7 +21,7 @@
  (name optimal)
  (synopsis "A short synopsis")
  (description "A longer description")
- (depends ocaml menhir sedlex yojson ppx_deriving_yojson)
+ (depends ocaml menhir menhirLib sedlex yojson ppx_deriving_yojson)
  (tags
   ("add topics" "to describe" your project)))
 

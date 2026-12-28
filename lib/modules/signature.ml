@@ -36,7 +36,10 @@ let rec resolve scope prefix = function
           { current with signatures = bind key view current.signatures }
         | Value (key, parameters, annotation) ->
             Desugar.distinct "parameter" parameters;
-            let value = { symbol = join prefix key; parameters; ty = Names.ty env annotation } in
+          let symbol = join prefix key in
+            Source.qualify key symbol;
+          let ty = Source.protect ?span:(Source.declaration symbol) ~definition:key (fun () -> Names.ty env annotation) in
+          let value = { symbol; parameters; ty } in
             { current with values = bind key value current.values }
         | Submodule (key, spec) ->
             let child = resolve env (join prefix key) spec in
@@ -83,10 +86,18 @@ let rec matching expected actual =
   in
   let rec check spec impl =
     List.iter (fun (key, entry) ->
-      let item = find "required value" key impl.values in
+      let span = Source.declaration entry.symbol in
+      let item = Source.protect ?span ~definition:key (fun () -> find "required value" key impl.values) in
       if List.length entry.parameters <> List.length item.parameters ||
-         normalize entry.parameters (map_ty (lookup types) entry.ty) <> normalize item.parameters item.ty then
-        Desugar.fail "signature mismatch for %s" key;
+         normalize entry.parameters (map_ty (lookup types) entry.ty) <> normalize item.parameters item.ty then begin
+        if Source.active () then
+          let labels = List.map (fun location -> location, "implemented here")
+            (Option.to_list (Source.declaration item.symbol)) in
+          Information.fail ~code:"E0302" ?span ~definition:key ~labels
+            (Printf.sprintf "signature mismatch for %s: expected `%s`, found `%s`" key
+              (Core.show_type entry.ty) (Core.show_type item.ty))
+        else Desugar.fail "signature mismatch for %s" key
+      end;
       Hashtbl.replace values entry.symbol item.symbol) spec.values;
     List.iter (fun (key, entry) ->
       let item = find "required type" key impl.types in

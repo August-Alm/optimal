@@ -84,7 +84,10 @@ let solve env key ty =
   env.solutions := (key, ty) :: List.map (fun (name, value) -> name, replace value) !(env.solutions)
 
 let rec equal env left right =
-  let mismatch () = fail "dependent type mismatch" in
+  let mismatch () =
+    if Source.active () then Information.fail ~code:"E0301"
+      (Printf.sprintf "expected `%s`, found `%s`" (show_type (resolve env left)) (show_type (resolve env right)))
+    else fail "dependent type mismatch" in
   let same = equal env in
   let args xs ys =
     if List.length xs <> List.length ys then mismatch (); List.iter2 same xs ys
@@ -99,7 +102,7 @@ let rec equal env left right =
   | Indexed (name, xs, indices), Indexed (other, ys, values) when name = other ->
       args xs ys;
       (try List.iter2 (unify ~refine:false env) indices values
-      with Clash -> fail "index mismatch in %s" name)
+      with Clash -> if Source.active () then mismatch () else fail "index mismatch in %s" name)
   | Arr (dom, cod), Arr (domain, result) -> same dom domain; same cod result
   | Pi (mode, key, dom, cod), Pi (other, name, domain, result) when mode = other ->
       same dom domain;

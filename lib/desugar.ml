@@ -7,7 +7,7 @@ type program = Program.t = {
   result : Types.ty;
 }
 
-exception Error of string
+exception Error = Source.Resolution
 
 let fail format =
   Printf.ksprintf (fun message -> raise (Error message)) format

@@ -50,7 +50,8 @@ library:
   | items=list(item) EOF { items }
 
 program:
-  | DEF MAIN pair=function_body EOF { let result, main = pair in { items = []; result; main } }
+  | DEF MAIN pair=function_body EOF { Source.remember "main" $startpos($2) $endpos($2);
+      let result, main = pair in { items = []; result; main } }
   | first=item rest=program { { rest with items = first :: rest.items } }
 
 item:
@@ -71,9 +72,12 @@ module_path:
 module_expr:
   | value=module_app { value }
   | STRUCT items=module_block(item) END { Structure items }
-  | FUNCTOR LPAREN name=TAG COLON spec=signature RPAREN FAT_ARROW body=module_expr
-    { Functor (name, spec, body) }
+  | FUNCTOR params=nonempty_list(module_parameter) FAT_ARROW body=module_expr
+    { List.fold_right (fun (name, spec) rest -> Functor (name, spec, rest)) params body }
   | INDENT value=module_expr DEDENT { value }
+
+module_parameter:
+  | LPAREN name=TAG COLON spec=signature RPAREN { name, spec }
 
 module_app:
   | name=module_path { Path name }
@@ -86,11 +90,12 @@ module_block(entry):
 signature:
   | name=module_path { Named name }
   | SIG specs=module_block(specification) END { Sig specs }
-  | FUNCTOR LPAREN name=TAG COLON input=signature RPAREN ARROW output=signature
-    { Arrow (name, input, output) }
+  | FUNCTOR params=nonempty_list(module_parameter) ARROW output=signature
+    { List.fold_right (fun (name, input) rest -> Arrow (name, input, rest)) params output }
 
 specification:
-  | VAL name=value_name params=angles(PARAM) COLON value=ty { Value (name, params, value) }
+  | VAL name=value_name params=angles(PARAM) COLON value=ty
+    { Value (Source.identifier name $startpos(name) $endpos(value), params, value) }
   | TYPE name=NAME params=angles(PARAM) indices=fields(binder) { Abstract (name, params, indices) }
   | decl=declaration { Manifest decl }
   | MODULE name=TAG COLON spec=signature { Submodule (name, spec) }
@@ -104,10 +109,12 @@ identifier:
 
 group:
   | DEF name=value_name params=angles(PARAM) pair=function_body others=list(member)
-    { let signature, body = pair in { params; members = { name; signature; body } :: others } }
+    { let name = Source.identifier name $startpos(name) $endpos(name) in
+      let signature, body = pair in { params; members = { name; signature; body } :: others } }
 
 member:
-  | AND name=value_name pair=function_body { let signature, body = pair in { name; signature; body } }
+  | AND name=value_name pair=function_body { let name = Source.identifier name $startpos(name) $endpos(name) in
+      let signature, body = pair in { name; signature; body } }
 
 function_body:
   | parameters=list(parameter) COLON result=ty EQUAL value=body
@@ -118,6 +125,10 @@ parameter:
   | LPAREN pat=pattern COLON domain=ty RPAREN
     { let name, wrap = Pattern.single pat in Relevant, (name, domain), wrap }
   | LBRACE pair=binder RBRACE { Erased, pair, Fun.id }
+
+lambda_parameter:
+  | param=parameter { lambdas [param] }
+  | name=NAME { fun body -> Lambda ((if name = "_" then "$unused" else name), body) }
 
 pattern:
   | name=NAME { Pattern.variable name }
@@ -176,7 +187,8 @@ product_ty:
 atomic_ty:
   | param=PARAM { Param param }
   | name=identifier args=angles(ty) indices=fields(index_term)
-    { if indices = [] then Data (name, args) else Indexed (name, args, indices) }
+    { let name = Source.identifier name $startpos(name) $endpos(name) in
+      if indices = [] then Data (name, args) else Indexed (name, args, indices) }
   | LPAREN inner=ty RPAREN { inner }
 
 index_term:
@@ -195,9 +207,12 @@ body:
   | INDENT value=expr DEDENT { value }
 
 expr:
+  | value=expression { Source.mark $startpos $endpos value }
+
+expression:
   | IF condition=expr THEN yes=body ELSE no=body { If (condition, yes, no) }
-  | FUN param=parameter FAT_ARROW value=body { lambdas [param] value }
-  | FUN name=NAME FAT_ARROW value=body { Lambda ((if name = "_" then "$unused" else name), value) }
+  | FUN params=nonempty_list(lambda_parameter) FAT_ARROW value=body
+    { List.fold_right (fun bind rest -> bind rest) params value }
   | LET pat=pattern parameters=list(parameter) ann=option(preceded(COLON, ty)) EQUAL value=body NEWLINE rest=expr
     { let name, wrap = Pattern.single pat in
       Bind (name, Option.map (function_type parameters) ann, lambdas parameters value, wrap rest) }
@@ -216,15 +231,15 @@ comparison:
 
 sum:
   | value=product { value }
-  | left=sum PLUS right=product { Binary (Add, left, right) }
-  | left=sum CONCAT right=product { Binary (Native "CAT", left, right) }
-  | left=sum MINUS right=product { Binary (Sub, left, right) }
+  | left=sum PLUS right=product { Source.mark $startpos $endpos (Binary (Add, left, right)) }
+  | left=sum CONCAT right=product { Source.mark $startpos $endpos (Binary (Native "CAT", left, right)) }
+  | left=sum MINUS right=product { Source.mark $startpos $endpos (Binary (Sub, left, right)) }
 
 product:
   | value=unary { value }
-  | left=product STAR right=unary { Binary (Mul, left, right) }
-  | left=product SLASH right=unary { Binary (Div, left, right) }
-  | left=product PERCENT right=unary { Binary (Rem, left, right) }
+  | left=product STAR right=unary { Source.mark $startpos $endpos (Binary (Mul, left, right)) }
+  | left=product SLASH right=unary { Source.mark $startpos $endpos (Binary (Div, left, right)) }
+  | left=product PERCENT right=unary { Source.mark $startpos $endpos (Binary (Rem, left, right)) }
 
 unary:
   | value=application { value }
@@ -279,18 +294,21 @@ tag:
 
 application:
   | value=atom { value }
-  | fn=application arg=atom { App (fn, arg) }
-  | fn=application LBRACE arg=index_term RBRACE { Inst (fn, arg) }
+  | fn=application arg=atom { Source.mark $startpos $endpos (App (fn, arg)) }
+  | fn=application LBRACE arg=index_term RBRACE { Source.mark $startpos $endpos (Inst (fn, arg)) }
 
 atom:
-  | DO owner=module_path LBRACE body=do_body RBRACE { Do (owner, body owner) }
+  | value=atomic { Source.mark $startpos $endpos value }
+
+atomic:
+  | DO owner=module_path INDENT body=do_step DEDENT { Do (owner, body owner) }
   | RECORD_OPEN fields=record_fields(assignment) RBRACE { Record (None, fields) }
   | value=atom DOT label=NAME { Project (None, value, label) }
   | bytes=STRING { Literal (String bytes) }
-  | LPAREN RPAREN { Literal Unit }
+  | LPAREN RPAREN { Literal (Sys.opaque_identity Primitive.Unit) }
   | number=NUMBER { Literal (Int number) }
-  | TRUE { Literal (Bool true) }
-  | FALSE { Literal (Bool false) }
+  | TRUE { Literal (Sys.opaque_identity (Primitive.Bool true)) }
+  | FALSE { Literal (Sys.opaque_identity (Primitive.Bool false)) }
   | name=identifier args=angles(ty) { Name (name, args) }
   | tag=tag args=angles(ty) indices=constructor_indices { Con (tag, args, indices, []) }
   | LPAREN value=expr RPAREN { value }

@@ -72,6 +72,9 @@ let expression initial (globals : globals) recursive value expected =
     let key = fresh env "?type" in
     holes := (key, origin) :: !holes;
     Param key in
+  let type_arguments env origin params = function
+    | [] -> List.map (fun _ -> unknown env origin) params
+    | args -> List.map (annotation env) args in
   let scoped outer env keys result =
     List.iter (fun (key, origin) ->
       let ty = head env (Param key) in
@@ -79,11 +82,12 @@ let expression initial (globals : globals) recursive value expected =
         fail "local index escapes through inferred type of %s" origin) outer;
     resolve env result in
   let rec infer ?expected env (expr : expr) : checked_expr * ty =
+    Source.expression expr (fun () ->
     let expected = Option.map (head env) expected in
     let goal = match expected with Some (Param key) when flexible key -> None | _ -> expected in
     let value, actual = elaborate goal env expr in
     Option.iter (fun ty -> equal env ty actual) expected;
-    value, head env (Option.value expected ~default:actual)
+    value, head env (Option.value expected ~default:actual))
   and elaborate expected env expr =
     let visit = infer env and ann = annotation env in
     match expr with
@@ -102,8 +106,7 @@ let expression initial (globals : globals) recursive value expected =
               | Some ty -> if args <> [] then fail "recursive type application"; [], ty
               | None ->
                   let params, ty = find "value" name globals in
-                  let args = if args = [] then List.map (fun _ -> unknown env name) params
-                    else List.map ann args in
+                  let args = type_arguments env name params args in
                   args, instance env params args ty in
         Name (name, args), ty
       | Binary ((Primitive.Eq | Ne) as op, left, right) ->
@@ -252,7 +255,10 @@ let expression initial (globals : globals) recursive value expected =
         let decl = declaration env owner tag in
         let signature = find "constructor" tag decl.constructors in
         let locals, domains, result = constructor_parts signature in
-        let args' = List.map ann args in
+        let args = match args, expected with
+          | [], Some (Data (family, types) | Indexed (family, types, _))
+            when family = decl.family -> types
+          | _ -> type_arguments env tag decl.params args in
         let abstract = indices = [] && locals <> [] && fields = [] &&
           (match expected with None | Some (Pi (Erased, _, _, _)) -> true | _ -> false) in
         let pending = ref [] in
@@ -260,7 +266,7 @@ let expression initial (globals : globals) recursive value expected =
           else if indices = [] then List.map (fun (name, _) ->
           let key = fresh env "?" in pending := key :: !pending; name, Variable key) locals
           else zip tag locals indices |> List.map (fun ((name, sort), value) -> name, term env sort value) in
-        let inst = instantiate env decl args' bindings in
+        let inst = instantiate env decl args bindings in
         let supplied, missing = List.take (List.length fields) domains, List.drop (List.length fields) domains in
         let fields = zip tag supplied fields |> List.map (fun (ty, field) ->
           fst (infer ~expected:(inst ty) env field)) in
@@ -356,9 +362,11 @@ let expression initial (globals : globals) recursive value expected =
 
 let group env globals (source : group) =
   let env = { env with params = source.params } in
-  let recursive = List.map (fun member -> member.name, annotation env member.signature) source.members in
+  let recursive = List.map (fun member -> member.name,
+    Source.definition member.name (fun () -> annotation env member.signature)) source.members in
   let members = List.map (fun member ->
-    { member with body = expression (fork env) globals recursive member.body member.signature }) source.members in
+    Source.definition member.name (fun () ->
+      { member with body = expression (fork env) globals recursive member.body member.signature })) source.members in
   { source with members }
 
 let program declarations groups main result =

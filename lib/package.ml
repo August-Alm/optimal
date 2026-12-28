@@ -1,6 +1,6 @@
 open Artifact
 
-let build ?main ?loops name available items =
+let build ?main ?loops ?report name available items =
   let plan, scope, interface = Elaborate.run available.Imports.libraries name items in
   let imports = Imports.select available plan.imports in
   let declarations = List.rev plan.declarations in
@@ -61,16 +61,20 @@ let build ?main ?loops name available items =
         let source = Checking.group core !globals source in
         let parameters = source.params in
         let names, schemes = List.split !entries in
-        let _, resolved, _, _ = Desugar.resolve names all [source] in
-        let linked state index args = (List.nth schemes index) state args in
-        let group, scheme = Analyze.group decls linked (List.hd resolved) in
+        let group, scheme = Source.group source (fun () ->
+          let _, resolved, _, _ = Desugar.resolve names all [source] in
+          let linked state index args = (List.nth schemes index) state args in
+          Analyze.group decls linked (List.hd resolved)) in
         let target owner index = Template.Export (match owner with
           | None -> (List.nth source.members index).name
           | Some offset -> List.nth (fst (List.nth names offset)) index) in
         let bodies = match loops with
           | Some table ->
               let exports = List.map (fun (member : Core.ty Core.member) -> member.name) source.members in
-              Scalar.specialize table scalars exports names group
+              let report = Option.map (fun emit index reason ->
+                let member = List.nth source.members index in
+                emit (Core.display_name member.name) member.signature reason) report in
+              Scalar.specialize ?report table scalars exports names group
           | None -> List.map (fun (member : Terms.definition) -> member.body) group.members in
         let member (source : Core.ty Core.member) ((definition : Terms.definition), body) =
           { name = source.name; dependent = parameters, source.signature; signature = definition.signature;

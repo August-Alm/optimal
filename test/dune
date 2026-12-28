@@ -17,7 +17,9 @@
  (action
   (progn
 	(run %{exe:../bin/main.exe} native.opt graph.sine)
-	(run %{exe:../bin/main.exe} --native native.opt "native test")
+	(with-stderr-to native.report
+	 (run %{exe:../bin/main.exe} --native --report native.opt "native test"))
+	(run perl -e "local $/; die unless <> =~ /Native:.*fib\\s+int -> int.*Graph:.*main\\s+entry point/s" native.report)
 	(with-stdout-to graph.result
 	(run perl -e "alarm 5; exec {$ARGV[0]} @ARGV or die $!" ./sine-runner graph.sine))
 	(with-stdout-to native.result

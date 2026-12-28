@@ -1,17 +1,19 @@
 open Optimal
 
-let usage = "optimal [--native | --library NAME] [-l LIBRARY]... SOURCE [OUTPUT]"
+let usage = "optimal [--native [--report] | --library NAME] [-l LIBRARY]... SOURCE [OUTPUT]"
 
 let arguments () =
 	let name = ref None and libraries = ref [] and files = ref [] in
 	let stage = ref Fold.Full in
 	let native = ref false in
+	let report = ref false in
 	let library value =
 		if Option.is_some !name then raise (Arg.Bad "multiple library names");
 		name := Some value
 	in
 	Arg.parse [
 		"--native", Arg.Set native, "Build a standalone executable with native scalar functions";
+		"--report", Arg.Set report, "Show native signatures and graph fallback reasons (requires --native)";
 		"--fold", Arg.Symbol (["off"; "local"; "inline"; "fans"; "unfold"; "full"], (function
 			| "off" -> stage := Fold.Off | "local" -> stage := Fold.Local
 			| "fans" -> stage := Fold.Fans | "unfold" -> stage := Fold.Unfold
@@ -32,7 +34,25 @@ let arguments () =
 		| name -> name
 	in
 	if !native && Option.is_some name then (prerr_endline "--native cannot build a library"; exit 2);
-	name, List.rev !libraries, source, output, !stage, !native
+	if !report && not !native then (prerr_endline "--report requires --native"; exit 2);
+	name, List.rev !libraries, source, output, !stage, !native, !report
+
+let print_report rows =
+	let rec io_result = function
+		| Core.Arr (_, result) | Pi (_, _, _, result) -> io_result result
+		| Data ("Io.t", _) -> true
+		| _ -> false in
+	let section title select =
+		Printf.eprintf "%s:\n" title;
+		List.iter (fun (name, ty, reason) ->
+			if select reason then
+				let detail = match reason, ty with
+				| None, _ -> Core.show_type ty
+				| Some _, _ when io_result ty -> "IO"
+				| Some reason, _ -> reason in
+				Printf.eprintf "  %-20s %s\n" name detail) rows in
+	section "Native" Option.is_none;
+	section "Graph" Option.is_some
 
 let imports source files items =
 	let loaded = ref (List.map (fun file -> file, Artifact.load file) files) in
@@ -61,34 +81,41 @@ let imports source files items =
 	Imports.create (List.map snd !loaded)
 
 let () =
-	let name, libraries, source, output, stage, native = arguments () in
-	let current = ref source in
-	try
-		let text = In_channel.with_open_bin source In_channel.input_all in
+	let name, libraries, source, output, stage, native, show_report = arguments () in
+	let files = Hashtbl.create 2 in
+	let read file =
+		let text = In_channel.with_open_bin file In_channel.input_all in
+		Hashtbl.replace files file text;
+		text in
+	let show reports =
+		prerr_endline (Information.render_all ~source:(Hashtbl.find_opt files) reports);
+		exit 1 in
+	let compile () =
+		let text = read source in
 		match name with
 		| Some name ->
 			let items = Lang.library text in
 			let file = Filename.remove_extension source ^ ".opti" in
 			if not (Sys.file_exists file) then Desugar.fail "missing required library signature: %s" file;
-			current := file;
-			let signature = Lang.signature (In_channel.with_open_bin file In_channel.input_all) in
+				let signature = Source.in_file file (fun () -> Lang.signature (read file)) in
 			Artifact.save output (Package.library ~name ~signature_file:file ~signature (imports source libraries items) items)
 		| None ->
 			let program = Lang.parse text in
 			let imports = imports source libraries program.items in
 			if native then begin
 				let loops = Hashtbl.create 8 in
-				let image = Compile.client ~stage ~loops imports program in
-				Native.build source output loops image
+				let rows = ref [] in
+				let report = if show_report then Some (fun name ty reason ->
+					rows := (name, ty, reason) :: !rows) else None in
+				let image = Compile.client ~stage ~loops ?report imports program in
+				Native.build source output loops image;
+				if show_report then print_report (List.rev !rows)
 			end else Sine.save output (Compile.client ~stage imports program)
+	in
+	try match Source.check source compile with
+	| Ok () -> ()
+	| Error reports -> show reports
 	with
 	| Unix.Unix_error (error, operation, path) ->
-			Printf.eprintf "%s %s: %s\n" operation path (Unix.error_message error);
-			exit 1
-	| Lang.Error (position, message) ->
-			Printf.eprintf "%s:%d:%d: %s\n" !current position.pos_lnum
-				(position.pos_cnum - position.pos_bol + 1) message;
-			exit 1
-	| Desugar.Error message | Types.Error message | Sys_error message ->
-			prerr_endline message;
-			exit 1
+			show [Information.make ~code:"E0121" (Printf.sprintf "%s %s: %s" operation path (Unix.error_message error))]
+	| Sys_error message -> show [Information.make ~code:"E0121" message]

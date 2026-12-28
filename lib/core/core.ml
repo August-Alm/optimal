@@ -26,6 +26,28 @@ let primitive = function
 
 let scalar = function Operators.String -> String | Int | Ignored -> Int
 
+let display_name name =
+  if String.starts_with ~prefix:"$client." name then String.sub name 8 (String.length name - 8)
+  else name
+
+let rec show_type = function
+  | Int -> "int" | Bool -> "bool" | Unit -> "unit" | String -> "string"
+  | Param name -> if String.starts_with ~prefix:"?" name then "_" else name
+  | Arr (domain, result) ->
+      let text = show_type domain in
+      (match domain with Arr _ | Pi _ -> "(" ^ text ^ ")" | _ -> text) ^ " -> " ^ show_type result
+  | Product fields -> "(" ^ String.concat " * " (List.map show_type fields) ^ ")"
+  | Data (name, []) -> display_name name
+  | Data (name, args) -> display_name name ^ "<" ^ String.concat ", " (List.map show_type args) ^ ">"
+  | Indexed (name, args, indices) ->
+      let rec index = function
+        | Variable key -> key
+        | Constructor (tag, fields) -> String.concat " " (display_name tag :: List.map index fields) in
+      show_type (Data (name, args)) ^ String.concat "" (List.map (fun key -> "{" ^ index key ^ "}") indices)
+  | Pi (mode, name, domain, result) ->
+      let left, right = match mode with Erased -> "{", "}" | Relevant -> "(", ")" in
+      left ^ name ^ ": " ^ show_type domain ^ right ^ " -> " ^ show_type result
+
 type tag = string option * string
 type binder = string * ty [@@deriving yojson]
 type data_decl = {

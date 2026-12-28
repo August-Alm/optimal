@@ -7,7 +7,15 @@ let family scope name =
 
 let type_name scope name =
   if Option.is_some (primitive name) && not (List.mem_assoc name scope.types) then name
-  else (family scope name).declaration.family
+  else Source.protect ?span:(Source.identifier_span name) (fun () ->
+    let context, key = owner scope name in
+    match List.assoc_opt key context.types with
+    | Some entry -> entry.declaration.family
+    | None when Source.active () ->
+        let builtins = if name = key then ["int"; "bool"; "unit"; "string"] else [] in
+        Information.fail ~code:"E0202" ?help:(Information.did_you_mean key (builtins @ List.map fst context.types))
+          ("unknown type " ^ name)
+    | None -> Desugar.fail "unknown type %s" key)
 
 let ty scope = map_ty (type_name scope)
 
@@ -48,6 +56,8 @@ let expression scope =
     List.concat_map (fun (_, nested) -> records nested) scope.modules in
   let visible = lazy (Some (records scope)) in
   let rec visit locals expr =
+    Source.expression expr (fun () -> Source.transfer expr (resolve locals expr))
+  and resolve locals expr =
     let emit = visit locals in
     match expr with
     | Literal _ | Impossible -> expr
@@ -63,7 +73,12 @@ let expression scope =
     | Inst (fn, arg) -> Inst (emit fn, arg)
     | Name (name, args) ->
         let symbol = if List.mem name locals then name else
-          let context, short = owner scope name in (find "value" short context.values).symbol in
+          let context, short = owner scope name in
+          if Source.active () && not (List.mem_assoc short context.values) then begin
+            let candidates = (if name = short then locals else []) @ List.map fst context.values in
+            Information.fail ~code:"E0201" ?help:(Information.did_you_mean short candidates) ("unknown value " ^ name)
+          end;
+          (find "value" short context.values).symbol in
         Name (symbol, List.map annotation args)
     | App (fn, arg) -> App (emit fn, emit arg)
     | Record (_, fields) ->

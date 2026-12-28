@@ -27,12 +27,54 @@ The compiler emits direct sharing graphs. Set `SINE_PROFILE=1`
 to see definition expansions and fan commutations grouped by compilation site.
 Run `opam exec -- dune runtest` for the compiler and native readback tests.
 
+## Compiler information
+
+The CLI prints errors on stderr with a stable code, definition and source
+excerpt when available. For example, `def main: int = 1 + true` produces:
+
+```text
+error[E0301]: expected `int`, found `bool`
+ --> example.opt:1:21, in main
+	|
+1 | def main: int = 1 + true
+	|                     ^^^^
+```
+
+`E01xx` covers input and syntax, `E02xx` name resolution, `E03xx` type and
+signature checking, and `E04xx` rank and layout constraints. A rank cycle
+is reported at the definition or recursive group whose constraints failed.
+Signature mismatches can show both the `.opti` and `.opt` declarations.
+
+Library clients can opt into the same information by putting parsing and
+compilation in a single `Source.check` scope:
+
+```ocaml
+open Optimal
+
+let compile file text imports =
+	Source.check file (fun () -> Compile.client imports (Lang.parse text))
+```
+
+The result is `Ok image` or `Error reports`. Each `Information.t` includes
+the code, message, blame, optional span and definition, secondary labels,
+notes and optional help. Positions count characters from one; the end is
+exclusive. Use `Information.render_all ~source reports` for text or
+`List.map (Information.to_json ~source) reports` for Yojson values, where
+`source` maps a filename to its optional contents. Use `Source.in_file`
+within the scope to parse a second file such as a library signature.
+
 ## Standalone executables
 
 ```sh
-opam exec -- dune exec optimal -- --native examples/map_parallel.opt /tmp/map
+opam exec -- dune exec optimal -- --native --report examples/map_parallel.opt /tmp/map
 /tmp/map -s
 ```
+
+The optional `--report` lists native signatures and explains which definitions
+stay in the graph. It describes the selection before graph folding, not a
+runtime profile. For example, `iterate` and `transform` compile to native
+functions, while `map` stays in the graph because it is polymorphic. `main`
+always enters through SINE. Imported library bodies are not recompiled.
 
 `--native` uses the host `cc` (GNU C11 and pthreads) to link the SINE runtime,
 graph image and generated scalar functions into one executable. Without an output
@@ -152,6 +194,9 @@ module AddTwo = Twice(Inc)
 def main : int = AddTwo.run 40
 ```
 
+`functor (M: S) (N: T) => body` abbreviates `functor (M: S) => functor (N: T) => body`.
+Apply it as `F(A)(B)`. Signatures also accept `functor (M: S) (N: T) -> U`.
+
 `Inc.one` is private. Signatures can specify abstract families (`type t`),
 constructor declarations, polymorphic values and nested modules. Abstract
 families hide constructors. Functors take structures and can return another
@@ -200,11 +245,23 @@ def main: int =
 checker infers a binding from its value. It checks match arms against the
 surrounding type or infers a result from the first reachable arm. Definition
 parameters and results remain annotated, but lambdas can use `fun x => x + 1`.
+`fun x y => t` means `fun x => fun y => t`. Each parameter can have its own
+annotation, as in `fun (x: int) y => x + y` or `fun (x: int) (y: int) => x + y`.
 Calls to polymorphic definitions can omit the entire type argument list:
 `map increase ds` and `map (fun x => x + 1) xs` infer their instantiations
 from the arguments and expected result. Explicit applications such as
 `map<int, int>` remain available. Local bindings are monomorphic; unresolved
 types need an annotation or explicit instantiation.
+
+## Line comments
+
+`//` starts a comment that runs to the end of the line. Blank and comment-only
+lines do not affect indentation. Inside a string, `//` is ordinary text.
+
+```text
+// A single slash still means division.
+def main: int = 84 / 2 // 42
+```
 
 ## Computation blocks
 
@@ -214,15 +271,18 @@ module Id = struct
 	def return<'a> (value: 'a): 'a = value
 end
 
-def main: int = do Id {
-	let! x = Id.return 20
-	let! y: int = Id.return (x + 1)
-	match! Id.return (y, 21) with
-	| (left, right) => return left + right
-}
+def main: int =
+	do Id
+		let! x = Id.return 20
+		let! y: int = Id.return (x + 1)
+		match! Id.return (y, 21) with
+		| (left, right) => return left + right
 ```
 
-`do M { ... }` requires an in-scope module path with `bind` and `return`.
+`do M` requires an in-scope module path with `bind` and `return`. End the
+header with a newline and indent the first step further than the `do` keyword.
+Align subsequent steps with the first one. A dedent ends the block; there are
+no braces.
 `let! x = e` passes `e` and `fun x => rest` to `M.bind`. An annotation on
 `x` applies to the continuation parameter, not to `e`. `match! e with`
 binds the result to a fresh name and matches it. Ordinary `let` and `match`
@@ -243,11 +303,11 @@ action twice performs it twice; merely constructing it does nothing.
 ```text
 import Io
 
-def main: Io.t<unit> = do Io {
-	let! bytes = Io.read
-	let! _ = Io.write bytes
-	return ()
-}
+def main: Io.t<unit> =
+	do Io
+		let! bytes = Io.read
+		let! _ = Io.write bytes
+		return ()
 ```
 
 Build [Result](stdlib/result.opti) before Io. The compiler finds transitive
@@ -277,10 +337,10 @@ file reuses its slot. The standard streams cannot be closed.
 ```text
 import Io
 
-def write_lines (file: Io.handle): Io.t<unit> = do Io {
-	let! _ = Io.write_handle file "First\n"
-	return! Io.write_handle file "Second\n"
-}
+def write_lines (file: Io.handle): Io.t<unit> =
+	do Io
+		let! _ = Io.write_handle file "First\n"
+		return! Io.write_handle file "Second\n"
 
 def main: Io.t<unit> = Io.with_file "output.txt" Io.Write write_lines
 ```
@@ -309,10 +369,10 @@ def recover (err: Io.error): Io.t<string> =
 	| Io.NotFound => Io.return "missing"
 	| _ => Io.fail err
 
-def main: Io.t<unit> = do Io {
-	let! bytes = Io.catch (Io.read_file "input.txt") recover
-	return! Io.put_line bytes
-}
+def main: Io.t<unit> =
+	do Io
+		let! bytes = Io.catch (Io.read_file "input.txt") recover
+		return! Io.put_line bytes
 ```
 
 `Io.finally action cleanup` always runs cleanup after the action returns a
@@ -334,15 +394,18 @@ def first_or_zero (xs: list<int>): int =
 	| Cons x rest => x
 
 def main: int =
-	let prepend = Cons<int> 42
-	first_or_zero (prepend Nil<int>)
+	let prepend = Cons 42
+	first_or_zero (prepend Nil)
 ```
 
 Every tag has a signature, including nullary tags. `A : int -> bool -> example`
 takes two fields (`A 1 true`), while `B : int * bool -> example` takes one
 tuple (`B (1, true)`). Match them as `| A n flag => ...` and
 `| B (n, flag) => ...`. Constructors can be passed as functions or partially
-applied. Constructor type arguments remain explicit.
+applied. The checker infers constructor type arguments from the expected type
+and supplied fields. Here `42` determines the element type of `Cons`, and
+`prepend` expects a `list<int>`, so `Nil` needs no annotation. When neither
+source determines the type, use an explicit argument such as `Nil<int>`.
 
 `int * bool * string` is a flat triple, distinct from `int * (bool * string)`.
 Tuple patterns can nest in constructor fields, `let`, a single tuple match arm,

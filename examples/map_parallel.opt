@@ -3,13 +3,13 @@ type list<'a> =
   | Cons : 'a -> list<'a> -> list<'a>
 
 def range (count: int): list<int> =
-  if count <= 0 then Nil<int>
-  else Cons<int> count (range (count - 1))
+  if count <= 0 then Nil
+  else Cons count (range (count - 1))
 
 def map<'a, 'b> (f: 'a -> 'b) (xs: list<'a>): list<'b> =
   match xs with
-  | Nil => Nil<'b>
-  | Cons x tail => Cons<'b> (f x) (map f tail)
+  | Nil => Nil
+  | Cons x tail => Cons (f x) (map f tail)
 
 def iterate (count: int) (value: int): int =
   if count <= 0 then value

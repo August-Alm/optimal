@@ -59,13 +59,16 @@ let run libraries prefix items =
               Plan.add plan (World (value, operator));
               extend { empty with values = [name, value] }
             | Definition group ->
-              let values = List.map (fun member -> member.name,
-                { symbol = join prefix member.name; parameters = group.params;
-                  ty = Names.ty scope member.signature }) group.members in
+              let values = List.map (fun member ->
+                let symbol = join prefix member.name in
+                Source.qualify member.name symbol;
+                let ty = Source.definition symbol (fun () -> Names.ty scope member.signature) in
+                member.name, { symbol; parameters = group.params; ty }) group.members in
               let view = { empty with values } in
               let env = overlay view scope in
               let members = List.map2 (fun member (_, value) ->
-                { name = value.symbol; signature = value.ty; body = Names.expression env member.body })
+                let body = Source.definition value.symbol (fun () -> Names.expression env member.body) in
+                { name = value.symbol; signature = value.ty; body })
                 group.members values in
               Plan.add plan (Define { group with members });
               extend view

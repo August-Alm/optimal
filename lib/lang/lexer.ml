@@ -46,8 +46,11 @@ let string_literal input =
     | _ -> fail (fst (Sedlexing.lexing_positions input)) "unterminated string literal" in
   read ()
 
+let line_comment = [%sedlex.regexp? "//", Star (Compl ('\r' | '\n'))]
+
 let rec token input = match%sedlex input with
   | Plus (' ' | '\t' | '\r' | '\n') -> token input
+  | line_comment -> token input
   | Plus ('0'..'9') ->
       (match int_of_string_opt (Sedlexing.Utf8.lexeme input) with
        | Some value when value <= 1 lsl 59 -> NUMBER value
@@ -90,7 +93,7 @@ let starts_arguments input =
 
 let starts_record input =
   let found = match%sedlex input with
-    | Star (' ' | '\t' | '\r' | '\n'), name, gap, '=' -> true
+    | Star (' ' | '\t' | '\r' | '\n' | line_comment), name, gap, '=' -> true
     | _ -> false in
   Sedlexing.rollback input;
   found
@@ -100,6 +103,7 @@ type level = Root | InlineLet | Block | AlignedArms
 let supplier input =
   let pending = Queue.create () and levels = Stack.create () in
   let previous = ref None and after_with = ref false in
+  let do_header = ref None in
   let function_header = ref false in
   let accepts_args = ref false in
   let fill () =
@@ -121,6 +125,14 @@ let supplier input =
     in
     let top () = fst (Stack.top levels) in
     let fresh_line = !previous <> Some first.pos_lnum in
+    (match !do_header, next with
+     | Some (`Body start), _ ->
+       if next = EOF || not fresh_line then fail first "expected a new line and an indented block after `do M`";
+       if column <= start then fail first "indent the block further than `do`";
+       do_header := None
+     | Some (`Module start), (TAG _ | PATH _) when not fresh_line -> do_header := Some (`Body start)
+     | _, DO -> do_header := Some (`Module column)
+     | _ -> do_header := None);
     let declaration = match next with
       | TYPE | DEF | AND | EXTERNAL | IMPORT | OPEN | MODULE | SIGNATURE | VAL | END -> true
       | _ -> false in

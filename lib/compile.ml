@@ -23,10 +23,11 @@ let executable ?(stage = Fold.Full) program =
   let missing _ = raise (Types.Error "unknown import") in
   assemble ~stage ~linked:Terms.no_imports ~import:missing ~export:missing program
 
-let client ?(stage = Fold.Full) ?loops imports (source : Ast.program) =
+let client ?(stage = Fold.Full) ?loops ?report imports (source : Ast.program) =
   let unit_, scope, selected, core, globals =
-    Package.build ?loops ~main:(source.result, source.main) "$client" imports source.items in
+    Package.build ?loops ?report ~main:(source.result, source.main) "$client" imports source.items in
   let imports = Imports.create (unit_ :: selected.libraries) in
+  Source.definition "main" (fun () ->
   let _, _, _, finish = Desugar.resolve imports.names imports.declarations [] in
   let result = Names.ty scope source.result in
   let main = Names.expression scope source.main in
@@ -41,5 +42,6 @@ let client ?(stage = Fold.Full) ?loops imports (source : Ast.program) =
     | _ -> false, main, result in
   let main = Checking.expression core globals [] main result in
   let program = finish main result in
+  Option.iter (fun emit -> emit "main" source.result (Some (if io then "IO entry point" else "entry point"))) report;
   assemble ~io ~stage ~linked:(Imports.linked imports) ~import:(Imports.name imports)
-    ~export:(Imports.export imports) program
+    ~export:(Imports.export imports) program)

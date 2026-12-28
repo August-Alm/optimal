@@ -97,12 +97,66 @@ let () =
 let surface text = Optimal.Desugar.program (Optimal.Lang.parse text)
 
 let () =
+	let parse = Optimal.Lang.parse in
+	assert (parse "// comment\r\ndef main: int = 84 / 2// end" = parse "def main: int = 84 / 2");
+	assert (parse "def main: string = \"https://example\" // comment" =
+		parse "def main: string = \"https://example\"");
+	assert (parse "def main: int =\n  do Io // action\n// ignored\n    let! x = read\n      // ignored\n    return x" =
+		parse "def main: int =\n  do Io\n    let! x = read\n    return x");
+	List.iter (fun body ->
+		assert (try ignore (parse ("def main: int =" ^ body)); false with Optimal.Lang.Error _ -> true)) [
+		"\n  do Io { return 1 }";
+		"\n  do Io return 1";
+		"\n  do Io\n  return 1";
+		"\n  do Io\n    // empty";
+		" do Effects.Maybe\n    return 1";
+	]
+
+let () =
+	let open Optimal in
+	let failure code run = match Source.check "example.opt" run with
+		| Error [info] when info.code = code -> info, Option.get info.span
+		| Error reports -> failwith (Information.render_all reports)
+		| Ok _ -> failwith ("expected " ^ code) in
+	let check code text = failure code (fun () -> Compile.client (Imports.create []) (Lang.parse text)) in
+	let _, invalid = check "E0101" "def \255" in
+	assert (invalid.first.column = 5);
+	let syntax, _ = check "E0110" "def main: int = if true then 1" in
+	assert (syntax.notes <> [] && syntax.definition = Some "main");
+	let typo, _ = check "E0201" "def f (count: int): int = coutn\ndef main: int = 0" in
+	assert (typo.help = Some "did you mean `count`?");
+	let ty, loc = check "E0202" "def main: itn = 1" in
+	assert (ty.help = Some "did you mean `int`?" && loc.first.column = 11);
+	let text = "def wrong (x: int): int =\n  x + true\ndef main: int = 0" in
+	let info, loc = check "E0301" text in
+	assert (loc.file = "example.opt" && loc.first.line = 2 && loc.first.column = 7 && loc.last.column = 11);
+	assert (info.definition = Some "wrong" && info.message = "expected `int`, found `bool`");
+	let source _ = Some text in
+	assert (String.ends_with ~suffix:"^^^^" (Information.render ~source info));
+	assert (match Information.to_json ~source info with
+		| `Assoc fields -> List.assoc "rendered" fields = `String (Information.render ~source info)
+		| _ -> false);
+	let mismatch, loc = failure "E0302" (fun () ->
+		let items = Lang.library "def answer: int = 42" in
+		let signature = Source.in_file "example.opti" (fun () -> Lang.signature "val answer: bool") in
+		Package.library ~name:"Example" ~signature (Imports.create []) items) in
+	assert (loc.file = "example.opti" && (fst (List.hd mismatch.labels)).file = "example.opt");
+	let rank, loc = check "E0401" {|
+def feed<'a> : 'a -> ('a -> int) -> int =
+  fun (x : 'a) =>
+    let apply : ('a -> int) -> int = fun (f : 'a -> int) => f x
+    if true then apply else apply
+def main: int = 0|} in
+	assert (rank.definition = Some "feed" && loc.first.line = 2 && rank.notes <> []);
+	assert (not (Source.active ()))
+
+let () =
 	let eligible body =
 		let program = surface ("def step (count: int) (value: int): int = " ^ body ^
 			"\ndef main: int = step 3 1\n") in
 		let definition = List.hd (List.hd program.library).members in
 		try ignore (Optimal.Scalar.analyze ~base:0 ~resolve:(fun _ _ -> assert false) [definition]); true
-		with Optimal.Scalar.Unsupported -> false in
+		with Optimal.Scalar.Unsupported _ -> false in
 	assert (eligible "if count <= 0 then value else step (count - 1) ((value * 3 + 1) % 100003)");
 	assert (not (eligible "if count <= 0 then 42 else step (count - 1) value"));
 	assert (not (eligible "if count <= 0 then value else step (count - 1) 42"));
@@ -149,7 +203,12 @@ let native core = run_image (Optimal.Compile.executable core)
 let () =
 	let source = In_channel.with_open_text "../examples/map_parallel.opt" In_channel.input_all in
 	let loops = Hashtbl.create 4 in
-	let hybrid = Optimal.Compile.client ~loops (Optimal.Imports.create []) (Optimal.Lang.parse source) in
+	let rows = ref [] in
+	let report name ty reason = rows := (name, Optimal.Core.show_type ty, reason) :: !rows in
+	let hybrid = Optimal.Compile.client ~loops ~report (Optimal.Imports.create []) (Optimal.Lang.parse source) in
+	assert (List.mem ("iterate", "int -> int -> int", None) !rows);
+	assert (List.mem ("map", "('a -> 'b) -> list<'a> -> list<'b>", Some "polymorphic definition") !rows);
+	assert (List.mem ("main", "int", Some "entry point") !rows);
 	assert (Hashtbl.length loops = 2);
 	let used = ref false in
 	let opcode name = used := true; Optimal.Scalar.opcode loops name in
@@ -226,17 +285,20 @@ let () =
 	let result = build "result" [] ~signature:(read "../stdlib/result.opti") (read "../stdlib/result.opt") in
 	let io = build "io" [result] ~signature:(read "../stdlib/io.opti") (read "../stdlib/io.opt") in
 	let io_client stage text = link ~stage [io; result] ("import Io\n" ^ text) in
-	let action stage body = io_client stage ("def main: Io.t<unit> = do Io {\n" ^ body ^ "\n}") in
+	let io_main body =
+		"def main: Io.t<unit> =\n  do Io\n" ^
+		(String.split_on_char '\n' body |> List.map (fun line -> "    " ^ line) |> String.concat "\n") in
+	let action stage body = io_client stage (io_main body) in
 	assert (run_image (link [result] {|
 import Result
 def main: int =
-  let result: Result.t<int, string> = do Result {
-    let! x = Result.Err<int, string> "stop"
-    return x
-  }
-  match result with
-  | Result.Ok _ => 0
-  | _ => 42|}) = "42");
+		let result: Result.t<int, string> =
+			do Result
+				let! x = Result.Err<int, string> "stop"
+				return x
+		match result with
+		| Result.Ok _ => 0
+		| _ => 42|}) = "42");
 	assert (run_image (link [] "def main: int =\n  match 0 with\n  | _ => 42") = "42");
 	assert (run_image (link [] "def main: int =\n  match 0 : int with\n  | _ => 42") = "42");
 	assert (rejects (fun () -> link [] "def main: int =\n  match 0 : bool with\n  | _ => 42"));
@@ -253,10 +315,11 @@ def invalid (err: Io.error): Io.t<unit> =
 	match err.kind with
 	| Io.InvalidArgument => Io.put_str err.operation
 	| _ => Io.fail err
-def main: Io.t<unit> = do Io {
-	let! _ = Io.catch (Io.write_handle Io.stdin "x") invalid
-	return! Io.catch (Io.bind (Io.read_handle Io.stdin (-1)) Io.put_str) invalid
-}|}) = "Io.write_handleIo.read_handle");
+def main: Io.t<unit> =
+	do Io
+		let! _ = Io.catch (Io.write_handle Io.stdin "x") invalid
+		return! Io.catch (Io.bind (Io.read_handle Io.stdin (-1)) Io.put_str) invalid
+|}) = "Io.write_handleIo.read_handle");
 		assert (run_bytes "" (io_client stage {|
 def main: Io.t<unit> =
 	Io.catch (Io.finally (Io.bind Io.get_line Io.put_str) (Io.close_handle Io.stdout)) (fun err => Io.put_str err.operation)|}) = "Io.get_line_handle");
@@ -264,7 +327,7 @@ def main: Io.t<unit> =
 		Fun.protect ~finally:(fun () -> if Sys.file_exists file then Sys.remove file) (fun () ->
 			Sys.remove file;
 			let program body = io_client stage (Printf.sprintf
-				"def path: string = %S\ndef main: Io.t<unit> = do Io {\n%s\n}" file body) in
+				"def path: string = %S\n%s" file (io_main body)) in
 			let create = program {|  return! Io.write_file path "a\0b"|} in
 			assert (not (Sys.file_exists file));
 			assert (run_bytes "" create = "" && read file = "a\000b");
@@ -303,11 +366,12 @@ def handle (err: Io.error): Io.t<unit> =
 def main: Io.t<unit> = Io.catch (Io.finally (Io.bind Io.get_line Io.put_line) (Io.put_str "cleanup:")) handle|}) = "cleanup:Io.get_line_handle");
 		assert (run_bytes "" (io_client stage {|
 import Result
-def main: Io.t<unit> = do Io {
-	match! Io.return (Result.Ok<int, string> 42) with
-	| Result.Err _ => return! Io.put_str "bad"
-	| _ => return! Io.put_str "ok"
-}|}) = "ok");
+def main: Io.t<unit> =
+	do Io
+		match! Io.return (Result.Ok<int, string> 42) with
+		| Result.Err _ => return! Io.put_str "bad"
+		| _ => return! Io.put_str "ok"
+|}) = "ok");
 		assert (run_bytes "" (action stage {|
   let unused = Io.write "unused"
   let message = Io.write "hello"
@@ -381,6 +445,27 @@ def use (make: int -> bool -> example): int = read (make 10 true)
 	let explicit = apply ^ "def main: int = apply<int,int> (fun (x:int) => x + 1) 41" in
 	assert (surface implicit = surface explicit);
 	check_both implicit;
+	let add params = "def add: int -> int -> int = fun " ^ params ^ " => x - y\ndef main: int = add 45 3" in
+	List.iter (fun (first, second) ->
+		let grouped = add (first ^ " " ^ second) in
+		assert (Lang.parse grouped = Lang.parse (add (first ^ " => fun " ^ second)));
+		check_both grouped) ["x", "y"; "(x:int)", "(y:int)"; "(x:int)", "y"; "x", "(y:int)"];
+	assert (run_image (link [] {|
+signature Op = sig
+  val step: int -> int
+end
+module Inc = struct
+  def step (x:int): int = x + 1
+end
+module Double = struct
+  def step (x:int): int = x + x
+end
+module Compose : functor (X: Op) (Y: Op) -> Op = functor (X: Op) (Y: Op) => struct
+  def step (x:int): int = X.step (Y.step x)
+end
+module Run = Compose(Double)(Inc)
+def main: int = Run.step 20
+|}) = "42");
 	check_both {|
 def main: int =
   let zero = fun x => x = 0
@@ -426,45 +511,47 @@ def get (value:option<int>): int =
 	let computation = {|
 import Effects
 open Effects
-def choose (flag: bool): option<int> = do Effects.Maybe {
-	let! base = Maybe.return 20
-	let! delta: int = Maybe.return 1
-	let total = base + delta
-	match! Maybe.return (if flag then Some<int> total else None<int>) with
-	| None => return! Maybe.return 21
-	| Some x =>
-		let! y = Maybe.return x
-		return y
-}
+def choose (flag: bool): option<int> =
+	do Effects.Maybe // qualified module
+		let! base = Maybe.return 20
+		let! delta: int = Maybe.return 1
+		let total = base + delta
+		match! Maybe.return (if flag then Some<int> total else None<int>) with
+		| None => return! Maybe.return 21
+		| Some x =>
+			let! y = Maybe.return x
+			return y
 def main: int = get (choose true) + get (choose false)
 |} in
 	List.iter (fun stage -> assert (run_image (link ~stage [effects] computation) = "42"))
 		[Fold.Off; Fold.Full];
-	let cases prefix = link ~stage:Fold.Off [effects] ("import Effects\nopen Effects\ndef main: int = get (do Maybe {\n" ^ prefix ^ {|
-	| None => return 0
-	| Some x => return x
-})|}) in
-	let short = cases "\tmatch! Maybe.return (Some<int> 42) with" in
-	let long = cases "\tlet! item = Maybe.return (Some<int> 42)\n\tmatch item with" in
+	let cases prefix = link ~stage:Fold.Off [effects] ("import Effects\nopen Effects\ndef main: int =\n  let result =\n    do Maybe\n" ^ prefix ^ {|
+      | None => return 0
+      | Some x => return x
+  get result|}) in
+	let short = cases "      match! Maybe.return (Some<int> 42) with" in
+	let long = cases "      let! item = Maybe.return (Some<int> 42)\n      match item with" in
 	assert (short = long);
 	assert (run_image short = "42");
 	assert (run_image (link [effects] {|
 import Effects
 open Effects
-def main: int = get (do Maybe {
-  let! x = None<int>
-  return x + 1
-})
+def main: int =
+	let result =
+		do Maybe
+			let! x = None<int>
+			return x + 1
+	get result
 |}) = "0");
 	List.iter (fun text -> assert (rejects (fun () -> link [effects] text))) [
 		apply ^ "def main: int = apply (fun x => x + 1) true";
 		"def main: int =\n  let f = fun x => x x\n  0";
 		"def id<'a> (x:'a): 'a = x\ndef main: int =\n  let unused = id\n  0";
-		"def main: int = do Missing { return! 42 }";
-		"module Bad = struct\n  def bind: int = 0\n  def return (x:int): int = x\nend\ndef main: int = do Bad { return! 42 }";
-		"module Bad = struct\n  def return (x:int): int = x\nend\ndef main: int = do Bad { return 42 }";
-		"import Effects\nopen Effects\ndef main: option<int> = do Maybe {\n  let! x:bool = Maybe.return 42\n  return 1\n}";
-		"import Effects\nopen Effects\ndef main: option<int> = do Maybe { return! 42 }";
+		"def main: int =\n  do Missing\n    return! 42";
+		"module Bad = struct\n  def bind: int = 0\n  def return (x:int): int = x\nend\ndef main: int =\n  do Bad\n    return! 42";
+		"module Bad = struct\n  def return (x:int): int = x\nend\ndef main: int =\n  do Bad\n    return 42";
+		"import Effects\nopen Effects\ndef main: option<int> =\n  do Maybe\n    let! x:bool = Maybe.return 42\n    return 1";
+		"import Effects\nopen Effects\ndef main: option<int> =\n  do Maybe\n    return! 42";
 	];
 	let person = "type person =\n  { name: string; age: int }\n" in
 	check_both (person ^ {|
@@ -551,14 +638,18 @@ type option<'a> =
 	| Some : 'a -> option<'a>
 def uncons<'a> (xs:list<'a>): option<'a * list<'a>> =
 	match xs with
-	| Nil => None<'a * list<'a>>
-	| Cons x rest => Some<'a * list<'a>> (x, rest)
+	| Nil => None
+	| Cons x rest => Some (x, rest)
 def main: int =
-	let prepend = Cons<int> 42
-	match uncons<int> (prepend Nil<int>) with
+	let prepend = Cons 42
+	match uncons<int> (prepend Nil) with
 	| None => 0
 	| Some (x, _) => x
 |};
+	let option = "type option<'a> =\n  | None: option<'a>\n  | Some: 'a -> option<'a>\n" in
+	List.iter (fun value -> assert (rejects (fun () -> link []
+		(option ^ "def main: int =\n  let unused = " ^ value ^ "\n  42"))))
+		["None"; "Some<bool> 42"; "Some<int,bool> 42"];
 	let capture = {|
 type pair<'a> =
 	| Pair : 'a -> 'a -> pair<'a>
@@ -721,10 +812,10 @@ def main : int =
 |} in
 				assert (run_image (client demo) = "42");
 				assert (run_image (client {|
-def prepend : {m:nat} -> int -> vec<int>(m) -> vec<int>(Succ(m)) = Cons<int>
+def prepend : {m:nat} -> int -> vec<int>(m) -> vec<int>(Succ(m)) = Cons
 def main: int =
-  let partial: vec<int>(Zero) -> vec<int>(Succ(Zero)) = Cons<int> 21
-  head<int> (partial Nil<int>) + head<int> (prepend{Zero} 21 Nil<int>)
+	let partial: vec<int>(Zero) -> vec<int>(Succ(Zero)) = Cons 21
+	head<int> (partial Nil) + head<int> (prepend{Zero} 21 Nil)
 |}) = "42");
 				assert (run_image (client {|
 def main: int =
