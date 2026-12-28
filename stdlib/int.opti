@@ -1,5 +1,10 @@
 type t = int
 
+(** Returns `-1`, `0` or `1` when the first integer is less than, equal to or greater than the second. *)
 val compare: t -> t -> int
+(** Parses decimal digits with an optional leading `+` or `-`. Returns `None` for
+	empty input, whitespace, a sign without digits, or values outside the signed
+	60-bit range (`-576460752303423488` to `576460752303423487`). *)
 val parse: string -> Option.t<int>
+(** Formats a decimal integer without padding or a leading `+`. *)
 val to_string: int -> string

@@ -2,7 +2,11 @@ type t<'a> =
   | None: t<'a>
   | Some: 'a -> t<'a>
 
+(** Wraps the value in `Some`. *)
 val return<'a>: 'a -> t<'a>
+(** `bind value next` applies `next` to the contents of `Some` and propagates `None` unchanged. *)
 val bind<'a, 'b>: t<'a> -> ('a -> t<'b>) -> t<'b>
+(** Transforms the value inside `Some` and leaves `None` unchanged. *)
 val map<'a, 'b>: ('a -> 'b) -> t<'a> -> t<'b>
+(** `get_or fallback value` unwraps `Some` or returns `fallback` for `None`. *)
 val get_or<'a>: 'a -> t<'a> -> 'a

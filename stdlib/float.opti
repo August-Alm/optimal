@@ -1,14 +1,32 @@
 type t = float
 
+(** Returns `-1`, `0` or `1` in ascending order. Signed zeros compare equal.
+	All NaNs compare equal to one another and sort before every non-NaN value. *)
 val compare: t -> t -> int
+(** Parses a decimal with optional sign, at least one digit and at most one `.` or `,`.
+	For example, `"-.5"` and `"1,25"` are valid. Whitespace, exponents, nonfinite
+	values and overflow give `None`. Very small magnitudes may become zero. *)
 val parse: string -> Option.t<float>
+(** Formats finite values in decimal without an exponent. The special spellings
+	`"nan"`, `"inf"` and `"-inf"` are not accepted by `parse`. *)
 val to_string: float -> string
+(** Converts to a 60-bit float. Large integers can lose precision. *)
 val of_int: int -> float
+(** Truncates toward zero. Returns `0` for NaN, either infinity, or a value outside
+	the signed 60-bit integer range. *)
 val to_int: float -> int
+(** `pow base exponent` raises `base` to an integer power. Negative powers take the reciprocal. *)
 val pow: float -> int -> float
+(** `pown base exponent` accepts a floating-point exponent. A finite negative base
+	with a finite noninteger exponent gives NaN. *)
 val pown: float -> float -> float
+(** Computes the natural exponential, giving positive infinity on overflow. *)
 val exp: float -> float
+(** Computes the natural logarithm. Zero gives negative infinity; negative inputs give NaN. *)
 val log: float -> float
+(** Rounds toward negative infinity, so `floor (-1.2)` is `-2.0`. *)
 val floor: float -> float
+(** Rounds toward positive infinity, so `ceiling (-1.2)` is `-1.0`. *)
 val ceiling: float -> float
+(** Rounds to the nearest integer as a float. Ties go away from zero: `round (-1.5)` is `-2.0`. *)
 val round: float -> float

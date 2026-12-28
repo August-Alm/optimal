@@ -2,8 +2,13 @@ type t<'a, 'e> =
   | Ok: 'a -> t<'a, 'e>
   | Err: 'e -> t<'a, 'e>
 
+(** Wraps the value in `Ok`. *)
 val return<'a, 'e>: 'a -> t<'a, 'e>
+(** `bind result next` applies `next` to the contents of `Ok` and propagates `Err` unchanged. *)
 val bind<'a, 'b, 'e>: t<'a, 'e> -> ('a -> t<'b, 'e>) -> t<'b, 'e>
+(** Transforms the value inside `Ok` and leaves `Err` unchanged. *)
 val map<'a, 'b, 'e>: ('a -> 'b) -> t<'a, 'e> -> t<'b, 'e>
+(** Transforms the error inside `Err` and leaves `Ok` unchanged. *)
 val map_error<'a, 'e, 'f>: ('e -> 'f) -> t<'a, 'e> -> t<'a, 'f>
+(** `get_or fallback result` unwraps `Ok` or returns `fallback` and discards the error for `Err`. *)
 val get_or<'a, 'e>: 'a -> t<'a, 'e> -> 'a

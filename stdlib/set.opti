@@ -3,15 +3,30 @@ module Set: functor (M: Comparable.COMPARABLE) -> sig
   val empty: t
   val singleton: M.t -> t
   val is_empty: t -> bool
+    (** Returns the number of distinct elements in constant time. *)
   val size: t -> int
+    (** Returns a new set containing the supplied value. If an element compares equal,
+      the new value replaces it without changing the size. *)
   val insert: M.t -> t -> t
+    (** Tests whether any element compares equal to the query under `M.compare`. *)
   val mem: M.t -> t -> bool
+    (** Removes the element that compares equal to the query. A missing element leaves the contents unchanged. *)
   val remove: M.t -> t -> t
+    (** Right-folds elements in ascending order. For `a < b`, the result is
+      `f a (f b seed)`. An empty set gives `seed`. *)
   val foldr<'acc>: (M.t -> 'acc -> 'acc) -> 'acc -> t -> 'acc
+    (** `fold_map mapper combine identity set` combines mapped elements in ascending order.
+      Grouping depends on tree shape. Use an associative `combine` with a two-sided
+      `identity` for empty subtrees. Commutativity is not required. *)
   val fold_map<'acc>: (M.t -> 'acc) -> ('acc -> 'acc -> 'acc) -> 'acc -> t -> 'acc
+    (** Lists elements in ascending order according to `M.compare`. *)
   val to_list: t -> List.t<M.t>
+    (** Builds a set from values in any order. Among values that compare equal, keeps the last one. *)
   val from_list: List.t<M.t> -> t
+    (** Keeps elements from either set. When two values compare equal, keeps the one from the left set. *)
   val union: t -> t -> t
+    (** Keeps elements common to both sets, taking the value from the left set when two values compare equal. *)
   val intersection: t -> t -> t
+    (** `difference left right` keeps only elements of `left` with no equal element in `right`. *)
   val difference: t -> t -> t
 end

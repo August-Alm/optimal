@@ -33,6 +33,12 @@ exports.run = async () => {
     assert.equal(doc.languageId, 'optml');
     const report = await initial;
     assert.equal(doc.getText(report.range), 'true');
+    const position = doc.positionAt(source.indexOf('equal') + 2);
+    const completions = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, position);
+    assert.ok(completions.items.some(item => item.label === 'equal'));
+    const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', uri, position);
+    assert.ok(hovers.some(hover => hover.contents.some(content =>
+      content.value.includes('val equal:') && content.value.includes('byte for byte'))));
     const cleared = diagnostics(uri, null);
     assert.ok(await editor.edit(edit => edit.replace(report.range, '42')));
     await cleared;

@@ -87,11 +87,11 @@ let build ?main ?loops ?report name available items =
   List.iter step (List.rev plan.steps);
   Signature.validate core interface;
   let groups = List.take (List.length !groups - List.length imported) !groups in
-  let library = { name; interface; requires = imports.requires; declarations;
+  let library = { name; interface; signature_text = ""; requires = imports.requires; declarations;
                   families = Array.of_list families; groups } in
   library, scope, imports, core, !globals
 
-let library ?signature_file ~name ~signature imports source =
+let library ?signature_file ~name ~signature:Lang.{ spec = signature; text = signature_text } imports source =
   let name = String.capitalize_ascii name in
   if name = "" || name.[0] < 'A' || name.[0] > 'Z' || List.mem_assoc name imports.Imports.requires ||
       not (String.for_all (function 'A'..'Z' | 'a'..'z' | '0'..'9' | '_' -> true | _ -> false) name)
@@ -113,4 +113,4 @@ let library ?signature_file ~name ~signature imports source =
     with Desugar.Error message | Types.Error message ->
       let location = Option.value signature_file ~default:("signature of " ^ name) in
       Desugar.fail "%s: %s" location message in
-  { library with interface }
+  { library with interface; signature_text }

@@ -72,4 +72,6 @@ let read entry text =
 
 let parse = read Parser.Incremental.program
 let library = read Parser.Incremental.library
-let signature = read Parser.Incremental.interface_file
+type interface_file = { spec : Ast.signature; text : string }
+
+let signature text = { spec = read Parser.Incremental.interface_file text; text }

@@ -50,9 +50,26 @@ let line_comment = [%sedlex.regexp? "//", Star (Compl ('\r' | '\n'))]
 let digits = [%sedlex.regexp? Plus ('0'..'9')]
 let exponent = [%sedlex.regexp? ('e' | 'E'), Opt ('+' | '-'), digits]
 
-let rec token input = match%sedlex input with
-  | Plus (' ' | '\t' | '\r' | '\n') -> token input
-  | line_comment -> token input
+let rec doc_comment input start buffer = match%sedlex input with
+  | "*)" -> ()
+  | eof -> fail start "unterminated documentation comment"
+  | Plus (Compl '*') | '*' ->
+      Option.iter (fun text -> Buffer.add_string text (Sedlexing.Utf8.lexeme input)) buffer;
+      doc_comment input start buffer
+  | _ -> assert false
+
+let rec token ?on_doc input = match%sedlex input with
+  | Plus (' ' | '\t' | '\r' | '\n') -> token ?on_doc input
+  | line_comment -> token ?on_doc input
+  | "(**" ->
+      let start, _ = Sedlexing.lexing_positions input in
+      (match on_doc with
+       | None -> doc_comment input start None
+       | Some emit ->
+           let buffer = Buffer.create 80 in
+           doc_comment input start (Some buffer);
+           emit start (snd (Sedlexing.lexing_positions input)) (Buffer.contents buffer));
+      token ?on_doc input
   | "@total" -> TOTAL
   | digits, (('.', Star ('0'..'9'), Opt exponent) | exponent) ->
       FLOAT (Primitive.float_bits (float_of_string (Sedlexing.Utf8.lexeme input)))
@@ -105,14 +122,14 @@ let starts_record input =
 
 type level = Root | InlineLet | Block | AlignedArms
 
-let supplier input =
+let supplier ?on_doc input =
   let pending = Queue.create () and levels = Stack.create () in
   let previous = ref None and after_with = ref false in
   let do_header = ref None in
   let function_header = ref false in
   let accepts_args = ref false in
   let fill () =
-    let next = token input in
+    let next = token ?on_doc input in
     let first, last = Sedlexing.lexing_positions input in
     let next, last = match next with
       | STRING _ ->

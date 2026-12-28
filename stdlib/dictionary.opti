@@ -3,13 +3,27 @@ module Dict: functor (M: Comparable.COMPARABLE) -> sig
   val empty<'value>: t<'value>
   val singleton<'value>: M.t -> 'value -> t<'value>
   val is_empty<'value>: t<'value> -> bool
+    (** Returns the number of distinct keys in constant time. *)
   val size<'value>: t<'value> -> int
+    (** `insert key value dict` replaces both the stored key and its value when
+      `M.compare` considers the keys equal. The original dictionary is unchanged. *)
   val insert<'value>: M.t -> 'value -> t<'value> -> t<'value>
+    (** Looks up a key using `M.compare`. Returns `None` if the key is absent. *)
   val find<'value>: M.t -> t<'value> -> Option.t<'value>
+    (** Tests whether a stored key compares equal to the query. *)
   val mem<'value>: M.t -> t<'value> -> bool
+    (** Returns a dictionary without the key. A missing key leaves the contents unchanged. *)
   val remove<'value>: M.t -> t<'value> -> t<'value>
+    (** Right-folds bindings in ascending key order. For `a < b`, the result is
+      `f a va (f b vb seed)`. An empty dictionary gives `seed`. *)
   val foldr<'value, 'acc>: (M.t -> 'value -> 'acc -> 'acc) -> 'acc -> t<'value> -> 'acc
+    (** `fold_map mapper combine identity dict` combines mapped bindings in ascending key order.
+      Grouping depends on tree shape. Use an associative `combine` with a two-sided
+      `identity` for empty subtrees. Commutativity is not required. *)
   val fold_map<'value, 'acc>: (M.t -> 'value -> 'acc) -> ('acc -> 'acc -> 'acc) -> 'acc -> t<'value> -> 'acc
+    (** Lists key-value pairs in ascending key order according to `M.compare`. *)
   val to_list<'value>: t<'value> -> List.t<M.t * 'value>
+    (** Builds a dictionary from pairs in any order. When keys compare equal,
+      the last key and value in the input win. *)
   val from_list<'value>: List.t<M.t * 'value> -> t<'value>
 end

@@ -12,7 +12,8 @@ fs.copyFileSync(path.join(build, 'bin/lsp.exe'), 'server/optml-lsp');
 fs.chmodSync('server/optml-lsp', 0o755);
 const compiled = path.join(build, 'stdlib/compiled');
 for (const file of fs.readdirSync(compiled)) {
-  if (file.endsWith('.olib')) fs.copyFileSync(path.join(compiled, file), path.join('server/stdlib', file));
+  if (!file.endsWith('.olib')) continue;
+  fs.copyFileSync(path.join(compiled, file), path.join('server/stdlib', file));
 }
 execFileSync('npx', ['--yes', '@vscode/vsce@3.6.2', 'package', '--target', `${process.platform}-${process.arch}`,
   '--allow-missing-repository', '--skip-license', '--out', 'optml.vsix'], { stdio: 'inherit' });

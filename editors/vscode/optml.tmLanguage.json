@@ -1,6 +1,7 @@
 {
   "scopeName": "source.optml",
   "patterns": [
+    { "name": "comment.block.documentation.optml", "begin": "\\(\\*\\*", "end": "\\*\\)" },
     { "name": "comment.line.double-slash.optml", "match": "//.*$" },
     { "name": "string.quoted.double.optml", "begin": "\"", "end": "\"", "patterns": [
       { "name": "constant.character.escape.optml", "match": "\\\\." }

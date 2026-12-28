@@ -295,7 +295,7 @@ from the arguments and expected result. Explicit applications such as
 `map<int, int>` remain available. Local bindings are monomorphic; unresolved
 types need an annotation or explicit instantiation.
 
-## Line comments
+## Comments
 
 `//` starts a comment that runs to the end of the line. Blank and comment-only
 lines do not affect indentation. Inside a string, `//` is ordinary text.
@@ -304,6 +304,26 @@ lines do not affect indentation. Inside a string, `//` is ordinary text.
 // A single slash still means division.
 def main: int = 84 / 2 // 42
 ```
+
+In an `.opti` file, place a documentation comment immediately above a
+declaration. Hovers show the signature followed by the rendered Markdown.
+Completion items use the same documentation.
+
+```optml
+(** Opens a file handle at the supplied path using the given `mode`.
+
+	Use `with_file` to close the handle automatically. *)
+val open_file: string -> mode -> t<handle>
+```
+
+A blank line *inside* the block separates paragraphs. A blank line between
+the block and declaration detaches it. Contiguous `//` lines above a
+declaration and trailing `//` comments also work.
+
+The v11 `.olib` format embeds the entire public `.opti` text, including
+comments. Rebuild older libraries and their dependents. Consumers need only
+the compiled libraries. Local signatures, including unsaved edits, take
+precedence over embedded text.
 
 ## Computation blocks
 

@@ -13,12 +13,21 @@ type error_kind =
 
 type error = { kind: error_kind; operation: string; message: string; code: int }
 
+(** Creates an action that succeeds with the supplied value without performing IO. *)
 val return<'a>: 'a -> t<'a>
+(** `bind action next` runs `next` with the result on success. A failure skips `next` and propagates the error. *)
 val bind<'a, 'b>: t<'a> -> ('a -> t<'b>) -> t<'b>
 
+(** Creates a failing action. An error that reaches the end of the program unhandled
+	prints the operation and message to standard error and exits with status `1`. *)
 val fail<'a>: error -> t<'a>
+(** `catch action handler` runs `handler` only if `action` fails. Effects already performed are not undone. *)
 val catch<'a>: t<'a> -> (error -> t<'a>) -> t<'a>
+(** `finally action cleanup` runs `cleanup` after success or failure. If both fail,
+	the original error wins. If only cleanup fails, its error replaces the successful result. *)
 val finally<'a>: t<'a> -> t<unit> -> t<'a>
+(** `bracket acquire release body` acquires a resource, runs `body`, then runs `release`
+	even if the body fails. If acquisition fails, neither runs. Errors follow `finally`. *)
 val bracket<'a, 'b>: t<'a> -> ('a -> t<unit>) -> ('a -> t<'b>) -> t<'b>
 
 type handle
@@ -32,20 +41,56 @@ type mode =
 val stdin: handle
 val stdout: handle
 val stderr: handle
+
+(** Opens a file handle at the supplied path using the given `mode`.
+
+	Use `with_file` to close the handle automatically.
+
+	- `Read` requires an existing file.
+	- `Write` creates the file or truncates it to zero bytes.
+	- `Append` creates the file if needed and writes at the end.
+	- `ReadWrite` creates the file if needed and starts at the beginning without truncating.
+
+	A path containing a NUL byte fails with `InvalidArgument`. *)
 val open_file: string -> mode -> t<handle>
+(** Closes a file. Closing it again fails with `ClosedHandle`. The three standard
+	streams cannot be closed this way and give `InvalidArgument`. *)
 val close_handle: handle -> t<unit>
+(** Checks that the handle is open. Writes are unbuffered by the runtime, so this
+	does not force data to disk. A closed handle gives `ClosedHandle`. *)
 val flush_handle: handle -> t<unit>
+(** `read_handle file limit` reads up to `limit` bytes and may return fewer even before EOF.
+	Returns `""` at EOF or for a zero limit. Limits outside `0` to `1048576` (1 MiB)
+	and write-only handles give `InvalidArgument`. A closed handle gives `ClosedHandle`. *)
 val read_handle: handle -> int -> t<string>
+(** Reads through the next LF, discarding the LF but keeping any preceding CR.
+	A blank line gives `""`. Returns a final unterminated line, then fails with
+	`EndOfFile` on the next read. An empty file gives `EndOfFile` immediately. *)
 val get_line_handle: handle -> t<string>
+(** Writes all bytes without adding a newline. A read-only handle gives `InvalidArgument`;
+	a closed handle gives `ClosedHandle`. A failed write may have written a prefix. *)
 val write_handle: handle -> string -> t<unit>
+(** `with_file path mode body` opens the file, passes the handle to `body` and closes it
+	on success or failure. If both the body and close fail, the body's error wins. *)
 val with_file<'a>: string -> mode -> (handle -> t<'a>) -> t<'a>
+(** Reads the entire file as bytes, including line endings, and closes it.
+	An empty file gives `""`; a missing file gives `NotFound`. *)
 val read_file: string -> t<string>
+(** `write_file path bytes` creates or truncates the file before writing. Adds no newline. *)
 val write_file: string -> string -> t<unit>
+(** `append_file path bytes` writes at the end, creating the file if needed. Adds no newline. *)
 val append_file: string -> string -> t<unit>
 
+(** Reads up to 4096 bytes from standard input, returning `""` at EOF. A short read need not mean EOF. *)
 val read: t<string>
+(** Writes to standard output without a newline and returns the byte count on success. *)
 val write: string -> t<int>
+(** Writes to standard error without a newline and returns the byte count on success. *)
 val write_error: string -> t<int>
+(** Reads a line from standard input, removing only the LF. Returns a final unterminated
+	line if present. Fails with `EndOfFile` when no bytes remain. *)
 val get_line: t<string>
+(** Writes to standard output without adding a newline. *)
 val put_str: string -> t<unit>
+(** Writes to standard output followed by one LF, even if the text already ends in a newline. *)
 val put_line: string -> t<unit>

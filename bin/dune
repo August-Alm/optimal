@@ -14,5 +14,5 @@
 (executable
  (public_name optml-lsp)
  (name lsp)
- (modules lsp language_server)
+ (modules lsp language_server editor)
  (libraries optimal unix yojson))

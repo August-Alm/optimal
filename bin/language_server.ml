@@ -5,13 +5,14 @@ type document = { uri : string; text : string; version : Yojson.Safe.t }
 type state = {
   documents : (string, document) Hashtbl.t;
   mutable directories : string list;
+  mutable signatures : string list;
   fallback : string list;
   mutable initialized : bool;
   mutable shutdown : bool;
 }
 
 let create fallback =
-  { documents = Hashtbl.create 16; directories = []; fallback; initialized = false; shutdown = false }
+  { documents = Hashtbl.create 16; directories = []; signatures = []; fallback; initialized = false; shutdown = false }
 
 let path uri =
   if not (String.starts_with ~prefix:"file:///" uri) then invalid_arg "expected a local file URI";
@@ -98,6 +99,30 @@ let check state file =
 
 let field key = function `Assoc pairs -> Option.value (List.assoc_opt key pairs) ~default:`Null | _ -> `Null
 
+let lookup state file position hover =
+  let line = field "line" position |> to_int and character = field "character" position |> to_int in
+  let stem = Filename.remove_extension file in
+  let source = stem ^ ".opt" in
+  let imports items = Load.imports ~directories:state.directories ~fallback:state.fallback source [] items in
+  let signature name =
+    let filename = String.uncapitalize_ascii name ^ ".opti" in
+    let paths = if name = "" then [source]
+      else if name = String.capitalize_ascii (Filename.basename stem) then [stem ^ ".opti"]
+      else List.map (fun dir -> Filename.concat dir filename)
+        (state.signatures @ [Filename.dirname file] @ state.fallback) in
+    Option.map (read state) (List.find_opt (exists state) paths) in
+  let entries = try Editor.candidates ~imports ~signature ~file ~text:(read state file) ~line ~character ~hover
+    with Not_found | Sys_error _ | Source.Resolution _ | Types.Error _ | Lang.Error _ -> [] in
+  let markdown text = `Assoc ["kind", `String "markdown"; "value", `String text] in
+  if hover then match entries with
+    | [] -> `Null
+    | (item, comment) :: _ ->
+        let docs = if comment = "" then "" else "\n\n" ^ comment in
+        `Assoc ["contents", markdown ("```optml\n" ^ item.detail ^ "\n```" ^ docs)]
+  else `Assoc ["isIncomplete", `Bool true; "items", `List (List.map (fun (item, comment) ->
+    `Assoc ["label", `String item.Editor.label; "kind", `Int item.kind; "detail", `String item.detail;
+            "documentation", markdown comment]) entries)]
+
 let handle state message =
   let id = field "id" message and params = field "params" message in
   let reply key value = if id = `Null then [] else [`Assoc ["jsonrpc", `String "2.0"; "id", id; key, value]] in
@@ -122,12 +147,16 @@ let handle state message =
         | `List paths -> List.map (fun value -> absolute (to_string value)) paths
         | _ -> [] in
       state.directories <- paths @ [absolute "_build/default/stdlib/compiled"];
+      state.signatures <- state.directories @ [absolute "stdlib"; root];
       state.initialized <- true;
       let sync = `Assoc ["openClose", `Bool true; "change", `Int 1; "save", `Bool true] in
-      result (`Assoc ["capabilities", `Assoc ["textDocumentSync", sync];
+      result (`Assoc ["capabilities", `Assoc ["textDocumentSync", sync; "hoverProvider", `Bool true;
+            "completionProvider", `Assoc ["triggerCharacters", `List [`String "."]]];
                       "serverInfo", `Assoc ["name", `String "OptML"]])
   | _ when not state.initialized -> error (-32002) "Server not initialized"
   | `String "shutdown" -> state.shutdown <- true; result `Null
+  | `String ("textDocument/completion" | "textDocument/hover" as method_name) ->
+      result (lookup state (path (uri ())) (field "position" params) (method_name = "textDocument/hover"))
   | `String "textDocument/didOpen" -> update (field "text" doc |> to_string)
   | `String "textDocument/didChange" ->
       (match List.rev (field "contentChanges" params |> to_list) with

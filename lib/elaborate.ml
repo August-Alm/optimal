@@ -1,7 +1,7 @@
 open Ast
 open Interface
 
-let run libraries prefix items =
+let run ?(on_group = fun _ _ -> ()) libraries prefix items =
   let plan = Plan.create () in
   let imported = List.map (fun (lib : Artifact.t) -> lib.name, lib.interface) libraries in
   let external_decls = List.concat_map (fun (lib : Artifact.t) -> lib.declarations) libraries in
@@ -68,6 +68,7 @@ let run libraries prefix items =
                 member.name, { symbol; parameters = group.params; ty }) group.members in
               let view = { empty with values } in
               let env = overlay view scope in
+              on_group env group;
               let members = List.map2 (fun member (_, value) ->
                 let body = Source.definition value.symbol (fun () -> Names.expression env member.body) in
                 { name = value.symbol; signature = value.ty; body })

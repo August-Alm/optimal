@@ -4,27 +4,46 @@ type t<'a> =
 
 val singleton<'a>: 'a -> t<'a>
 val is_empty<'a>: t<'a> -> bool
+(** Returns the first element, or `None` for `Nil`. *)
 val head<'a>: t<'a> -> Option.t<'a>
+(** Removes the first element. The tail of `Nil` is `Nil`. *)
 val tail<'a>: t<'a> -> t<'a>
+(** Looks up a zero-based index. Returns `None` for a negative index or one at or beyond the length. *)
 val get<'a>: int -> t<'a> -> Option.t<'a>
+(** Returns the final element, or `None` for `Nil`. *)
 val last<'a>: t<'a> -> Option.t<'a>
 val map<'a, 'b>: ('a -> 'b) -> t<'a> -> t<'b>
+(** Passes each element's zero-based index to the mapper before the element. *)
 val mapi<'a, 'b>: (int -> 'a -> 'b) -> t<'a> -> t<'b>
+(** Maps corresponding pairs, stopping when either list ends. *)
 val map2<'a, 'b, 'c>: ('a -> 'b -> 'c) -> t<'a> -> t<'b> -> t<'c>
+(** Pairs elements in order, discarding any unmatched suffix of the longer list. *)
 val zip<'a, 'b>: t<'a> -> t<'b> -> t<'a * 'b>
+(** For elements `x`, `y`, returns `f x (f y seed)`. Returns `seed` for `Nil`. *)
 val foldr<'a, 'b>: ('a -> 'b -> 'b) -> 'b -> t<'a> -> 'b
+(** For elements `x`, `y`, returns `f (f seed x) y`. Returns `seed` for `Nil`. *)
 val foldl<'a, 'b>: ('b -> 'a -> 'b) -> 'b -> t<'a> -> 'b
 val length<'a>: t<'a> -> int
 val reverse<'a>: t<'a> -> t<'a>
 val append<'a>: t<'a> -> t<'a> -> t<'a>
 val concat<'a>: t<t<'a>> -> t<'a>
 val filter<'a>: ('a -> bool) -> t<'a> -> t<'a>
+(** Keeps the values from `Some` results in input order and skips `None` results. *)
 val filter_map<'a, 'b>: ('a -> Option.t<'b>) -> t<'a> -> t<'b>
+(** Takes up to `count` elements from the front. A nonpositive count gives `Nil`. *)
 val take<'a>: int -> t<'a> -> t<'a>
+(** Skips the first `count` elements. Nonpositive counts skip nothing; counts at least the length give `Nil`. *)
 val drop<'a>: int -> t<'a> -> t<'a>
+(** Tests whether any element matches. Returns `false` for `Nil`. *)
 val exists<'a>: ('a -> bool) -> t<'a> -> bool
+(** Tests whether every element matches. Returns `true` for `Nil`. *)
 val for_all<'a>: ('a -> bool) -> t<'a> -> bool
+(** Returns the first matching element, or `None` if there is no match. *)
 val find<'a>: ('a -> bool) -> t<'a> -> Option.t<'a>
+(** `unfold seed step` starts with `seed`. Each `Some (item, next)` emits `item`
+  and continues with state `next`. `None` ends the list. *)
 val unfold<'a, 'b>: 'b -> ('b -> Option.t<'a * 'b>) -> t<'a>
+(** Produces `f 0` through `f (count - 1)` in order. A nonpositive count gives `Nil`. *)
 val initialize<'a>: int -> (int -> 'a) -> t<'a>
+(** Repeats a value `count` times. A nonpositive count gives `Nil`. *)
 val replicate<'a>: int -> 'a -> t<'a>

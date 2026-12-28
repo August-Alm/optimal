@@ -35,4 +35,5 @@ def process (file: Io.handle): Io.t<unit> =
     let! text = Io.read_file "input.bin"
     return! Io.write_handle file (range text 0 (String.length text))
 
-def main: Io.t<unit> = Io.with_file "output.txt" Io.Write process
+def main: Io.t<unit> =
+  Io.with_file "output.txt" Io.Write process

@@ -1,8 +1,8 @@
 {
   "name": "optml",
   "displayName": "OptML",
-  "description": "OptML syntax highlighting and compiler diagnostics for programs, libraries and signatures.",
-  "version": "0.1.0",
+  "description": "OptML syntax highlighting, diagnostics, scope-aware completion and documentation hovers.",
+  "version": "0.3.0",
   "publisher": "optml",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Programming Languages"],

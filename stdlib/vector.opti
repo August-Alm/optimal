@@ -3,21 +3,36 @@ type t<'a>(n: Nat.t) =
   | VCons: {n: Nat.t} -> 'a -> t<'a>(n) -> t<'a>(Succ n)
 
 val append<'a>: {m: Nat.t} -> {n: Nat.t} -> t<'a>(m) -> t<'a>(n) -> t<'a>(Nat.add m n)
+(** Returns the first element. The length index rules out an empty vector at compile time. *)
 val head<'a>: {n: Nat.t} -> t<'a>(Succ n) -> 'a
+(** Removes the first element. Only nonempty vectors type-check. *)
 val tail<'a>: {n: Nat.t} -> t<'a>(Succ n) -> t<'a>(n)
 val map<'a, 'b>: {n: Nat.t} -> ('a -> 'b) -> t<'a>(n) -> t<'b>(n)
+(** Passes each element's zero-based index to the mapper before the element. *)
 val mapi<'a, 'b>: {n: Nat.t} -> (int -> 'a -> 'b) -> t<'a>(n) -> t<'b>(n)
+(** Maps corresponding pairs. Both vectors must have the same length; no elements are dropped. *)
 val map2<'a, 'b, 'c>: {n: Nat.t} -> ('a -> 'b -> 'c) -> t<'a>(n) -> t<'b>(n) -> t<'c>(n)
+(** Pairs elements in order. Unlike `List.zip`, requires equal lengths. *)
 val zip<'a, 'b>: {n: Nat.t} -> t<'a>(n) -> t<'b>(n) -> t<'a * 'b>(n)
+(** For elements `x`, `y`, returns `f x (f y seed)`. Returns `seed` for `VNil`. *)
 val foldr<'a, 'b>: {n: Nat.t} -> ('a -> 'b -> 'b) -> 'b -> t<'a>(n) -> 'b
+(** For elements `x`, `y`, returns `f (f seed x) y`. Returns `seed` for `VNil`. *)
 val foldl<'a, 'b>: {n: Nat.t} -> ('b -> 'a -> 'b) -> 'b -> t<'a>(n) -> 'b
 val is_empty<'a>: {n: Nat.t} -> t<'a>(n) -> bool
+(** Counts the elements by traversing the vector. The length index is erased at runtime. *)
 val length<'a>: {n: Nat.t} -> t<'a>(n) -> int
+(** Looks up a zero-based index. Returns `None` for a negative index or one at or beyond the length. *)
 val get<'a>: {n: Nat.t} -> int -> t<'a>(n) -> Option.t<'a>
+(** Returns the first matching element, or `None` if there is no match. *)
 val find<'a>: {n: Nat.t} -> ('a -> bool) -> t<'a>(n) -> Option.t<'a>
 val replicate<'a>: (n: Nat.t) -> 'a -> t<'a>(n)
+(** `unfold n seed step` produces exactly `n` elements. Each step returns
+  `(item, next)` where `next` is the state for the following step. *)
 val unfold<'a, 'b>: (n: Nat.t) -> 'b -> ('b -> 'a * 'b) -> t<'a>(n)
+(** Produces `f 0` through `f (n - 1)` in order, or `VNil` for `Zero`. *)
 val initialize<'a>: (n: Nat.t) -> (int -> 'a) -> t<'a>(n)
 val to_list<'a>: {n: Nat.t} -> t<'a>(n) -> List.t<'a>
+(** Tests whether any element matches. Returns `false` for `VNil`. *)
 val exists<'a>: {n: Nat.t} -> ('a -> bool) -> t<'a>(n) -> bool
+(** Tests whether every element matches. Returns `true` for `VNil`. *)
 val for_all<'a>: {n: Nat.t} -> ('a -> bool) -> t<'a>(n) -> bool

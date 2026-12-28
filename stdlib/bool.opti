@@ -1,2 +1,4 @@
+(** Accepts exactly `"true"` or `"false"`. Other spellings and surrounding whitespace give `None`. *)
 val parse: string -> Option.t<bool>
+(** Returns `"true"` or `"false"` in lowercase. *)
 val to_string: bool -> string
