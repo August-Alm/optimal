@@ -1,0 +1,30 @@
+type t<'a> =
+  | Nil: t<'a>
+  | Cons: 'a -> t<'a> -> t<'a>
+
+val singleton<'a>: 'a -> t<'a>
+val is_empty<'a>: t<'a> -> bool
+val head<'a>: t<'a> -> Option.t<'a>
+val tail<'a>: t<'a> -> t<'a>
+val get<'a>: int -> t<'a> -> Option.t<'a>
+val last<'a>: t<'a> -> Option.t<'a>
+val map<'a, 'b>: ('a -> 'b) -> t<'a> -> t<'b>
+val mapi<'a, 'b>: (int -> 'a -> 'b) -> t<'a> -> t<'b>
+val map2<'a, 'b, 'c>: ('a -> 'b -> 'c) -> t<'a> -> t<'b> -> t<'c>
+val zip<'a, 'b>: t<'a> -> t<'b> -> t<'a * 'b>
+val foldr<'a, 'b>: ('a -> 'b -> 'b) -> 'b -> t<'a> -> 'b
+val foldl<'a, 'b>: ('b -> 'a -> 'b) -> 'b -> t<'a> -> 'b
+val length<'a>: t<'a> -> int
+val reverse<'a>: t<'a> -> t<'a>
+val append<'a>: t<'a> -> t<'a> -> t<'a>
+val concat<'a>: t<t<'a>> -> t<'a>
+val filter<'a>: ('a -> bool) -> t<'a> -> t<'a>
+val filter_map<'a, 'b>: ('a -> Option.t<'b>) -> t<'a> -> t<'b>
+val take<'a>: int -> t<'a> -> t<'a>
+val drop<'a>: int -> t<'a> -> t<'a>
+val exists<'a>: ('a -> bool) -> t<'a> -> bool
+val for_all<'a>: ('a -> bool) -> t<'a> -> bool
+val find<'a>: ('a -> bool) -> t<'a> -> Option.t<'a>
+val unfold<'a, 'b>: 'b -> ('b -> Option.t<'a * 'b>) -> t<'a>
+val initialize<'a>: int -> (int -> 'a) -> t<'a>
+val replicate<'a>: int -> 'a -> t<'a>

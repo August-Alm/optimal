@@ -1,3 +1,5 @@
+val parse: string -> Option.t<float>
+val to_string: float -> string
 val of_int: int -> float
 val to_int: float -> int
 val pow: float -> int -> float

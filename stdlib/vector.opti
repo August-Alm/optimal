@@ -1,0 +1,23 @@
+type t<'a>(n: Nat.t) =
+  | VNil: t<'a>(Zero)
+  | VCons: {n: Nat.t} -> 'a -> t<'a>(n) -> t<'a>(Succ n)
+
+val append<'a>: {m: Nat.t} -> {n: Nat.t} -> t<'a>(m) -> t<'a>(n) -> t<'a>(Nat.add m n)
+val head<'a>: {n: Nat.t} -> t<'a>(Succ n) -> 'a
+val tail<'a>: {n: Nat.t} -> t<'a>(Succ n) -> t<'a>(n)
+val map<'a, 'b>: {n: Nat.t} -> ('a -> 'b) -> t<'a>(n) -> t<'b>(n)
+val mapi<'a, 'b>: {n: Nat.t} -> (int -> 'a -> 'b) -> t<'a>(n) -> t<'b>(n)
+val map2<'a, 'b, 'c>: {n: Nat.t} -> ('a -> 'b -> 'c) -> t<'a>(n) -> t<'b>(n) -> t<'c>(n)
+val zip<'a, 'b>: {n: Nat.t} -> t<'a>(n) -> t<'b>(n) -> t<'a * 'b>(n)
+val foldr<'a, 'b>: {n: Nat.t} -> ('a -> 'b -> 'b) -> 'b -> t<'a>(n) -> 'b
+val foldl<'a, 'b>: {n: Nat.t} -> ('b -> 'a -> 'b) -> 'b -> t<'a>(n) -> 'b
+val is_empty<'a>: {n: Nat.t} -> t<'a>(n) -> bool
+val length<'a>: {n: Nat.t} -> t<'a>(n) -> int
+val get<'a>: {n: Nat.t} -> int -> t<'a>(n) -> Option.t<'a>
+val find<'a>: {n: Nat.t} -> ('a -> bool) -> t<'a>(n) -> Option.t<'a>
+val replicate<'a>: (n: Nat.t) -> 'a -> t<'a>(n)
+val unfold<'a, 'b>: (n: Nat.t) -> 'b -> ('b -> 'a * 'b) -> t<'a>(n)
+val initialize<'a>: (n: Nat.t) -> (int -> 'a) -> t<'a>(n)
+val to_list<'a>: {n: Nat.t} -> t<'a>(n) -> List.t<'a>
+val exists<'a>: {n: Nat.t} -> ('a -> bool) -> t<'a>(n) -> bool
+val for_all<'a>: {n: Nat.t} -> ('a -> bool) -> t<'a>(n) -> bool

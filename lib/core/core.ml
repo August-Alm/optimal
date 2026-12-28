@@ -2,6 +2,7 @@ type relevance = Relevant | Erased [@@deriving yojson]
 type index =
   | Variable of string
   | Constructor of string * index list
+  | Call of string * index list
 [@@deriving yojson]
 
 type ty =
@@ -16,6 +17,17 @@ type ty =
   | Data of string * ty list
   | Indexed of string * ty list * index list
   | Pi of relevance * string * ty * ty
+[@@deriving yojson]
+
+type equation =
+  | Local of string
+  | Build of string * equation list
+  | Invoke of string * equation list
+  | Cases of equation * (string * (string list * equation)) list
+  | Let of string * equation * equation
+[@@deriving yojson]
+
+type total_function = { inputs : (string * ty) list; output : ty; equation : equation }
 [@@deriving yojson]
 
 let primitive = function
@@ -44,7 +56,8 @@ let rec show_type = function
   | Indexed (name, args, indices) ->
       let rec index = function
         | Variable key -> key
-        | Constructor (tag, fields) -> String.concat " " (display_name tag :: List.map index fields) in
+        | Constructor (tag, fields) | Call (tag, fields) ->
+          String.concat " " (display_name tag :: List.map index fields) in
       show_type (Data (name, args)) ^ String.concat "" (List.map (fun key -> "{" ^ index key ^ "}") indices)
   | Pi (mode, name, domain, result) ->
       let left, right = match mode with Erased -> "{", "}" | Relevant -> "(", ")" in
@@ -97,7 +110,7 @@ type 'ann term =
 and 'ann arm = tag * string list * string list * 'ann term
 
 type 'ann member = { name : string; signature : ty; body : 'ann term }
-type 'ann definitions = { params : string list; members : 'ann member list }
+type 'ann definitions = { total : bool; params : string list; members : 'ann member list }
 
 type expr = ty option term
 type group = ty option definitions

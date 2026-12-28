@@ -32,7 +32,7 @@ let overlay first rest =
     modules = merge first.modules rest.modules; signatures = merge first.signatures rest.signatures;
     application = None }
 
-let map_ty rename = Substitution.apply ~rename ~builtin:primitive []
+let map_ty ?symbol rename = Substitution.apply ~rename ?symbol ~builtin:primitive []
 
 let map_decl rename decl =
   let binders = List.map (fun (name, ty) -> name, map_ty rename ty) in
@@ -44,7 +44,7 @@ let map_entries fn = List.map (fun (name, entry) -> name, fn entry)
 
 let rec rename symbols families scope =
   { values = map_entries (fun value -> { value with symbol = symbols value.symbol;
-      ty = map_ty families value.ty }) scope.values;
+      ty = map_ty ~symbol:symbols families value.ty }) scope.values;
     types = map_entries (fun entry -> { entry with declaration = map_decl families entry.declaration }) scope.types;
     modules = map_entries (rename symbols families) scope.modules;
     signatures = map_entries (rename symbols families) scope.signatures;

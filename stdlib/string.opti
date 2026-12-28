@@ -1,5 +1,7 @@
 val length: string -> int
 val get: string -> int -> int
+val index_of_byte: int -> string -> int
+val index_of_slice: string -> string -> int
 val byte: int -> string
 val compare: string -> string -> int
 val take: string -> int -> string
@@ -7,5 +9,5 @@ val drop: string -> int -> string
 val append: string -> string -> string
 val is_empty: string -> bool
 val equal: string -> string -> bool
-val slice: string -> int -> int -> string
+val slice: int -> int -> string -> string
 val starts_with: string -> string -> bool

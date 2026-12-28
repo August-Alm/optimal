@@ -34,6 +34,10 @@ let rec resolve scope prefix = function
         | Export_signature key ->
           let view = find "signature" key scope.signatures in
           { current with signatures = bind key view current.signatures }
+        | Export_module (key, target) ->
+          { current with modules = bind key (path env target) current.modules }
+        | Export_alias alias ->
+          { current with types = bind alias.key (Names.alias env alias) current.types }
         | Value (key, parameters, annotation) ->
             Desugar.distinct "parameter" parameters;
           let symbol = join prefix key in
@@ -58,6 +62,18 @@ let rec resolve scope prefix = function
 
 let normalize params = Substitution.normalize params []
 
+let check_aliases scope actual = function
+  | Sig specs -> List.iter (function
+      | Export_alias alias ->
+          let entry = find "required type" alias.key actual.types in
+          if entry.declaration.family <> (Names.family scope alias.target).declaration.family then
+            Desugar.fail "type %s is not an alias of %s" alias.key alias.target
+      | Export_module (key, target) ->
+          if find "required module" key actual.modules <> path scope target then
+            Desugar.fail "module %s is not an alias of %s" key target
+      | _ -> ()) specs
+  | Named _ | Arrow _ -> ()
+
 let rec validate context view =
   let rec declarations view =
     List.map (fun (_, entry) -> entry.declaration) view.types @
@@ -77,6 +93,9 @@ let rec matching expected actual =
   let types = Hashtbl.create 8 and values = Hashtbl.create 8 in
   let lookup table key = Option.value (Hashtbl.find_opt table key) ~default:key in
   let rec collect spec impl =
+    List.iter (fun (key, value) ->
+      Option.iter (fun item -> Hashtbl.replace values value.symbol item.symbol)
+        (List.assoc_opt key impl.values)) spec.values;
     List.iter (fun (key, entry) ->
       let item = find "required type" key impl.types in
       if List.length item.declaration.params <> List.length entry.declaration.params then
@@ -89,7 +108,7 @@ let rec matching expected actual =
       let span = Source.declaration entry.symbol in
       let item = Source.protect ?span ~definition:key (fun () -> find "required value" key impl.values) in
       if List.length entry.parameters <> List.length item.parameters ||
-         normalize entry.parameters (map_ty (lookup types) entry.ty) <> normalize item.parameters item.ty then begin
+         normalize entry.parameters (map_ty ~symbol:(lookup values) (lookup types) entry.ty) <> normalize item.parameters item.ty then begin
         if Source.active () then
           let labels = List.map (fun location -> location, "implemented here")
             (Option.to_list (Source.declaration item.symbol)) in
@@ -97,8 +116,7 @@ let rec matching expected actual =
             (Printf.sprintf "signature mismatch for %s: expected `%s`, found `%s`" key
               (Core.show_type entry.ty) (Core.show_type item.ty))
         else Desugar.fail "signature mismatch for %s" key
-      end;
-      Hashtbl.replace values entry.symbol item.symbol) spec.values;
+      end) spec.values;
     List.iter (fun (key, entry) ->
       let item = find "required type" key impl.types in
       let rows (decl : data_decl) = List.map (fun (tag, signature) ->

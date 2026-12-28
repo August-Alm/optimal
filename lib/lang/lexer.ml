@@ -53,6 +53,7 @@ let exponent = [%sedlex.regexp? ('e' | 'E'), Opt ('+' | '-'), digits]
 let rec token input = match%sedlex input with
   | Plus (' ' | '\t' | '\r' | '\n') -> token input
   | line_comment -> token input
+  | "@total" -> TOTAL
   | digits, (('.', Star ('0'..'9'), Opt exponent) | exponent) ->
       FLOAT (Primitive.float_bits (float_of_string (Sedlexing.Utf8.lexeme input)))
   | digits ->
@@ -138,7 +139,7 @@ let supplier input =
      | _, DO -> do_header := Some (`Module column)
      | _ -> do_header := None);
     let declaration = match next with
-      | TYPE | DEF | AND | EXTERNAL | IMPORT | OPEN | MODULE | SIGNATURE | VAL | END -> true
+      | TYPE | TOTAL | DEF | AND | EXTERNAL | IMPORT | OPEN | MODULE | SIGNATURE | VAL | END -> true
       | _ -> false in
     if next = EOF then begin
       while Stack.length levels > 1 do close () done

@@ -1,0 +1,2 @@
+val parse: string -> Option.t<int>
+val to_string: int -> string

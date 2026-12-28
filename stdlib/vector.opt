@@ -1,0 +1,94 @@
+import Nat
+import List
+import Option
+
+type t<'a>(n: Nat.t) =
+  | VNil: t<'a>(Zero)
+  | VCons: {n: Nat.t} -> 'a -> t<'a>(n) -> t<'a>(Succ n)
+
+def append<'a> {m: Nat.t} {n: Nat.t} (xs: t<'a>(m)) (ys: t<'a>(n)): t<'a>(Nat.add m n) =
+  match xs with
+  | VNil => ys
+  | VCons{k} x rest => VCons x (append{k}{n} rest ys)
+
+def head<'a> {n: Nat.t} (xs: t<'a>(Succ n)): 'a =
+  match xs with
+  | VCons x _ => x
+
+def tail<'a> {n: Nat.t} (xs: t<'a>(Succ n)): t<'a>(n) =
+  match xs with
+  | VCons _ rest => rest
+
+def map<'a, 'b> {n: Nat.t} (f: 'a -> 'b) (xs: t<'a>(n)): t<'b>(n) =
+  match xs with
+  | VNil => VNil
+  | VCons{m} x rest => VCons{m} (f x) (map{m} f rest)
+
+def map_from<'a, 'b> {n: Nat.t} (index: int) (f: int -> 'a -> 'b) (xs: t<'a>(n)): t<'b>(n) =
+  match xs with
+  | VNil => VNil
+  | VCons{m} x rest => VCons{m} (f index x) (map_from{m} (index + 1) f rest)
+
+def mapi<'a, 'b> {n: Nat.t} (f: int -> 'a -> 'b) (xs: t<'a>(n)): t<'b>(n) =
+  map_from{n} 0 f xs
+
+def map2<'a, 'b, 'c> {n: Nat.t} (f: 'a -> 'b -> 'c) (xs: t<'a>(n)) (ys: t<'b>(n)): t<'c>(n) =
+  match xs with
+  | VNil => VNil
+  | VCons{m} x rest => VCons{m} (f x (head{m} ys)) (map2{m} f rest (tail{m} ys))
+
+def zip<'a, 'b> {n: Nat.t} (xs: t<'a>(n)) (ys: t<'b>(n)): t<'a * 'b>(n) =
+  map2{n} (fun x y => (x, y)) xs ys
+
+def foldr<'a, 'b> {n: Nat.t} (f: 'a -> 'b -> 'b) (seed: 'b) (xs: t<'a>(n)): 'b =
+  match xs with
+  | VNil => seed
+  | VCons{m} x rest => f x (foldr{m} f seed rest)
+
+def foldl<'a, 'b> {n: Nat.t} (f: 'b -> 'a -> 'b) (seed: 'b) (xs: t<'a>(n)): 'b =
+  match xs with
+  | VNil => seed
+  | VCons{m} x rest => foldl{m} f (f seed x) rest
+
+def is_empty<'a> {n: Nat.t} (xs: t<'a>(n)): bool =
+  match xs with
+  | VNil => true
+  | VCons _ _ => false
+
+def length<'a> {n: Nat.t} (xs: t<'a>(n)): int = foldl{n} (fun count _ => count + 1) 0 xs
+
+def get<'a> {n: Nat.t} (index: int) (xs: t<'a>(n)): Option.t<'a> =
+  if index < 0 then Option.None
+  else
+    match xs with
+    | VNil => Option.None
+    | VCons{m} x rest => if index = 0 then Option.Some x else get{m} (index - 1) rest
+
+def find<'a> {n: Nat.t} (test: 'a -> bool) (xs: t<'a>(n)): Option.t<'a> =
+  match xs with
+  | VNil => Option.None
+  | VCons{m} x rest => if test x then Option.Some x else find{m} test rest
+
+def replicate<'a> (n: Nat.t) (value: 'a): t<'a>(n) =
+  match n with
+  | Nat.Zero => VNil
+  | Nat.Succ m => VCons{m} value (replicate m value)
+
+def unfold<'a, 'b> (n: Nat.t) (seed: 'b) (step: 'b -> 'a * 'b): t<'a>(n) =
+  match n with
+  | Nat.Zero => VNil
+  | Nat.Succ m =>
+    let (x, next) = step seed
+    VCons{m} x (unfold m next step)
+
+def initialize<'a> (n: Nat.t) (f: int -> 'a): t<'a>(n) =
+  unfold n 0 (fun index => (f index, index + 1))
+
+def to_list<'a> {n: Nat.t} (xs: t<'a>(n)): List.t<'a> =
+  foldr{n} List.Cons List.Nil xs
+
+def exists<'a> {n: Nat.t} (test: 'a -> bool) (xs: t<'a>(n)): bool =
+  foldr{n} (fun x rest => if test x then true else rest) false xs
+
+def for_all<'a> {n: Nat.t} (test: 'a -> bool) (xs: t<'a>(n)): bool =
+  foldr{n} (fun x rest => if test x then rest else false) true xs

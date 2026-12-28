@@ -19,7 +19,7 @@ let bind_call owner value name annotation body =
   App (App (Name (owner ^ ".bind", []), value), continuation)
 %}
 %token DO LET_BANG MATCH_BANG RETURN RETURN_BANG
-%token TYPE DEF AND MAIN FUN LET MATCH WITH
+%token TYPE TOTAL DEF AND MAIN FUN LET MATCH WITH
 %token EXTERNAL CONCAT
 %token <string> STRING
 %token IMPORT OPEN MODULE SIGNATURE SIG STRUCT END FUNCTOR VAL FAT_ARROW
@@ -45,6 +45,8 @@ interface_file:
 file_specification:
   | spec=specification { spec }
   | SIGNATURE name=TAG { Export_signature name }
+  | MODULE name=TAG EQUAL target=module_path { Export_module (name, target) }
+  | alias=type_alias { Export_alias alias }
 
 library:
   | items=list(item) EOF { items }
@@ -58,6 +60,7 @@ item:
   | IMPORT name=TAG { Import name }
   | OPEN name=module_path { Open name }
   | decl=declaration { Declaration decl }
+  | alias=type_alias { Alias alias }
   | value=group { Definition value }
   | EXTERNAL name=value_name COLON signature=ty EQUAL operator=STRING
     { if List.mem_assoc operator world_operators then World (name, signature, operator)
@@ -107,10 +110,14 @@ value_name:
 identifier:
   | name=value_name | name=QNAME { name }
 
+definition_start:
+  | DEF { false }
+  | TOTAL DEF { true }
+
 group:
-  | DEF name=value_name params=angles(PARAM) pair=function_body others=list(member)
+  | total=definition_start name=value_name params=angles(PARAM) pair=function_body others=list(member)
     { let name = Source.identifier name $startpos(name) $endpos(name) in
-      let signature, body = pair in { params; members = { name; signature; body } :: others } }
+      let signature, body = pair in { total; params; members = { name; signature; body } :: others } }
 
 member:
   | AND name=value_name pair=function_body { let name = Source.identifier name $startpos(name) $endpos(name) in
@@ -136,6 +143,13 @@ pattern:
 
 tuple_pattern:
   | LPAREN first=pattern COMMA rest=separated_nonempty_list(COMMA, pattern) RPAREN { first :: rest }
+
+type_alias:
+  | TYPE key=NAME parameters=angles(PARAM) binders=fields(binder) EQUAL
+    target=identifier args=angles(PARAM) indices=fields(NAME)
+    { if args <> parameters || indices <> List.map fst binders then
+        raise (Types.Error "a type alias must forward its parameters and indices in order");
+      { key; parameters; binders; target } }
 
 declaration:
   | TYPE family=NAME params=angles(PARAM) indices=fields(binder) EQUAL rows=block(alternative)
@@ -193,6 +207,8 @@ atomic_ty:
 
 index_term:
   | name=NAME { Variable name }
+  | name=NAME args=nonempty_list(index_atom)
+  | name=QNAME args=nonempty_list(index_atom) { Call (name, args) }
   | name=TAG args=list(index_atom) { Constructor (name, args) }
   | name=TAG LPAREN first=index_term COMMA rest=separated_nonempty_list(COMMA, index_term) RPAREN
     { Constructor (name, first :: rest) }

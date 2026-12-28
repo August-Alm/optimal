@@ -12,11 +12,22 @@ let group ?(families = Fun.id) mapping symbols entry =
     | Template.Export name -> Template.Export (symbols name)
     | Local _ -> Desugar.fail "local reference in library template" in
   let member (item : member) =
+    let annotation = Interface.map_ty ~symbol:symbols families in
+    let rec relocate = function
+      | Core.Local _ as value -> value
+      | Build (tag, fields) -> Core.Build (tag, List.map relocate fields)
+      | Invoke (name, args) -> Core.Invoke (symbols name, List.map relocate args)
+      | Let (key, value, body) -> Core.Let (key, relocate value, relocate body)
+      | Cases (value, arms) -> Core.Cases (relocate value, List.map (fun (tag, (names, body)) ->
+          tag, (names, relocate body)) arms) in
+    let reduction = Option.map (fun (fn : Core.total_function) ->
+      { Core.inputs = Interface.map_entries annotation fn.inputs; output = annotation fn.output;
+        equation = relocate fn.equation }) item.reduction in
     let implementation = item.implementation in
     let dependencies = Array.map target implementation.dependencies in
-    let params, annotation = item.dependent in
-    { name = symbols item.name; signature = ty item.signature;
-      dependent = params, Interface.map_ty families annotation;
+    let params, dependent = item.dependent in
+    { name = symbols item.name; signature = ty item.signature; reduction;
+      dependent = params, annotation dependent;
       implementation = { implementation with dependencies } } in
   let scheme = entry.scheme in
   let obligations = List.map (fun (key, args, result) -> symbols key, args, result) scheme.obligations in

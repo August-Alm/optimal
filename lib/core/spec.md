@@ -25,11 +25,24 @@ erased argument. Only the former can be returned, scrutinized or otherwise
 used as a runtime value. Both are in scope in types and index applications.
 
 Family indices and erased binders range over unindexed data families without
-type arguments. Index syntax consists of local variables and constructor
-trees. The expected sort determines constructor lookup. There are no universes,
-type-level programs, equality reflection or general proof irrelevance.
-Ordinary definitions, including recursive ones, have no conversion rules.
-There is no termination checker or totality claim.
+type arguments. Index syntax admits local variables, constructor trees and
+fully applied calls to checked `@total` definitions. The expected sort
+determines constructor lookup. Unannotated definitions have no conversion
+rules, even when nonrecursive.
+
+`@total` precedes a `def` group and covers every `and` member. Members must
+be monomorphic functions with at least one relevant argument, with all inputs
+and the result drawn from index sorts. Bodies use variables, constructors,
+local lets, exhaustive matches and direct saturated calls to the group or
+previously checked total functions. All intra-group calls must decrease in
+one common argument position: the actual argument is a field obtained by
+matching that parameter or one of its subterms. Local aliases preserve this
+relation. The checker installs equations only after verifying the whole group.
+
+Conversion normalizes calls using these equations. A match blocked on an
+unknown index leaves the call unreduced until more information is available.
+Stuck calls are not injective constructors: the checker neither inverts them
+nor treats a blocked comparison as evidence that a branch is impossible.
 
 Conversion compares products up to renaming, respects relevance and compares
 data arguments and indices structurally. A relevant product whose codomain
@@ -64,7 +77,7 @@ the checker to infer it from the arguments and expected result. Constructor-loca
 fields. Function application substitutes its argument in the codomain.
 Use `f{m}` for explicit erased instantiation; an ordinary application can
 infer leading erased binders from its argument when that determines them.
-A relevant argument needed in a type must be a variable or constructor tree.
+A relevant argument needed in a type must be representable as an index term.
 
 Each reference to a polymorphic definition without explicit type arguments
 gets fresh type unknowns. Equality solves them structurally with an occurs

@@ -17,7 +17,21 @@ let type_name scope name =
           ("unknown type " ^ name)
     | None -> Desugar.fail "unknown type %s" key)
 
-let ty scope = map_ty (type_name scope)
+let symbol scope name =
+  let context, key = owner scope name in
+  (find "value" key context.values).symbol
+
+let ty scope = map_ty ~symbol:(symbol scope) (type_name scope)
+
+let alias scope (alias : Ast.alias) =
+  let entry = family scope alias.target in
+  Desugar.distinct "parameter" alias.parameters;
+  Desugar.distinct "index" (List.map fst alias.binders);
+  Desugar.arity alias.target (List.length entry.declaration.params) alias.parameters;
+  let sorts = List.map (fun (_, sort) -> ty scope sort) alias.binders in
+  if sorts <> List.map snd entry.declaration.indices then
+    Desugar.fail "index mismatch for alias %s" alias.key;
+  entry
 
 let declaration scope decl =
   map_decl (fun name -> if name = decl.family then name else type_name scope name) decl
@@ -48,6 +62,7 @@ let constructor ~pattern scope explicit tags =
   | _ -> Desugar.fail "ambiguous constructor: qualify its family"
 
 let expression scope =
+  let index = Substitution.index ~symbol:(symbol scope) (fun name -> Variable name) in
   let annotation = ty scope in
   let rec records scope =
     List.filter_map (fun (_, entry) ->
@@ -70,7 +85,7 @@ let expression scope =
           | _ -> Desugar.fail "%s.%s must be a function" name key) ["bind"; "return"];
         emit body
     | Ghost (name, dom, body) -> Ghost (name, annotation dom, visit (name :: locals) body)
-    | Inst (fn, arg) -> Inst (emit fn, arg)
+    | Inst (fn, arg) -> Inst (emit fn, index arg)
     | Name (name, args) ->
         let symbol = if List.mem name locals then name else
           let context, short = owner scope name in
@@ -94,7 +109,7 @@ let expression scope =
     | Bind (name, ann, value, body) -> Bind (name, Option.map annotation ann, emit value, visit (name :: locals) body)
     | Con (((qualifier, tag) as key), args, indices, fields) ->
         let family = constructor ~pattern:false scope qualifier [key] in
-        Con ((Some family, snd (owner scope tag)), List.map annotation args, indices, List.map emit fields)
+        Con ((Some family, snd (owner scope tag)), List.map annotation args, List.map index indices, List.map emit fields)
     | Match (explicit, scrutinee, result, arms) ->
         let tags = List.filter_map (function ((_, "_"), _, _, _) -> None | (tag, _, _, _) -> Some tag) arms in
         let family = constructor ~pattern:true scope explicit tags in

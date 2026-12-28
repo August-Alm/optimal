@@ -1,4 +1,5 @@
 type member = {
+  reduction : Core.total_function option;
   name : string;
   dependent : string list * Core.ty;
   signature : Types.ty;
@@ -17,7 +18,7 @@ type t = {
   groups : group list;
 } [@@deriving yojson]
 
-let version = "optimal-library-v9"
+let version = "optimal-library-v10"
 
 let fingerprint library =
   to_yojson library |> Yojson.Safe.to_string |> Digest.string |> Digest.to_hex

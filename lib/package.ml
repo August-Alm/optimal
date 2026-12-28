@@ -10,7 +10,6 @@ let build ?main ?loops ?report name available items =
   let declarations = declarations @ Tuples.layouts ?main declarations parameters definitions in
   let all = Tuples.merge (imports.declarations @ declarations) in
   let core = Indices.create all and globals = ref [] in
-  Signature.validate core interface;
   let families = Imports.family_names all in
   let identity = Array.init (List.length families) Fun.id in
   let decls, _, ty, _ = Desugar.resolve [] all [] in
@@ -20,6 +19,7 @@ let build ?main ?loops ?report name available items =
   let scalars = Hashtbl.create 16 in
   let register entry =
     let names = List.mapi (fun index (member : member) ->
+      Option.iter (Hashtbl.replace core.totals member.name) member.reduction;
       globals := (member.name, member.dependent) :: !globals;
       Hashtbl.add symbols member.name (entry.scheme, index);
       if Option.is_some loops && not (Hashtbl.mem scalars member.name) then
@@ -40,7 +40,7 @@ let build ?main ?loops ?report name available items =
         let state = Types.Infer.create decls in
         let result = Types.Infer.instantiate state [] signature in
         let scheme = Scheme.capture state [] [result] in
-        register { scheme; members = [{ name = value.symbol; dependent = [], expected;
+        register { scheme; members = [{ name = value.symbol; dependent = [], expected; reduction = None;
                                         signature; implementation }] }
     | Plan.Parameter value ->
         ignore (Indices.annotation { core with params = value.parameters } value.ty);
@@ -80,10 +80,12 @@ let build ?main ?loops ?report name available items =
           | None -> List.map (fun (member : Terms.definition) -> member.body) group.members in
         let member (source : Core.ty Core.member) ((definition : Terms.definition), body) =
           { name = source.name; dependent = parameters, source.signature; signature = definition.signature;
+            reduction = Hashtbl.find_opt core.totals source.name;
             implementation = Lower.template context target body } in
         register { scheme; members = List.map2 member source.members (List.combine group.members bodies) }
   in
   List.iter step (List.rev plan.steps);
+  Signature.validate core interface;
   let groups = List.take (List.length !groups - List.length imported) !groups in
   let library = { name; interface; requires = imports.requires; declarations;
                   families = Array.of_list families; groups } in
@@ -99,8 +101,10 @@ let library ?signature_file ~name ~signature imports source =
   let interface =
     try
       let expected = Signature.resolve scope (Interface.join name "$spec") signature in
-      Signature.validate core expected;
-      Signature.seal expected library.interface
+      Signature.check_aliases scope library.interface signature;
+      let sealed = Signature.seal expected library.interface in
+      Signature.validate core sealed;
+      sealed
     with Desugar.Error message | Types.Error message ->
       let location = Option.value signature_file ~default:("signature of " ^ name) in
       Desugar.fail "%s: %s" location message in

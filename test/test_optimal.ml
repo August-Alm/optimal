@@ -282,8 +282,92 @@ let () =
 	let rejects action =
 		try ignore (action ()); false with Types.Error _ | Desugar.Error _ -> true
 	in
-	let floats = build "float" [] ~signature:(read "../stdlib/float.opti") (read "../stdlib/float.opt") in
-	let float_client stage text = link ~stage [floats] ("import Float\n" ^ text) in
+	let options = build "option" [] ~signature:(read "../stdlib/option.opti") (read "../stdlib/option.opt") in
+	assert (rejects (fun () -> build "copy" [options] ~signature:"type alias<'a> = Option.t<'a>"
+		"import Option\ntype alias<'a> =\n  | None: alias<'a>\n  | Some: 'a -> alias<'a>"));
+	let compiled = "../stdlib/compiled" in
+	let libraries = Sys.readdir compiled |> Array.to_list
+		|> List.filter (fun name -> Filename.check_suffix name ".olib")
+		|> List.map (fun name -> Artifact.load (Filename.concat compiled name)) in
+	let collection ?stage text = link ?stage libraries ("import Stdlib\nopen Stdlib\n" ^ text) in
+	let sizes = build "sizes" libraries ~signature:{|
+val next: Nat.t -> Nat.t
+val pair: Vector.t<int>(next (Succ Zero))|} {|
+import Stdlib
+open Stdlib
+@total
+def next (n: nat): nat = Succ n
+def pair: vector<int>(next (Succ Zero)) = VCons 1 (VCons 42 VNil)|} in
+	assert (run_image (link (sizes :: libraries) {|
+import Sizes
+import Stdlib
+open Stdlib
+def main: int = Vector.head (Vector.tail Sizes.pair)|}) = "42");
+		List.iter (fun text -> assert (rejects (fun () -> collection (text ^ "\ndef main: int = 0")))) [
+			"def plain (n: nat): nat = n\ndef xs: vector<int>(plain Zero) = VNil";
+			"@total\ndef loop (n: nat): nat = loop n";
+			"@total\ndef first (n: nat): nat = n\nand second (n: nat): nat = second n";
+			"def plain (n: nat): nat = n\n@total\ndef wrapper (n: nat): nat = plain n";
+			"def wrong {m: nat} {n: nat} (xs: vector<int>(m)): vector<int>(Nat.add m n) = xs";
+			"def wrong: vector<int>(Nat.add Zero (Succ Zero)) = VNil";
+		];
+	List.iter (fun stage ->
+		let check text expected = assert (run_image (collection ~stage text) = expected) in
+						check {|
+@total
+def first (n: nat): nat =
+	match n with
+	| Zero => Zero
+	| Succ rest => Succ (second rest)
+and second (n: nat): nat =
+	match n with
+	| Zero => Zero
+	| Succ rest => Succ (first rest)
+def total (total: int): int =
+	total
+def xs: vector<int>(second (Succ (Succ Zero))) = Vector.append (VCons 40 VNil) (VCons 2 VNil)
+def main: int = total (Vector.head xs + Vector.head (Vector.tail xs))|} "42";
+						check {|
+def xs: vector<int>(Succ (Succ Zero)) = Vector.replicate (Nat.add (Succ Zero) (Succ Zero)) 21
+def main: int = Vector.foldl (fun acc x => acc + x) 0 xs|} "42";
+		check {|
+def step (n: int): option<int * int> = if n > 3 then None else Some (n, n + 1)
+def xs: list<int> = List.unfold 1 step
+def main: int =
+  let left = List.foldl (fun acc x => acc * 10 + x) 0 xs
+  let right = List.foldr (fun x acc => acc * 10 + x) 0 xs
+  left * 1000 + right|} "123321";
+		check {|
+def xs: List.t<int> = List.initialize 5 (fun i => i)
+def main: int =
+  let ys = List.reverse (List.filter (fun x => x > 1) xs)
+  let zs = List.append (List.take 1 ys) (List.drop 2 ys)
+  List.foldl (fun acc x => acc * 10 + x) 0 zs|} "42";
+		check {|
+def main: int =
+  let empty = List.initialize (-1) (fun i => i)
+  Option.get_or 40 (List.head empty) + List.length (List.zip (List.replicate 2 true) (List.replicate 3 false))|} "42";
+		check {|
+def xs: vector<int>(Succ (Succ Zero)) = Vector.initialize (Succ (Succ Zero)) (fun i => 10 + i)
+def ys: Vector.t<int>(Succ (Succ Zero)) = VCons 10 (VCons 11 VNil)
+def main: int =
+  let sums = Vector.map2 (fun x y => x + y) xs ys
+  Vector.head sums + Vector.head (Vector.tail sums)|} "42";
+		check {|
+def main: int =
+  let n = Nat.add (Nat.of_int 2) (Succ Zero)
+  let xs = Vector.unfold n 1 (fun i => (i, i + 1))
+  let ys = Vector.map (fun x => x * 7) xs
+  Vector.foldr (fun x acc => x + acc) 0 ys|} "42";
+		check {|
+def main: int =
+  let xs = Vector.replicate (Succ (Succ Zero)) 21
+  Vector.foldl (fun acc x => acc + x) 0 xs + List.length (Vector.to_list VNil<int>)|} "42")
+		[Fold.Off; Fold.Full];
+	assert (rejects (fun () -> collection "def main: int = Vector.head VNil<int>"));
+	assert (rejects (fun () -> collection "def main: int = Vector.length (Vector.zip (VCons 1 VNil) VNil<int>)"));
+	let floats = build "float" [options] ~signature:(read "../stdlib/float.opti") (read "../stdlib/float.opt") in
+	let float_client stage text = link ~stage [floats; options] ("import Float\n" ^ text) in
 	List.iter (fun stage ->
 		let check text expected = assert (run_image (float_client stage text) = expected) in
 		check "def neg (x:float): float = -x\ndef main: float = neg (1.25e1 * 2.0 - 1.5) % 4.0" "-3.5";
@@ -304,6 +388,41 @@ let () =
 		"def main: float = Float.pow 2.0 3.0"; "def main: float = Float.pown 2.0 3";
 	];
 	let result = build "result" [] ~signature:(read "../stdlib/result.opti") (read "../stdlib/result.opt") in
+	let ints = build "int" [options] ~signature:(read "../stdlib/int.opti") (read "../stdlib/int.opt") in
+	let bools = build "bool" [options] ~signature:(read "../stdlib/bool.opti") (read "../stdlib/bool.opt") in
+	List.iter (fun stage ->
+		let check text expected =
+			let imports = "import Option\nimport Result\nimport Int\nimport Float\nimport Bool\n" in
+			assert (run_image (link ~stage [options; result; ints; floats; bools] (imports ^ text)) = expected) in
+		let conversion name (input, expected) =
+			check (Printf.sprintf {|def main: string = Option.get_or "invalid" (Option.map %s.to_string (%s.parse "%s"))|}
+				name name input) (Printf.sprintf "%S" expected) in
+		List.iter (conversion "Int") [
+			"+0042", "42"; "-576460752303423488", "-576460752303423488";
+			"576460752303423487", "576460752303423487"; "576460752303423488", "invalid";
+			"-576460752303423489", "invalid"; "", "invalid"; "-", "invalid"; "1.0", "invalid";
+		];
+		List.iter (conversion "Float") [
+			"-12,5", "-12.5"; "+0.1", "0.1"; "-0.0", "-0"; "42", "42";
+			".", "invalid"; "1,2.3", "invalid"; "1e3", "invalid"; "1\\0", "invalid";
+		];
+		List.iter (conversion "Bool") [
+			"true", "true"; "false", "false"; "True", "invalid"; "false ", "invalid"; "1", "invalid";
+		];
+		check {|
+def add (text: string): Option.t<int> =
+  do Option
+    let! value = Int.parse text
+    return value + 1
+def main: int = Option.get_or 0 (add "40") + Option.get_or 1 (add "bad")|} "42";
+		check {|
+def inc (x: int): int = x + 1
+def main: int =
+  let ok = Result.map inc (Result.Ok<int,int> 19)
+  let err = Result.map_error inc (Result.Err<int,int> 20)
+  match err with
+  | Result.Ok _ => 0
+  | Result.Err n => Result.get_or 0 ok + Result.get_or 1 err + n|} "42") [Fold.Off; Fold.Full];
 	let io = build "io" [result] ~signature:(read "../stdlib/io.opti") (read "../stdlib/io.opt") in
 	let io_client stage text = link ~stage [io; result] ("import Io\n" ^ text) in
 	let io_main body =
@@ -714,18 +833,26 @@ def main: int = Consumer.read Producer.triple
 		List.iter (fun stage ->
 			let check text expected = assert (run_image (string_client stage text) = expected) in
 			check {|def main: int = String.length "λ"|} "2";
+			check {|def main: int = String.index_of_byte 255 Data.bytes|} "0";
+			check {|def main: int = String.index_of_byte 0 "λ\0x"|} "2";
+			check {|def main: int = String.index_of_byte 256 "\0"|} "-1";
+			check {|def main: int = String.index_of_byte 97 "bbb"|} "-1";
+			check {|def main: int = String.index_of_slice "aab" "aaaabaab"|} "2";
+			check {|def main: int = String.index_of_slice "\0λ" Data.bytes|} "1";
+			check {|def main: int = String.index_of_slice "" ""|} "0";
+			check {|def main: int = String.index_of_slice "abc" "ab"|} "-1";
 			check {|def main: int = String.get "λ" 1|} "187";
 			check {|def main: int = String.get "x" (-1) + String.get "x" 1|} "0";
 			check {|def main: int = String.get Data.bytes 0|} "255";
 			check {|def main: int = String.compare "a\0b" "a\0c"|} "-1";
 			check {|def main: int = String.compare (String.byte (-1)) "a"|} "1";
-			check {|def main: string = String.slice Data.bytes 2 8|} "\"λ\"";
+			check {|def main: string = String.slice 2 8 Data.bytes|} "\"λ\"";
 			check {|def main: string = String.append "" (String.byte 321) ++ "\0b"|} "\"A\000b\"";
 			check {|
 def main: int =
   let s = String.byte 65 ++ "bc"
   let at = String.get s
-  if String.starts_with s "Ab" then at 2 else 0
+  if String.starts_with "Ab" s then at 2 else 0
 |} "99") [Fold.Off; Fold.Full];
 		List.iter (fun text -> assert (rejects (fun () -> build "bad" [] text))) [
 			{|external bad : int -> int = "LEN"|};

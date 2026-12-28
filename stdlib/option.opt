@@ -1,0 +1,20 @@
+type t<'a> =
+  | None: t<'a>
+  | Some: 'a -> t<'a>
+
+def return<'a> (value: 'a): t<'a> = Some value
+
+def bind<'a, 'b> (value: t<'a>) (next: 'a -> t<'b>): t<'b> =
+  match value with
+  | None => None
+  | Some item => next item
+
+def map<'a, 'b> (f: 'a -> 'b) (value: t<'a>): t<'b> =
+  match value with
+  | None => None
+  | Some item => Some (f item)
+
+def get_or<'a> (fallback: 'a) (value: t<'a>): 'a =
+  match value with
+  | None => fallback
+  | Some item => item

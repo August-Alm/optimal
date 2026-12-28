@@ -1,3 +1,12 @@
+import Option
+
+external decimal : string -> float = "FLOAT_PARSE"
+external to_string : float -> string = "FLOAT_STRING"
+
+def parse (text: string): Option.t<float> =
+	let value = decimal text
+	if value != value then Option.None else Option.Some value
+
 external of_int : int -> float = "ITOF"
 external to_int : float -> int = "FTOI"
 external pow : float -> int -> float = "FPOW"

@@ -10,7 +10,7 @@ let expected checkpoint position =
     NEWLINE, "a new line"; EQUAL, "`=`"; COLON, "`:`";
     BAR, "`|`"; MAIN, "`main`"; NAME "value", "a name"; NUMBER 0, "a number";
     LPAREN, "`(`"; TAG "Tag", "a constructor or module"; INDENT, "an indented block";
-    DEF, "`def`"; EOF, "end of input"] in
+    TOTAL, "`@total`"; DEF, "`def`"; EOF, "end of input"] in
   let accepts (token, label) =
     try if Engine.acceptable checkpoint token position then Some label else None
     with Types.Error _ | Source.Resolution _ | Information.Error _ -> None in

@@ -1,0 +1,21 @@
+(subdir compiled
+ (rule
+  (alias stdlib)
+  (targets option.olib result.olib nat.olib list.olib vector.olib bool.olib
+           int.olib float.olib string.olib io.olib stdlib.olib)
+  (deps (glob_files ../*.opt) (glob_files ../*.opti))
+  (action
+   (progn
+    (run %{exe:../../bin/main.exe} ../option.opt option.olib)
+    (run %{exe:../../bin/main.exe} ../result.opt result.olib)
+    (run %{exe:../../bin/main.exe} ../nat.opt nat.olib)
+    (run %{exe:../../bin/main.exe} -l option.olib ../list.opt list.olib)
+    (run %{exe:../../bin/main.exe} -l nat.olib -l list.olib ../vector.opt vector.olib)
+    (run %{exe:../../bin/main.exe} -l option.olib ../bool.opt bool.olib)
+    (run %{exe:../../bin/main.exe} -l option.olib ../int.opt int.olib)
+    (run %{exe:../../bin/main.exe} -l option.olib ../float.opt float.olib)
+    (run %{exe:../../bin/main.exe} ../string.opt string.olib)
+    (run %{exe:../../bin/main.exe} -l result.olib ../io.opt io.olib)
+    (run %{exe:../../bin/main.exe} -l option.olib -l result.olib -l nat.olib
+     -l list.olib -l vector.olib -l bool.olib -l int.olib -l float.olib
+     -l string.olib -l io.olib ../stdlib.opt stdlib.olib)))))

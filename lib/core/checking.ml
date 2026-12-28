@@ -36,7 +36,15 @@ let record_fields env visible family args =
 let rec as_index env = function
   | Name (name, []) -> let _, _, value = find "index" name env.locals in value
   | Con ((_, tag), _, _, fields) -> Constructor (tag, List.map (as_index env) fields)
-  | _ -> fail "dependent argument must be a variable or constructor; bind this expression with let"
+  | App _ as expr ->
+      let rec call args = function
+        | App (fn, arg) -> call (as_index env arg :: args) fn
+        | Name (name, []) when not (List.mem_assoc name env.locals) ->
+            ignore (zip name (total env name).inputs args);
+            Call (name, args)
+        | _ -> fail "bind this dependent argument with let" in
+      call [] expr
+  | _ -> fail "dependent argument must be a variable, constructor or total call; bind this expression with let"
 
 let close env variables ty =
   let solutions = List.map (fun key ->
@@ -372,7 +380,9 @@ let group env globals (source : group) =
   let members = List.map (fun member ->
     Source.definition member.name (fun () ->
       { member with body = expression (fork env) globals recursive member.body member.signature })) source.members in
-  { source with members }
+  let checked = { source with members } in
+  if checked.total then Total.check env checked;
+  checked
 
 let program declarations groups main result =
   let env = create declarations in

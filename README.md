@@ -178,6 +178,11 @@ any order. Only imported libraries and their dependencies are recorded.
 Rebuild dependents when a required artifact changes. Imports and opens are
 lexical, not re-exported. `module Alias = Math` explicitly exports an alias.
 
+Use `type list<'a> = List.t<'a>` to give an existing type family another
+name. Aliases forward all parameters and indices in order and preserve the
+original type, constructors and visibility. A library can repeat the alias
+in its signature, and use `module Alias = Math` there to re-export a module.
+
 ## Signatures and functors
 
 ```ocaml
@@ -452,6 +457,98 @@ def main: int =
 	get ()
 ```
 
+## Standard library
+
+Build all standard modules together, then pass just the umbrella artifact:
+
+```sh
+opam exec -- dune build @stdlib
+opam exec -- dune exec optimal -- -l _build/default/stdlib/compiled/stdlib.olib client.opt client.sine
+```
+
+`import Stdlib` makes `Stdlib.List`, `Stdlib.Vector`, `Stdlib.Option` and all
+other standard modules available. Add `open Stdlib` to use their short names
+and the [public aliases](stdlib/stdlib.opti), including `option`, `result`,
+`nat`, `list`, `vector` and `io`. Individual imports still work.
+
+```text
+import Stdlib
+open Stdlib
+
+def xs: list<int> = List.initialize 3 (fun i => i + 1)
+def ys: vector<int>(Succ (Succ Zero)) = VCons 15 (VCons 21 VNil)
+
+def main: int =
+	let add = fun x y => x + y
+	List.foldl add 0 xs + Vector.foldr add 0 ys
+```
+
+### Lists and vectors
+
+[List](stdlib/list.opti) uses `Nil` and `Cons`. `List.initialize count f`
+uses indices 0 through `count - 1`, returning `Nil` for nonpositive counts.
+`List.unfold seed step` repeatedly calls `step` on the current state.
+`Some (item, next)` emits an item and advances the state; `None` ends the list.
+For example, `List.unfold 3 (fun n => if n = 0 then None else Some (n, n - 1))`
+produces 3, 2, 1. `List.head`, `List.last`, `List.get` and `List.find` return
+options. `List.tail Nil` is empty. `List.map2` and `List.zip` stop at the
+shorter input.
+
+[Vector](stdlib/vector.opti) uses `VNil` and `VCons`. Its length index has
+type [Nat.t](stdlib/nat.opti), with constructors `Zero` and `Succ`.
+`Nat.add` adds two naturals; `Nat.of_int` maps nonpositive integers to `Zero`.
+Bind a computed length with `let n = Nat.of_int count` before using it as a
+dependent argument. `Vector.initialize n f` uses zero-based integer indices.
+`Vector.unfold n seed step` takes exactly `n` steps, so each step returns a
+pair directly. `Vector.head` and `Vector.tail` require a nonempty vector;
+`Vector.map2` and `Vector.zip` require equal lengths. `Vector.to_list` drops
+the length index without changing element order.
+
+Both modules use `foldl f seed xs` for `f (f seed x) y` and `foldr f seed xs`
+for `f x (f y seed)` on two elements `x`, `y`. `map`, `mapi`, `get`, `find`,
+`exists`, `for_all`, `length`, `is_empty` and `replicate` are available on both.
+
+## Options and conversions
+
+[Option](stdlib/option.opti) defines `Option.t<'a>` with `Option.None` and
+`Option.Some value`. Like [Result](stdlib/result.opti), it supports `bind`,
+`return` and computation blocks. `Option.map f value` transforms a `Some`;
+`Result.map f value` transforms an `Ok`, and `Result.map_error f value`
+transforms an `Err`. Both modules provide `get_or fallback value`.
+
+```text
+import Option
+import Int
+
+def add (left: string) (right: string): Option.t<int> =
+	do Option
+		let! x = Int.parse left
+		let! y = Int.parse right
+		return x + y
+
+def main: int = Option.get_or 0 (add "20" "22")
+```
+
+[Int](stdlib/int.opti), [Float](stdlib/float.opti) and [Bool](stdlib/bool.opti)
+each provide `parse` and `to_string` for UTF-8 text. Parsing consumes the whole
+string and returns `Option.None` on failure. Whitespace is not stripped.
+
+- `Int.parse` accepts signed decimal digits in the signed 60-bit range.
+- `Float.parse` accepts an optional sign, at least one digit and at most one
+	`.` or `,` separator. Exponents are not accepted. `Float.to_string` uses a
+	dot and no exponent for finite values, preserving signed zero. Nonfinite
+	values print as `nan`, `inf` or `-inf` and are not accepted by `parse`.
+- `Bool.parse` accepts only `true` and `false`, exactly as `Bool.to_string` emits them.
+
+Build `Option` first and keep the compiled libraries together:
+
+```sh
+opam exec -- dune exec optimal -- stdlib/option.opt stdlib/option.olib
+for name in int float bool; do
+	opam exec -- dune exec optimal -- -l stdlib/option.olib stdlib/$name.opt stdlib/$name.olib
+done
+```
+
 ## Floats
 
 Write `2.0`, `-0.125`, or `6.02e23` for a `float`. SINE stores the upper 60 bits
@@ -472,8 +569,8 @@ def hypotenuse (x: float) (y: float): float =
 def main: float = hypotenuse 3.0 4.0
 ```
 
-Compile [stdlib/float.opt](stdlib/float.opt) to `float.olib` and pass it with
-`-l`. The [Float signature](stdlib/float.opti) exposes these pure C operations:
+Build `Float` with `Option` as above and pass `-l stdlib/float.olib`.
+The [Float signature](stdlib/float.opti) also exposes these pure C operations:
 
 | Function | Type | Meaning |
 | --- | --- | --- |
@@ -501,7 +598,7 @@ are functions in [stdlib/string.opt](stdlib/string.opt).
 import String
 def main: string =
 	let greet (name: string) = "Hello, " ++ name ++ "!"
-	greet (String.slice "λabc" 2 3)
+	greet (String.slice 2 3 "λabc")
 ```
 
 Build the library and run the example as `client.opt`:
@@ -516,6 +613,10 @@ opam exec -- dune exec optimal -- -l stdlib/string.olib client.opt client.sine
 `String.length` counts bytes. `String.get s i` returns a byte (0 to 255),
 or **0** for a negative or out-of-range index. Check bounds separately to
 distinguish a missing byte from NUL. `String.byte` uses the low eight bits.
+`String.index_of_byte b s` and `String.index_of_slice sub s` return the first
+zero-based byte offset or `-1` if absent. An empty slice starts at 0. A byte
+outside 0 to 255 never matches. For example, `String.index_of_slice "a" "λa"`
+returns 2 because the first character occupies two UTF-8 bytes.
 `String.take s n` and `String.drop s n` clamp the split to the string bounds.
 `String.slice s start count` drops `start` bytes then takes `count` bytes.
 These operations can split a UTF-8 character. `String.compare` returns -1,
@@ -542,9 +643,40 @@ def main : int = head<int>{Zero} (replicate<int> (Succ Zero) 42)
 `head` takes an erased predecessor `{n:nat}` and a `vec<'a>(Succ n)`.
 The empty case is impossible. `replicate` takes a runtime `(n:nat)` because
 it matches on the length. The vector itself stores only the element and tail
-in each `Cons`, just like a list. Index conversion is limited to variables
-and constructors. See the [Core specification](lib/core/spec.md) for rules
-and limits.
+in each `Cons`, just like a list.
+
+### Total functions in indices
+
+Put `@total` on its own line before `def` to make a checked function available
+in indices. The annotation covers the entire group, including every `and`
+member. The name `total` remains an ordinary identifier.
+
+```text
+import Stdlib
+open Stdlib
+
+@total
+def add (m: nat) (n: nat): nat =
+	match m with
+	| Zero => n
+	| Succ k => Succ (add k n)
+
+def pair: vector<int>(add (Succ Zero) (Succ Zero)) =
+	Vector.append (VCons 40 VNil) (VCons 2 VNil)
+
+def main: int = Vector.head pair + Vector.head (Vector.tail pair)
+```
+
+The standard library already provides `Nat.add` with this annotation.
+`Vector.append` returns `vector<'a>(Nat.add m n)`. Matching the first vector
+reveals whether `m` is `Zero` or `Succ k`, so the checker can reduce the sum
+to `n` or `Succ (Nat.add k n)` respectively. No length addition runs at runtime
+for this type. Ordinary value calls to `Nat.add` still work.
+
+All calls within a recursive group must pass a strict subterm in a common
+argument position. See the [Core specification](lib/core/spec.md) for the
+supported fragment. Rebuild older compiled libraries with `dune build @stdlib`
+for the standard library and recompile any other `.olib` files.
 
 ## Compiler stages
 

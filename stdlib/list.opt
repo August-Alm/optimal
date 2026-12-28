@@ -1,0 +1,129 @@
+import Option
+
+type t<'a> =
+  | Nil: t<'a>
+  | Cons: 'a -> t<'a> -> t<'a>
+
+def singleton<'a> (value: 'a): t<'a> = Cons value Nil
+
+def is_empty<'a> (xs: t<'a>): bool =
+  match xs with
+  | Nil => true
+  | Cons _ _ => false
+
+def head<'a> (xs: t<'a>): Option.t<'a> =
+  match xs with
+  | Nil => Option.None
+  | Cons x _ => Option.Some x
+
+def tail<'a> (xs: t<'a>): t<'a> =
+  match xs with
+  | Nil => Nil
+  | Cons _ rest => rest
+
+def get<'a> (index: int) (xs: t<'a>): Option.t<'a> =
+  if index < 0 then Option.None
+  else
+    match xs with
+    | Nil => Option.None
+    | Cons x rest => if index = 0 then Option.Some x else get (index - 1) rest
+
+def last<'a> (xs: t<'a>): Option.t<'a> =
+  match xs with
+  | Nil => Option.None
+  | Cons x rest => if is_empty rest then Option.Some x else last rest
+
+def map<'a, 'b> (f: 'a -> 'b) (xs: t<'a>): t<'b> =
+  match xs with
+  | Nil => Nil
+  | Cons x rest => Cons (f x) (map f rest)
+
+def map_from<'a, 'b> (index: int) (f: int -> 'a -> 'b) (xs: t<'a>): t<'b> =
+  match xs with
+  | Nil => Nil
+  | Cons x rest => Cons (f index x) (map_from (index + 1) f rest)
+
+def mapi<'a, 'b> (f: int -> 'a -> 'b) (xs: t<'a>): t<'b> = map_from 0 f xs
+
+def map2<'a, 'b, 'c> (f: 'a -> 'b -> 'c) (xs: t<'a>) (ys: t<'b>): t<'c> =
+  match xs with
+  | Nil => Nil
+  | Cons x left =>
+    match ys with
+    | Nil => Nil
+    | Cons y right => Cons (f x y) (map2 f left right)
+
+def zip<'a, 'b> (xs: t<'a>) (ys: t<'b>): t<'a * 'b> = map2 (fun x y => (x, y)) xs ys
+
+def foldr<'a, 'b> (f: 'a -> 'b -> 'b) (seed: 'b) (xs: t<'a>): 'b =
+  match xs with
+  | Nil => seed
+  | Cons x rest => f x (foldr f seed rest)
+
+def foldl<'a, 'b> (f: 'b -> 'a -> 'b) (seed: 'b) (xs: t<'a>): 'b =
+  match xs with
+  | Nil => seed
+  | Cons x rest => foldl f (f seed x) rest
+
+def length<'a> (xs: t<'a>): int = foldl (fun count _ => count + 1) 0 xs
+
+def reverse<'a> (xs: t<'a>): t<'a> = foldl (fun acc x => Cons x acc) Nil xs
+
+def append<'a> (xs: t<'a>) (ys: t<'a>): t<'a> =
+  match xs with
+  | Nil => ys
+  | Cons x rest => Cons x (append rest ys)
+
+def concat<'a> (lists: t<t<'a>>): t<'a> = foldr append Nil lists
+
+def filter<'a> (keep: 'a -> bool) (xs: t<'a>): t<'a> =
+  match xs with
+  | Nil => Nil
+  | Cons x rest =>
+    let filtered = filter keep rest
+    if keep x then Cons x filtered else filtered
+
+def filter_map<'a, 'b> (f: 'a -> Option.t<'b>) (xs: t<'a>): t<'b> =
+  match xs with
+  | Nil => Nil
+  | Cons x rest =>
+    let filtered = filter_map f rest
+    match f x with
+    | Option.None => filtered
+    | Option.Some y => Cons y filtered
+
+def take<'a> (count: int) (xs: t<'a>): t<'a> =
+  if count <= 0 then Nil
+  else
+    match xs with
+    | Nil => Nil
+    | Cons x rest => Cons x (take (count - 1) rest)
+
+def drop<'a> (count: int) (xs: t<'a>): t<'a> =
+  if count <= 0 then xs
+  else
+    match xs with
+    | Nil => Nil
+    | Cons _ rest => drop (count - 1) rest
+
+def exists<'a> (test: 'a -> bool) (xs: t<'a>): bool =
+  foldr (fun x rest => if test x then true else rest) false xs
+
+def for_all<'a> (test: 'a -> bool) (xs: t<'a>): bool =
+  foldr (fun x rest => if test x then rest else false) true xs
+
+def find<'a> (test: 'a -> bool) (xs: t<'a>): Option.t<'a> =
+  match xs with
+  | Nil => Option.None
+  | Cons x rest => if test x then Option.Some x else find test rest
+
+def unfold<'a, 'b> (seed: 'b) (step: 'b -> Option.t<'a * 'b>): t<'a> =
+  match step seed with
+  | Option.None => Nil
+  | Option.Some (x, next) => Cons x (unfold next step)
+
+def initialize<'a> (count: int) (f: int -> 'a): t<'a> =
+  unfold 0 (fun index => if index >= count then Option.None else Option.Some (f index, index + 1))
+
+def replicate<'a> (count: int) (value: 'a): t<'a> =
+  if count <= 0 then Nil else Cons value (replicate (count - 1) value)

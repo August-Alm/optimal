@@ -1,9 +1,14 @@
 include Core
 
+type alias = { key : string; parameters : string list; binders : binder list; target : string }
+[@@deriving yojson]
+
 type specification =
   | Value of string * string list * ty
   | Abstract of string * string list * binder list
   | Manifest of data_decl
+  | Export_alias of alias
+  | Export_module of string * string
   | Submodule of string * signature
   | Export_signature of string
 and signature =
@@ -22,6 +27,7 @@ and item =
   | Import of string
   | Open of string
   | Declaration of data_decl
+  | Alias of alias
   | Definition of group
   | World of string * ty * string
   | Module of string * module_expr
@@ -49,4 +55,4 @@ let external_definition name signature operator : group =
     | Ignored -> call (Literal (Int 0))
     | right -> Lam ("$right", scalar right, call (Name ("$right", []))) in
   let body = Lam ("$left", scalar op.left, body) in
-  { params = []; members = [{ name; signature; body }] }
+  { total = false; params = []; members = [{ name; signature; body }] }

@@ -37,6 +37,8 @@ let run libraries prefix items =
           | Module (key, expr) ->
               let view = evaluate scope (join prefix key) expr in
               extend { empty with modules = [key, view] }
+            | Alias alias ->
+              extend { empty with types = [alias.key, Names.alias scope alias] }
           | Declaration _ ->
               let rec collect acc = function
                 | Declaration decl :: tail -> collect (decl :: acc) tail

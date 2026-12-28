@@ -1,0 +1,8 @@
+type t<'a> =
+  | None: t<'a>
+  | Some: 'a -> t<'a>
+
+val return<'a>: 'a -> t<'a>
+val bind<'a, 'b>: t<'a> -> ('a -> t<'b>) -> t<'b>
+val map<'a, 'b>: ('a -> 'b) -> t<'a> -> t<'b>
+val get_or<'a>: 'a -> t<'a> -> 'a

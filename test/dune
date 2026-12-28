@@ -6,7 +6,9 @@
 (test
  (name test_optimal)
  (deps ../lib/erased/spec.md ../examples/vectors.opt ../examples/vectors.opti ../examples/map_parallel.opt
-	 ../stdlib/float.opt ../stdlib/float.opti
+	 (glob_files ../stdlib/compiled/*.olib)
+	../stdlib/option.opt ../stdlib/option.opti ../stdlib/float.opt ../stdlib/float.opti
+	../stdlib/int.opt ../stdlib/int.opti ../stdlib/bool.opt ../stdlib/bool.opti
 		 ../stdlib/string.opt ../stdlib/string.opti ../stdlib/io.opt ../stdlib/io.opti
 		../stdlib/result.opt ../stdlib/result.opti
 				 demand.opt native.opt sine-runner)
@@ -30,10 +32,11 @@
 
 (rule
  (alias runtest)
- (deps native_float.opt sine-runner ../stdlib/float.opt ../stdlib/float.opti)
+ (deps native_float.opt sine-runner ../stdlib/option.opt ../stdlib/option.opti ../stdlib/float.opt ../stdlib/float.opti)
  (action
   (progn
-	(run %{exe:../bin/main.exe} ../stdlib/float.opt float.olib)
+	(run %{exe:../bin/main.exe} ../stdlib/option.opt option.olib)
+	(run %{exe:../bin/main.exe} -l option.olib ../stdlib/float.opt float.olib)
 	(run %{exe:../bin/main.exe} --fold off -l float.olib native_float.opt float.sine)
 	(with-stderr-to float.report
 	 (run %{exe:../bin/main.exe} --native --report --fold off -l float.olib native_float.opt float.exe))

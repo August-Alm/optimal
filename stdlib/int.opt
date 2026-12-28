@@ -1,0 +1,22 @@
+import Option
+
+external length : string -> int = "LEN"
+external get : string -> int -> int = "GET"
+external to_string : int -> string = "INT_STRING"
+
+def digits (text: string) (index: int) (negative: bool) (total: int): Option.t<int> =
+  if index = length text then Option.Some (if negative then total else -total)
+  else
+    let digit = get text index - 48
+    let last = if negative then 8 else 7
+    if digit < 0 then Option.None
+    else if digit > 9 then Option.None
+    else if total < -57646075230342348 then Option.None
+    else if (if total = -57646075230342348 then digit > last else false) then Option.None
+    else digits text (index + 1) negative (total * 10 - digit)
+
+def parse (text: string): Option.t<int> =
+  let first = get text 0
+  let negative = first = 45
+  let start = if negative then 1 else if first = 43 then 1 else 0
+  if start >= length text then Option.None else digits text start negative 0

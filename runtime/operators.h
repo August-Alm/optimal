@@ -24,6 +24,58 @@ static inline port float_floor(port value, port ignored) { (void)ignored; return
 static inline port float_ceiling(port value, port ignored) { (void)ignored; return fnum(ceil(flt(value))); }
 static inline port float_round(port value, port ignored) { (void)ignored; return fnum(round(flt(value))); }
 
+static inline port number_string(const char *text, size_t length) {
+    buf *result = bnew(length);
+    memcpy(result->d, text, length);
+    return (port)result | BUF;
+}
+
+static inline port int_string(port value, port ignored) {
+    (void)ignored;
+    char text[32];
+    int length = snprintf(text, sizeof text, "%lld", (long long)INT(value));
+    return number_string(text, length);
+}
+
+static inline port float_parse(port text, port ignored) {
+    (void)ignored;
+    buf *source = BUFP(text);
+    char *decimal = malloc(source->len + 1);
+    if (!decimal) abort();
+    int separator = 0, digits = 0;
+    double value = NAN;
+    for (u64 index = 0; index < source->len; index++) {
+        unsigned char byte = source->d[index];
+        if (byte >= '0' && byte <= '9') digits = 1;
+        else if ((byte == '.' || byte == ',') && !separator) {
+            separator = 1;
+            byte = '.';
+        } else if (index || (byte != '+' && byte != '-')) goto done;
+        decimal[index] = byte;
+    }
+    decimal[source->len] = 0;
+    if (digits) value = strtod(decimal, NULL);
+done:
+    free(decimal);
+    drop(text);
+    return fnum(isfinite(value) ? value : NAN);
+}
+
+static inline port float_string(port number, port ignored) {
+    (void)ignored;
+    double value = flt(number);
+    if (isnan(value)) return number_string("nan", 3);
+    if (isinf(value)) return value < 0 ? number_string("-inf", 4) : number_string("inf", 3);
+    char text[384];
+    int places = value != 0 && fabs(value) < 1 ? (int)-log10(fabs(value)) : 0;
+    for (;;) {
+        int length = snprintf(text, sizeof text, "%.*f", places, value);
+        if (length < 0 || (size_t)length >= sizeof text) abort();
+        if (fnum(strtod(text, NULL)) == number) return number_string(text, length);
+        places++;
+    }
+}
+
 static inline port string_compare(port left, port right) {
     buf *a = BUFP(left), *b = BUFP(right);
     int result = memcmp(a->d, b->d, a->len < b->len ? a->len : b->len);
@@ -31,6 +83,35 @@ static inline port string_compare(port left, port right) {
     drop(left);
     drop(right);
     return NUMP((result > 0) - (result < 0));
+}
+
+static inline port string_index_byte(port byte, port text) {
+    buf *source = BUFP(text);
+    i64 value = INT(byte);
+    const unsigned char *start = (const unsigned char *)source->d;
+    const unsigned char *found = value >= 0 && value <= 255 ? memchr(start, value, source->len) : NULL;
+    i64 index = found ? found - start : -1;
+    drop(text);
+    return NUMP(index);
+}
+
+static inline port string_index_slice(port slice, port text) {
+    buf *needle = BUFP(slice), *source = BUFP(text);
+    const unsigned char *start = (const unsigned char *)source->d;
+    i64 index = needle->len ? -1 : 0;
+    if (needle->len && needle->len <= source->len) {
+        const unsigned char *cursor = start, *end = start + (source->len - needle->len) + 1;
+        while ((cursor = memchr(cursor, needle->d[0], end - cursor))) {
+            if (!memcmp(cursor, needle->d, needle->len)) {
+                index = cursor - start;
+                break;
+            }
+            cursor++;
+        }
+    }
+    drop(slice);
+    drop(text);
+    return NUMP(index);
 }
 
 static inline port string_part(port value, port count, int suffix) {

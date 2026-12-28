@@ -1,0 +1,17 @@
+module Option = Option
+module Result = Result
+module Nat = Nat
+module List = List
+module Vector = Vector
+module Bool = Bool
+module Int = Int
+module Float = Float
+module String = String
+module Io = Io
+
+type option<'a> = Option.t<'a>
+type result<'a, 'e> = Result.t<'a, 'e>
+type nat = Nat.t
+type list<'a> = List.t<'a>
+type vector<'a>(n: nat) = Vector.t<'a>(n)
+type io<'a> = Io.t<'a>

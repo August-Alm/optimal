@@ -17,6 +17,7 @@ let distinct names =
     fail "duplicate binder"
 
 type context = {
+  totals : (string, total_function) Hashtbl.t;
   families : (string * data_decl) list;
   params : string list;
   locals : (string * (relevance * ty * index)) list;
@@ -31,14 +32,37 @@ let bind env name mode ty value =
 let fork env = { env with equations = ref !(env.equations) }
 let flexible name = String.starts_with ~prefix:"?" name
 
+let total env name = match Hashtbl.find_opt env.totals name with
+  | Some fn -> fn
+  | None -> fail "index function %s must be declared @total" (display_name name)
+
+exception Stuck
+
+let rec reduce env name args =
+  let fn = total env name in
+  let rec eval locals = function
+    | Local key -> List.assoc key locals
+    | Build (tag, fields) -> Constructor (tag, List.map (eval locals) fields)
+    | Invoke (callee, fields) -> reduce env callee (List.map (eval locals) fields)
+    | Let (key, value, body) -> eval ((key, eval locals value) :: locals) body
+    | Cases (value, arms) ->
+        match eval locals value with
+        | Constructor (tag, fields) ->
+            let names, body = find "total alternative" tag arms in
+            eval (zip tag names fields @ locals) body
+        | Variable _ | Call _ -> raise Stuck in
+  try eval (zip name (List.map fst fn.inputs) args) fn.equation
+  with Stuck -> Call (name, args)
+
 let rec normal env = function
   | Variable name as term -> (match List.assoc_opt name !(env.equations) with
       | None -> term | Some value -> normal env value)
   | Constructor (tag, fields) -> Constructor (tag, List.map (normal env) fields)
+  | Call (name, args) -> reduce env name (List.map (normal env) args)
 
 let rec occurs name = function
   | Variable other -> name = other
-  | Constructor (_, fields) -> List.exists (occurs name) fields
+  | Constructor (_, fields) | Call (_, fields) -> List.exists (occurs name) fields
 
 exception Clash
 
@@ -61,6 +85,8 @@ let rec unify ~refine env left right =
   | Variable name, value | value, Variable name when refine -> assign name value
   | Constructor (tag, fields), Constructor (other, args) when tag = other ->
       List.iter2 (unify ~refine env) fields args
+    | (Call _, _) | (_, Call _) when refine ->
+      fail "cannot refine a stuck index function; match its argument first"
   | _ -> raise Clash
 
 let resolve env ty = match !(env.solutions) with
@@ -122,6 +148,10 @@ let sort env = function
   | _ -> fail "index sort must be a closed, unindexed data family"
 
 let rec term env expected = function
+  | Call (name, values) ->
+      let fn = total env name in
+      equal env expected fn.output;
+      Call (name, List.map (fun ((_, ty), value) -> term env ty value) (zip name fn.inputs values))
   | Variable name ->
       let _, ty, value = find "index" name env.locals in
       equal env expected ty; value
@@ -195,5 +225,5 @@ let extend initial declarations =
 
 let create declarations =
   extend
-    { families = []; params = []; locals = []; equations = ref []; solutions = ref []; serial = ref 0 }
+    { totals = Hashtbl.create 8; families = []; params = []; locals = []; equations = ref []; solutions = ref []; serial = ref 0 }
     declarations
