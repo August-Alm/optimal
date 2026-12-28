@@ -33,7 +33,7 @@ type definition =
 
 type image = definition array
 
-let encode buffers port =
+let encode ?(opcode = fun name -> (Operators.find name).code) buffers port =
   let pack value shift tag =
     Int64.(logor (shift_left (of_int value) shift) tag)
   in
@@ -47,7 +47,7 @@ let encode buffers port =
         | Add -> 0 | Sub -> 1 | Mul -> 2 | Div -> 3 | Rem -> 4
         | Eq -> 10 | Lt -> 11 | Swi -> 23
         | Push -> 24 | Call -> 25
-        | Native name -> (Operators.find name).code
+        | Native name -> opcode name
       in
       pack node 17 (Int64.of_int ((code lsl 4) lor 10))
   | Ref number -> pack number 4 5L
@@ -55,7 +55,7 @@ let encode buffers port =
   | Dup (label, node) ->
       pack node 17 (Int64.of_int ((label lsl 4) lor 9))
 
-let write channel (image : image) =
+let write ?opcode channel (image : image) =
   let buffer = Bytes.create 8 in
   let word value =
     Bytes.set_int64_ne buffer 0 value;
@@ -71,7 +71,7 @@ let write channel (image : image) =
     collect definition.root;
     Array.iter collect definition.slots;
     List.iter (fun (left, right) -> collect left; collect right) definition.redexes) image;
-  let port value = word (encode buffers value) in
+  let port value = word (encode ?opcode buffers value) in
   count (Array.length image);
   count (Queue.length ordered);
   Queue.iter (fun bytes ->

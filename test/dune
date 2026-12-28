@@ -8,8 +8,22 @@
  (deps ../lib/erased/spec.md ../examples/vectors.opt ../examples/vectors.opti ../examples/map_parallel.opt
 		 ../stdlib/string.opt ../stdlib/string.opti ../stdlib/io.opt ../stdlib/io.opti
 		../stdlib/result.opt ../stdlib/result.opti
-		 demand.opt sine-runner)
+				 demand.opt native.opt sine-runner)
  (libraries optimal unix))
+
+(rule
+ (alias runtest)
+ (deps native.opt sine-runner)
+ (action
+  (progn
+	(run %{exe:../bin/main.exe} native.opt graph.sine)
+	(run %{exe:../bin/main.exe} --native native.opt "native test")
+	(with-stdout-to graph.result
+	(run perl -e "alarm 5; exec {$ARGV[0]} @ARGV or die $!" ./sine-runner graph.sine))
+	(with-stdout-to native.result
+	(run perl -e "alarm 5; exec {$ARGV[0]} @ARGV or die $!" "./native test"))
+	(diff graph.result native.result)
+	(run perl -e "die unless <> eq qq(42\\n)" native.result))))
 
 (rule
  (alias runtest)

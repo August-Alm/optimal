@@ -18,8 +18,9 @@ for my $lib (qw(string result)) {
     build($compiler, "stdlib/$lib.opt", "$work/$lib.olib");
 }
 build($compiler, '-l', "$work/result.olib", 'stdlib/io.opt', "$work/io.olib");
-build($compiler, '-l', "$work/string.olib", '-l', "$work/io.olib",
-      'examples/percent.opt', "$work/percent.sine");
+my @source = ('-l', "$work/string.olib", '-l', "$work/io.olib", 'examples/percent.opt');
+build($compiler, @source, "$work/percent.sine");
+build($compiler, '--native', @source, "$work/native");
 build('ocamlopt', '-O3', '-c', 'examples/percent.ml', '-o', "$work/percent.cmx");
 build('ocamlopt', '-O3', "$work/percent.cmx", '-o', "$work/percent");
 
@@ -28,7 +29,7 @@ sub measure {
     my $pid = fork() // die $!;
     if (!$pid) {
         alarm 5;
-        exec @_ or die $!;
+        exec {$_[0]} @_ or die $!;
     }
     waitpid($pid, 0);
     die "Failed: @_ (status $?)\n" if $?;
@@ -36,7 +37,7 @@ sub measure {
 }
 
 chdir $work or die $!;
-my @commands = (["$root/SINE/sine", 'percent.sine'], ['./percent']);
+my @commands = (["$root/SINE/sine", 'percent.sine'], ['./native'], ['./percent']);
 my $block = pack('C*', 0 .. 255);
 my $encoded = $block;
 $encoded =~ s/([^A-Za-z0-9._~-])/sprintf('%%%02X', ord($1))/ge;
@@ -46,9 +47,10 @@ for my $kib (64, 256) {
     open my $input, '>:raw', 'input.bin' or die $!;
     print {$input} $block x ($kib * 4);
     close $input or die $!;
-    my @times = ([], []);
+    my @times = map { [] } @commands;
     for my $round (0 .. 7) {
-        for my $index ($round % 2, 1 - $round % 2) {
+        for my $offset (0 .. $#commands) {
+            my $index = ($round + $offset) % @commands;
             unlink 'output.txt' or die $! if -e 'output.txt';
             my $ms = measure(@{$commands[$index]});
             open my $output, '<:raw', 'output.txt' or die $!;
@@ -57,8 +59,8 @@ for my $kib (64, 256) {
             push @{$times[$index]}, $ms if $round;
         }
     }
-    my ($optimal, $ocaml) = map { (sort { $a <=> $b } @$_)[3] } @times;
-    printf "%d KiB -> %d bytes: Optimal %.3f ms, OCaml %.3f ms, ratio %.2fx\n",
-        $kib, length($expected), $optimal, $ocaml, $optimal / $ocaml;
+    my ($graph, $native, $ocaml) = map { (sort { $a <=> $b } @$_)[3] } @times;
+    printf "%d KiB -> %d bytes: graph %.3f ms, native %.3f ms, OCaml %.3f ms, native/OCaml %.2fx\n",
+        $kib, length($expected), $graph, $native, $ocaml, $native / $ocaml;
 }
 chdir $root or die $!;

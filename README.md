@@ -27,6 +27,53 @@ The compiler emits direct sharing graphs. Set `SINE_PROFILE=1`
 to see definition expansions and fan commutations grouped by compilation site.
 Run `opam exec -- dune runtest` for the compiler and native readback tests.
 
+## Standalone executables
+
+```sh
+opam exec -- dune exec optimal -- --native examples/map_parallel.opt /tmp/map
+/tmp/map -s
+```
+
+`--native` uses the host `cc` (GNU C11 and pthreads) to link the SINE runtime,
+graph image and generated scalar functions into one executable. Without an output
+argument it writes `SOURCE.exe` in place of `SOURCE.opt`. No separate runtime,
+image or library files are needed to run it. `-l`, `--fold`, `SINE_WORKERS`
+and `SINE_PROFILE` work as for graph execution. `-s` counts graph interactions,
+not calls or iterations inside generated C functions.
+
+After checking types and ranks, the compiler looks for monomorphic functions
+with one or more `int` or `bool` arguments and an `int` or `bool` result. It
+supports arithmetic, comparisons, conditionals, scalar `let` bindings and
+fully applied calls to eligible earlier functions or members of the same
+recursive group. For example, both functions here can run in C:
+
+```ocaml
+def square (value: int): int = value * value
+def sum_squares (count: int): int =
+	if count <= 0 then 0 else square count + sum_squares (count - 1)
+```
+
+Every member of a recursive group must pass the demand check. Each path must
+need every argument, possibly through another strict scalar call. A local
+binding that might be skipped must have a provably terminating initializer
+(currently, a call-free expression). Otherwise the group stays in the graph,
+so a discarded expression cannot introduce divergence.
+
+Tail calls within a group jump directly to the next body with simultaneous
+argument updates. Non-tail recursion saves return frames on a growable heap
+stack. Arithmetic wraps at 60 bits as in SINE. Graph calls with more than two
+arguments pack the leading scalars into a temporary buffer; calls between
+native functions do not need this packing. Partial application remains in
+the graph.
+
+Other functions, including those from compiled libraries, stay in the graph.
+Omit `--native` to produce a portable SINE image. Run
+`opam exec -- perl examples/bench_iterate.pl` to compare the original graph,
+handwritten C operator, automatic native build and OCaml on the same map.
+`opam exec -- perl examples/bench_percent.pl` compares graph, native and OCaml
+execution on binary input. String operations still use SINE operators, but
+scalar helpers such as the byte classification predicate can run in C.
+
 ## Separate compilation
 
 Every library needs an implementation and a sibling signature with the same

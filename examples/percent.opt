@@ -24,9 +24,10 @@ def range (text: string) (start: int) (count: int): string =
     let half = count / 2
     range text start half ++ range text (start + half) (count - half)
 
-def process (file: Io.handle): Io.t<unit> = do Io {
-  let! text = Io.read_file "input.bin"
-  return! Io.write_handle file (range text 0 (String.length text))
-}
+def process (file: Io.handle): Io.t<unit> =
+  do Io {
+    let! text = Io.read_file "input.bin"
+    return! Io.write_handle file (range text 0 (String.length text))
+  }
 
 def main: Io.t<unit> = Io.with_file "output.txt" Io.Write process

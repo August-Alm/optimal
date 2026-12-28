@@ -96,6 +96,29 @@ let () =
 
 let surface text = Optimal.Desugar.program (Optimal.Lang.parse text)
 
+let () =
+	let eligible body =
+		let program = surface ("def step (count: int) (value: int): int = " ^ body ^
+			"\ndef main: int = step 3 1\n") in
+		let definition = List.hd (List.hd program.library).members in
+		try ignore (Optimal.Scalar.analyze ~base:0 ~resolve:(fun _ _ -> assert false) [definition]); true
+		with Optimal.Scalar.Unsupported -> false in
+	assert (eligible "if count <= 0 then value else step (count - 1) ((value * 3 + 1) % 100003)");
+	assert (not (eligible "if count <= 0 then 42 else step (count - 1) value"));
+	assert (not (eligible "if count <= 0 then value else step (count - 1) 42"));
+	assert (eligible "if count <= 0 then value else 1 + step (count - 1) value")
+
+let () =
+	let source = In_channel.with_open_text "native.opt" In_channel.input_all in
+	let functions = Hashtbl.create 16 in
+	ignore (Optimal.Compile.client ~loops:functions (Optimal.Imports.create []) (Optimal.Lang.parse source));
+	assert (Hashtbl.length functions = 11);
+	let entries = Hashtbl.to_seq_values functions |> List.of_seq in
+	assert (List.exists (fun (_, (fn : Optimal.Scalar.func)) -> fn.arity = 4) entries);
+	assert (List.exists (fun (code, (fn : Optimal.Scalar.func)) -> code <> fn.group) entries);
+	assert (List.exists (fun (_, (fn : Optimal.Scalar.func)) ->
+		match fn.body with Let (Call _, _) -> true | _ -> false) entries)
+
 let run_bytes ?failure ?(streaming=false) input image =
 	let file = Filename.temp_file "optimal" ".sine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
@@ -125,6 +148,15 @@ let native core = run_image (Optimal.Compile.executable core)
 
 let () =
 	let source = In_channel.with_open_text "../examples/map_parallel.opt" In_channel.input_all in
+	let loops = Hashtbl.create 4 in
+	let hybrid = Optimal.Compile.client ~loops (Optimal.Imports.create []) (Optimal.Lang.parse source) in
+	assert (Hashtbl.length loops = 2);
+	let used = ref false in
+	let opcode name = used := true; Optimal.Scalar.opcode loops name in
+	let file = Filename.temp_file "hybrid" ".sine" in
+	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
+		Out_channel.with_open_bin file (fun channel -> Optimal.Sine.write ~opcode channel hybrid));
+	assert !used;
 	let image = Optimal.Compile.executable (surface source) in
 	assert (run_bytes ~streaming:true "" image = "-224255\n")
 

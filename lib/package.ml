@@ -1,6 +1,6 @@
 open Artifact
 
-let build ?main name available items =
+let build ?main ?loops name available items =
   let plan, scope, interface = Elaborate.run available.Imports.libraries name items in
   let imports = Imports.select available plan.imports in
   let declarations = List.rev plan.declarations in
@@ -17,6 +17,7 @@ let build ?main name available items =
   let context = Array.of_list decls in
   let groups = ref [] and entries = ref [] in
   let symbols = Hashtbl.create 32 in
+  let scalars = Hashtbl.create 16 in
   let register entry =
     let names = List.mapi (fun index (member : member) ->
       globals := (member.name, member.dependent) :: !globals;
@@ -66,10 +67,15 @@ let build ?main name available items =
         let target owner index = Template.Export (match owner with
           | None -> (List.nth source.members index).name
           | Some offset -> List.nth (fst (List.nth names offset)) index) in
-        let member (source : Core.ty Core.member) (definition : Terms.definition) =
+        let bodies = match loops with
+          | Some table ->
+              let exports = List.map (fun (member : Core.ty Core.member) -> member.name) source.members in
+              Scalar.specialize table scalars exports names group
+          | None -> List.map (fun (member : Terms.definition) -> member.body) group.members in
+        let member (source : Core.ty Core.member) ((definition : Terms.definition), body) =
           { name = source.name; dependent = parameters, source.signature; signature = definition.signature;
-            implementation = Lower.template context target definition.body } in
-        register { scheme; members = List.map2 member source.members group.members }
+            implementation = Lower.template context target body } in
+        register { scheme; members = List.map2 member source.members (List.combine group.members bodies) }
   in
   List.iter step (List.rev plan.steps);
   let groups = List.take (List.length !groups - List.length imported) !groups in

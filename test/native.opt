@@ -1,0 +1,62 @@
+def down (count: int): int =
+  if count <= 0 then count else down (count - 1)
+
+def gcd (left: int) (right: int): int =
+  if right = 0 then left else gcd right (left % right)
+
+def square (count: int) (value: int): int =
+  if count <= 0 then value else square (count - 1) (value * value)
+
+def arithmetic (count: int) (value: int): int =
+  if count <= 0 then value
+  else arithmetic (count - 1) (((value + 1) / (0 - 1)) + value / 0 + value % 0)
+
+def diverge (value: int): int = diverge value
+
+def lazy (count: int) (value: int): int =
+  if count <= 0 then value else lazy (count - 1) 42
+
+def rotate (count: int) (first: int) (second: int) (third: int): int =
+  if count <= 0 then first * 100 + second * 10 + third
+  else rotate (count - 1) second third first
+
+def even (count: int): bool = if count = 0 then true else odd (count - 1)
+and odd (count: int): bool = if count = 0 then false else even (count - 1)
+
+def fib (count: int): int =
+  if count <= 1 then count else fib (count - 1) + fib (count - 2)
+
+def twice (value: int): int = value + value
+
+def combine (count: int): int =
+  let result = fib count
+  if even count then twice result + result else rotate count result result result
+
+def forward (count: int) (value: int): int =
+  if count <= 0 then value else discard (count - 1) value
+and discard (count: int) (value: int): int =
+  if count <= 0 then 42 else forward (count - 1) value
+
+def local (count: int): int =
+  let unused = diverge count
+  if count <= 0 then 42 else unused + unused
+
+def checks (count: int): int =
+  let partial = rotate 4 1
+  if partial 2 3 + partial 3 4 = 572 then
+    if combine 10 + combine 9 = 3939 then
+      if forward 1 (diverge count) = 42 then local count else 7
+    else 6
+  else 5
+
+def main: int =
+  let partial = gcd 1071
+  if down 50 = 0 then
+    if partial 462 = 21 then
+      if square 1 576460752303423487 = 1 then
+        if arithmetic 1 576460752303423487 = (0 - 576460752303423487 - 1) then
+          if checks 0 = 42 then lazy 1 (diverge 0) else 8
+        else 4
+      else 3
+    else 2
+  else 1

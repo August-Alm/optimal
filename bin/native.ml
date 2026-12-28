@@ -1,0 +1,186 @@
+open Optimal
+open Scalar
+
+let binary = function
+  | Primitive.Add -> "add" | Sub -> "sub" | Mul -> "mul" | Div -> "div" | Rem -> "rem"
+  | Eq -> "eq" | Ne -> "ne" | Lt -> "lt" | Le -> "le" | Gt -> "gt" | Ge -> "ge"
+  | Native _ -> assert false
+
+let emit_group channel functions members =
+  let base = fst (List.hd members) in
+  let code = Buffer.create 512 in
+  let emit fmt = Printf.bprintf code fmt in
+  let slot index = Printf.sprintf "current.vars[%d]" index in
+  let next = ref 0 and width = ref 0 and returns = ref 0 in
+  let fresh () = let index = !next in incr next; slot index in
+  let rec value env = function
+    | Variable index -> List.nth env index
+    | Constant number -> Printf.sprintf "(%dLL)" number
+    | expr -> let dest = fresh () in compile env (Some dest) expr; dest
+  and compile env dest expr =
+    let finish result = match dest with
+      | None -> emit "result = %s; goto done;\n" result
+      | Some target -> emit "%s = %s;\n" target result in
+    match expr with
+    | Variable _ | Constant _ -> finish (value env expr)
+    | Binary (op, left, right) ->
+        let left = value env left in
+        let right = value env right in
+        finish (Printf.sprintf "scalar_%s(%s, %s)" (binary op) left right)
+    | Let (init, body) ->
+        let local = value env init in
+        compile (local :: env) dest body
+    | Branch (test, yes, no) ->
+        emit "if (%s) {\n" (value env test);
+        compile env dest yes;
+        emit "} else {\n";
+        compile env dest no;
+        emit "}\n"
+    | Call (target, args) ->
+        let args = List.map (value env) args |> String.concat ", " in
+        let callee = List.assoc target functions in
+        if callee.group <> base then
+          finish (Printf.sprintf "group%d(%d, (i64[]){%s})" callee.group target args)
+        else begin
+          Option.iter (fun _ ->
+            incr returns;
+            emit "if (depth == capacity) { capacity = capacity ? capacity * 2 : 16;\n";
+            emit "if (capacity > SIZE_MAX / sizeof *stack) abort();\n";
+            emit "stack = realloc(stack, capacity * sizeof *stack); if (!stack) abort(); }\n";
+            emit "current.pc = %d; stack[depth++] = current;\n" !returns) dest;
+          emit "{ i64 args[] = {%s}; memcpy(current.vars, args, sizeof args); }\n" args;
+          emit "goto fn%d;\n" target;
+          Option.iter (fun target -> emit "resume%d: %s = result;\n" !returns target) dest
+        end in
+  List.iter (fun (index, fn) ->
+    next := fn.arity;
+    emit "fn%d:\n" index;
+    compile (List.init fn.arity slot |> List.rev) None fn.body;
+    width := max !width !next) members;
+  let out fmt = Printf.fprintf channel fmt in
+  out "static i64 group%d(unsigned entry, const i64 *args) {\n" base;
+  out "struct frame { i64 vars[%d]; unsigned pc; } current = {0};\n" !width;
+  if !returns > 0 then out "struct frame *stack = NULL; size_t depth = 0, capacity = 0;\n";
+  out "i64 result; switch (entry) {\n";
+  List.iter (fun (index, fn) ->
+    out "case %d: memcpy(current.vars, args, %d * sizeof(i64)); goto fn%d;\n" index fn.arity index) members;
+  out "default: abort(); }\n";
+  Buffer.output_buffer channel code;
+  out "done:\n";
+  if !returns > 0 then begin
+    out "if (depth) { current = stack[--depth]; switch (current.pc) {\n";
+    for index = 1 to !returns do out "case %d: goto resume%d;\n" index index done;
+    out "default: abort(); }} free(stack);\n"
+  end;
+  out "return result; }\n"
+
+let emit_wrapper channel (code, fn) =
+  let emit fmt = Printf.fprintf channel fmt in
+  emit "static port loop%d(port left, port right) {\ni64 args[%d];\n" code fn.arity;
+  if fn.arity <= 2 then emit "args[0] = INT(left);\n"
+  else emit "memcpy(args, BUFP(left)->d, %d * sizeof(i64)); drop(left);\n" (fn.arity - 1);
+  if fn.arity > 1 then emit "args[%d] = INT(right);\n" (fn.arity - 1) else emit "(void)right;\n";
+  emit "return NUMP(group%d(%d, args));\n}\n" fn.group code
+
+let operators = {|#include "runtime/operators.h"
+#undef SINE_OPERATOR_LIST
+#define SINE_OPERATOR_LIST "loops.def"
+static inline port scalar_pack(port left, port right) {
+  i64 first = INT(left), last = INT(right);
+  u64 size = TAG(left) == BUF ? BUFP(left)->len : sizeof first;
+  buf *result = bnew(size + sizeof last);
+  if (TAG(left) == BUF) memcpy(result->d, BUFP(left)->d, size);
+  else memcpy(result->d, &first, size);
+  memcpy(result->d + size, &last, sizeof last);
+  drop(left);
+  return (port)result | BUF;
+}
+static inline i64 scalar_add(i64 left, i64 right) { return INT(NUMP(left + right)); }
+static inline i64 scalar_sub(i64 left, i64 right) { return INT(NUMP(left - right)); }
+static inline i64 scalar_mul(i64 left, i64 right) { return INT(NUMP((u64)left * (u64)right)); }
+static inline i64 scalar_div(i64 left, i64 right) { return right ? INT(NUMP(left / right)) : 0; }
+static inline i64 scalar_rem(i64 left, i64 right) { return right ? left % right : 0; }
+static inline i64 scalar_eq(i64 left, i64 right) { return left == right; }
+static inline i64 scalar_ne(i64 left, i64 right) { return left != right; }
+static inline i64 scalar_lt(i64 left, i64 right) { return left < right; }
+static inline i64 scalar_le(i64 left, i64 right) { return left <= right; }
+static inline i64 scalar_gt(i64 left, i64 right) { return left > right; }
+static inline i64 scalar_ge(i64 left, i64 right) { return left >= right; }
+|}
+
+let driver = {|};
+int main(int argc, char **argv) {
+    sine_load(image);
+    struct timespec start, finish;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    port result = sine_run();
+    clock_gettime(CLOCK_MONOTONIC, &finish);
+    if (result != TOK) {
+        sine_show(stdout, result);
+        putchar('\n');
+    }
+    if (argc > 1 && !strcmp(argv[1], "-s")) {
+        double elapsed = finish.tv_sec - start.tv_sec + (finish.tv_nsec - start.tv_nsec) / 1e9;
+        fprintf(stderr, "%llu interactions, %.6f s\n", (unsigned long long)sine_itrs, elapsed);
+    }
+    return 0;
+}
+|}
+
+let build source output loops image =
+  if Sys.file_exists output then begin
+    let input = Unix.stat source and target = Unix.stat output in
+    if input.st_dev = target.st_dev && input.st_ino = target.st_ino then
+      raise (Types.Error "native output would overwrite the source");
+    if target.st_kind <> Unix.S_REG then raise (Types.Error "expected a regular output file")
+  end;
+  let dir = Filename.temp_dir "optimal-" "" in
+  let path = Filename.concat dir in
+  let write file = Out_channel.with_open_bin (path file) in
+  let rec remove file =
+    if Sys.is_directory file then begin
+      Array.iter (fun child -> remove (Filename.concat file child)) (Sys.readdir file);
+      Sys.rmdir file
+    end else Sys.remove file in
+  Fun.protect ~finally:(fun () -> remove dir) (fun () ->
+    List.iter (fun folder -> Sys.mkdir (path folder) 0o700) ["SINE"; "runtime"];
+    List.iter (fun (file, contents) -> write file (fun channel -> output_string channel contents))
+      Embedded.sources;
+    write "program.sine" (fun channel -> Sine.write ~opcode:(Scalar.opcode loops) channel image);
+    let entries = Hashtbl.to_seq_values loops |> List.of_seq |> List.sort compare in
+    write "loops.h" (fun channel ->
+      output_string channel operators;
+      let rec groups = function
+        | [] -> ()
+        | (_, fn) :: _ as remaining ->
+        let members, rest = List.partition (fun (_, other) -> other.group = fn.group) remaining in
+        emit_group channel entries members;
+        groups rest in
+      groups entries;
+      List.iter (emit_wrapper channel) entries);
+    write "loops.def" (fun channel ->
+      output_string channel "#include \"runtime/operators.def\"\n";
+      if List.exists (fun (_, loop) -> loop.arity > 2) entries then
+        Printf.fprintf channel "CUSTOM(PACK_ARGS, %d, Int, Int, String, scalar_pack)\n" first_code;
+      List.iter (fun (code, loop) ->
+        Printf.fprintf channel "CUSTOM(LOOP%d, %d, %s, %s, Int, loop%d)\n"
+          code code (if loop.arity > 2 then "String" else "Int")
+          (if loop.arity > 1 then "Int" else "Ignored") code) entries);
+    write "program.c" (fun channel ->
+      output_string channel "#include <time.h>\n#define SINE_EXTENSIONS \"loops.h\"\n#include \"SINE/sine.c\"\nstatic const port image[] = {\n";
+      In_channel.with_open_bin (path "program.sine") (fun input ->
+        let bytes = Bytes.create 8 in
+        for _ = 1 to in_channel_length input / 8 do
+          really_input input bytes 0 8;
+          Printf.fprintf channel "0x%LxULL,\n" (Bytes.get_int64_ne bytes 0)
+        done);
+      output_string channel driver);
+    let staged = Filename.temp_file ~temp_dir:(Filename.dirname output) ".optimal-" ".exe" in
+    Fun.protect ~finally:(fun () -> if Sys.file_exists staged then Sys.remove staged) (fun () ->
+      let args = [|"cc"; "-O3"; "-std=gnu11"; "-pthread"; "-I"; dir; path "program.c"; "-o"; staged|] in
+      let pid = Unix.create_process "cc" args Unix.stdin Unix.stdout Unix.stderr in
+      match snd (Unix.waitpid [] pid) with
+      | Unix.WEXITED 0 ->
+          Sys.rename staged output;
+          Printf.eprintf "native: %d scalar function(s)\n" (List.length entries)
+      | _ -> raise (Types.Error "native C compilation failed")))

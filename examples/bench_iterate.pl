@@ -25,8 +25,10 @@ sub generate {
 }
 
 build('cp', '-R', 'bin', 'lib', 'dune-project', $work);
+mkdir "$work/SINE" or die $!;
+build('cp', 'SINE/sine.c', glob('SINE/*.h'), "$work/SINE");
 mkdir "$work/runtime" or die $!;
-build('cp', 'runtime/operators.ml.in', "$work/runtime");
+build('cp', 'runtime/operators.ml.in', glob('runtime/*.h'), "$work/runtime");
 generate('runtime/operators.def', read_all('runtime/operators.def') .
     "\nCUSTOM(ITERATE, 67, Int, Int, Int, native_iterate)\n");
 build('dune', 'build', '--root', $work, 'bin/main.exe');
@@ -34,7 +36,7 @@ my $driver = read_all('SINE/main.c');
 $driver =~ s/%\.3f s/%.6f s/;
 generate('main.c', $driver);
 build('cc', '-O3', '-std=gnu11', '-pthread', '-ISINE', '-Iexamples', "-I$work/runtime",
-      '-DSINE_EXTENSIONS="iterate.h"', "$work/main.c", 'SINE/sine.c', '-o', "$work/sine");
+    '-DSINE_EXTENSIONS="iterate.h"', "$work/main.c", 'SINE/sine.c', '-o', "$work/graph-runner");
 
 my $source = read_all('examples/map_parallel.opt');
 $source =~ s/def iterate\b.*?(?=def transform\b)/external iterate : int -> int -> int = "ITERATE"\n\n/s
@@ -42,13 +44,15 @@ $source =~ s/def iterate\b.*?(?=def transform\b)/external iterate : int -> int -
 generate('hybrid.opt', $source);
 build($compiler, 'examples/map_parallel.opt', "$work/graph.sine");
 build($compiler, "$work/hybrid.opt", "$work/hybrid.sine");
+build('dune', 'exec', 'optimal', '--', '--native', 'examples/map_parallel.opt', "$work/native");
 build('ocamlopt', '-O3', '-I', '+unix', '-c', 'examples/map_parallel.ml', '-o', "$work/map_parallel.cmx");
 build('ocamlopt', '-O3', '-I', '+unix', 'unix.cmxa', "$work/map_parallel.cmx", '-o', "$work/ocaml");
 
 sub measure {
     my ($name, $workers) = @_;
     local $ENV{SINE_WORKERS} = $workers;
-    my @command = $workers ? ("$work/sine", "$work/$name.sine", '-s') : ("$work/ocaml");
+    my @command = $name eq 'native' ? ("$work/native", '-s') :
+        $workers ? ("$work/graph-runner", "$work/$name.sine", '-s') : ("$work/ocaml");
     my $pid = fork() // die $!;
     if (!$pid) {
         open STDOUT, '>', "$work/result" or die $!;
@@ -70,7 +74,8 @@ sub measure {
     return 1000 * $1;
 }
 
-my @cases = (['graph', 1], ['graph', 8], ['hybrid', 1], ['hybrid', 8], ['ocaml', 0]);
+my @cases = (['graph', 1], ['graph', 8], ['hybrid', 1], ['hybrid', 8],
+             ['native', 1], ['native', 8], ['ocaml', 0]);
 my @times;
 for my $round (0 .. 7) {
     for my $offset (0 .. $#cases) {

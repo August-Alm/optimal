@@ -1,15 +1,17 @@
 open Optimal
 
-let usage = "optimal [--library NAME] [-l LIBRARY]... SOURCE [OUTPUT]"
+let usage = "optimal [--native | --library NAME] [-l LIBRARY]... SOURCE [OUTPUT]"
 
 let arguments () =
 	let name = ref None and libraries = ref [] and files = ref [] in
 	let stage = ref Fold.Full in
+	let native = ref false in
 	let library value =
 		if Option.is_some !name then raise (Arg.Bad "multiple library names");
 		name := Some value
 	in
 	Arg.parse [
+		"--native", Arg.Set native, "Build a standalone executable with native scalar functions";
 		"--fold", Arg.Symbol (["off"; "local"; "inline"; "fans"; "unfold"; "full"], (function
 			| "off" -> stage := Fold.Off | "local" -> stage := Fold.Local
 			| "fans" -> stage := Fold.Fans | "unfold" -> stage := Fold.Unfold
@@ -21,7 +23,7 @@ let arguments () =
 		| [source; output] -> source, output
 		| [source] ->
 				let base = if Filename.check_suffix source ".opt" then Filename.chop_suffix source ".opt" else source in
-				source, base ^ (if Option.is_some !name then ".olib" else ".sine")
+				source, base ^ (if !native then ".exe" else if Option.is_some !name then ".olib" else ".sine")
 		| _ -> prerr_endline usage; exit 2
 	in
 	let name = match !name with
@@ -29,7 +31,8 @@ let arguments () =
 			Some (Filename.remove_extension (Filename.basename source))
 		| name -> name
 	in
-	name, List.rev !libraries, source, output, !stage
+	if !native && Option.is_some name then (prerr_endline "--native cannot build a library"; exit 2);
+	name, List.rev !libraries, source, output, !stage, !native
 
 let imports source files items =
 	let loaded = ref (List.map (fun file -> file, Artifact.load file) files) in
@@ -58,7 +61,7 @@ let imports source files items =
 	Imports.create (List.map snd !loaded)
 
 let () =
-	let name, libraries, source, output, stage = arguments () in
+	let name, libraries, source, output, stage, native = arguments () in
 	let current = ref source in
 	try
 		let text = In_channel.with_open_bin source In_channel.input_all in
@@ -72,8 +75,16 @@ let () =
 			Artifact.save output (Package.library ~name ~signature_file:file ~signature (imports source libraries items) items)
 		| None ->
 			let program = Lang.parse text in
-						Sine.save output (Compile.client ~stage (imports source libraries program.items) program)
+			let imports = imports source libraries program.items in
+			if native then begin
+				let loops = Hashtbl.create 8 in
+				let image = Compile.client ~stage ~loops imports program in
+				Native.build source output loops image
+			end else Sine.save output (Compile.client ~stage imports program)
 	with
+	| Unix.Unix_error (error, operation, path) ->
+			Printf.eprintf "%s %s: %s\n" operation path (Unix.error_message error);
+			exit 1
 	| Lang.Error (position, message) ->
 			Printf.eprintf "%s:%d:%d: %s\n" !current position.pos_lnum
 				(position.pos_cnum - position.pos_bol + 1) message;
