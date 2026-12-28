@@ -76,6 +76,7 @@ Other editors can run `opam exec -- dune exec optml-lsp` over stdio. See
 | [bin](bin/) | Compiler CLI, native C generation, language server and book reference generator |
 | [lib](lib/) | OCaml compiler passes, including the [dependent Core](lib/core/spec.md) and [erased language](lib/erased/spec.md) |
 | [SINE](SINE/) | C interaction-net reducer, scheduler and standalone runner |
+| [formalization](formalization/) | Lean proofs of shared readback and demand-driven completeness for erased Core. Run `lake build` from this directory. |
 | [runtime](runtime/) | OptML-specific primitive operators and I/O handlers for SINE |
 | [stdlib](stdlib/) | Standard library implementations (`.opt`) and public interfaces (`.opti`) |
 | [examples](examples/) | Example programs, libraries and benchmark scripts |

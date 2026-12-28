@@ -52,9 +52,9 @@ and closes on both success and I/O failure:
 import Io
 
 def write_lines (file: Io.handle): Io.t<unit> =
-	do Io
-		let! _ = Io.write_handle file "First\n"
-		return! Io.write_handle file "Second\n"
+  do Io
+    let! _ = Io.write_handle file "First\n"
+    return! Io.write_handle file "Second\n"
 
 def main: Io.t<unit> = Io.with_file "output.txt" Io.Write write_lines
 ```
@@ -73,14 +73,14 @@ you expect and propagate the rest:
 import Io
 
 def recover (err: Io.error): Io.t<string> =
-	match err.kind with
-	| Io.NotFound => Io.return "missing"
-	| _ => Io.fail err
+  match err.kind with
+  | Io.NotFound => Io.return "missing"
+  | _ => Io.fail err
 
 def main: Io.t<unit> =
-	do Io
-		let! bytes = Io.catch (Io.read_file "input.txt") recover
-		return! Io.put_line bytes
+  do Io
+    let! bytes = Io.catch (Io.read_file "input.txt") recover
+    return! Io.put_line bytes
 ```
 
 `Io.finally action cleanup` runs cleanup after the action returns a result.

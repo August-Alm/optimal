@@ -82,6 +82,7 @@ module Twice = functor (X: Op) => struct
 end
 
 module AddTwo = Twice(Inc)
+
 def main: int = AddTwo.run 40
 ```
 

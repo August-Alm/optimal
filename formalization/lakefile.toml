@@ -1,0 +1,6 @@
+name = "Optimal"
+version = "0.1.0"
+defaultTargets = ["Optimal"]
+
+[[lean_lib]]
+name = "Optimal"
