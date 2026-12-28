@@ -135,3 +135,18 @@ on the same machine and keep the input and folding mode fixed.
 For a graph-heavy program, compare default folding with `--fold off`.
 Passing a named callback unchanged through recursion can enable linker
 specialization even with folding disabled.
+
+## Reproducing the benchmarks
+
+The default is one worker. Set `SINE_WORKERS` at execution time without
+recompiling. `SINE_PROFILE=1` includes fan commutations by compilation site.
+The repository includes three comparisons to run from its root:
+
+- `opam exec -- perl examples/bench_iterate.pl` compares the graph, a
+  handwritten C operator, automatic native extraction and OCaml.
+- `opam exec -- perl examples/bench_percent.pl` compares graph, native and
+  OCaml execution on binary input. Byte classification can run in native
+  code even though string operations still use SINE operators.
+- `opam exec -- perl examples/bench_fold_map.pl` compares `foldr` with
+  `fold_map` using one and eight workers. Timings include construction;
+  the script checks answers and profiles worker tasks separately.

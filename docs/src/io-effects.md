@@ -29,3 +29,62 @@ This program copies **one chunk**, not necessarily all of stdin. `Io.read`
 returns at most 4096 bytes, and a short read need not be EOF. Use
 `Io.with_file` for scoped handles and `Io.catch` for recovery. See
 [Io](reference/io.md) for line endings and cleanup error precedence.
+
+The public signature hides the token, action constructor and native
+transitions. To try the example, build `@stdlib` first. It builds `Result`
+before `Io` and places the two artifacts together:
+
+```sh
+opam exec -- dune exec optimal -- -l _build/default/stdlib/compiled/io.olib examples/hello.opt _build/hello.sine
+printf hello | ./SINE/sine _build/hello.sine
+```
+
+`Io.write` and `Io.write_error` return byte counts. `Io.put_str` and
+`Io.put_line` return `unit`; only the latter appends a newline. `Io.get_line`
+removes the terminating LF and fails with `Io.EndOfFile` when no bytes remain.
+
+## Files and errors
+
+Use `Io.with_file` when several operations share a handle. It opens once
+and closes on both success and I/O failure:
+
+```optml
+import Io
+
+def write_lines (file: Io.handle): Io.t<unit> =
+	do Io
+		let! _ = Io.write_handle file "First\n"
+		return! Io.write_handle file "Second\n"
+
+def main: Io.t<unit> = Io.with_file "output.txt" Io.Write write_lines
+```
+
+For a single operation, `Io.read_file`, `Io.write_file` and `Io.append_file`
+manage the handle themselves. Writes are not atomic: failure can leave a
+prefix on disk. For manual control use `Io.open_file` and `Io.close_handle`.
+The runtime reserves three slots for standard streams and allows 253 other
+open handles. Reusing a slot never makes an old handle valid again.
+
+`Io.catch` receives an error with `kind`, `operation`, `message` and `code`
+(the OS error number, or `-1` for end of file). Recover only from the errors
+you expect and propagate the rest:
+
+```optml
+import Io
+
+def recover (err: Io.error): Io.t<string> =
+	match err.kind with
+	| Io.NotFound => Io.return "missing"
+	| _ => Io.fail err
+
+def main: Io.t<unit> =
+	do Io
+		let! bytes = Io.catch (Io.read_file "input.txt") recover
+		return! Io.put_line bytes
+```
+
+`Io.finally action cleanup` runs cleanup after the action returns a result.
+`Io.bracket acquire release body` runs release only if acquisition succeeded.
+If the body and cleanup both fail, the body's error wins. These guarantees
+cover synchronous I/O errors, not process termination. An uncaught error
+is printed to standard error and the program exits with status 1.

@@ -19,6 +19,14 @@ val twice: int -> int
 An empty signature exports nothing. `type t` hides a representation;
 a full type declaration exposes it. Place Markdown `(** ... *)` immediately
 above a declaration for hover documentation. A blank line detaches the block.
+Blank lines *inside* the comment separate paragraphs. Contiguous `//` lines
+above a declaration and trailing `//` comments also supply documentation
+for hovers and completion items.
+
+Libraries require a matching `.opti` beside the **source**, even with a
+different output directory or `--library NAME`. The outer `sig ... end`
+is optional. A missing signature or an implementation that fails to satisfy
+it is a compile error. Executable programs do not need signatures.
 
 In `client.opt`, `import` brings a compiled module into scope. `open Math`
 would also make `twice` available unqualified. Neither exposes `Math.add`.
@@ -33,6 +41,29 @@ opam exec -- dune exec optimal -- math.opt math.olib
 opam exec -- dune exec optimal -- -l math.olib client.opt client.sine
 ./SINE/sine client.sine
 ```
+
+## Finding and exporting names
+
+An `.olib` output selects library compilation. By default `math.opt` gives
+the module name `Math`. For `import Math`, the compiler can find `math.olib`
+beside the client, so `-l math.olib` above is optional. Use `-l` for files
+elsewhere. It supplies an artifact without importing any names:
+
+```sh
+opam exec -- dune exec optimal -- --library stats -l math.olib stats.opt
+opam exec -- dune exec optimal -- -l stats.olib -l math.olib report.opt
+```
+
+The order of `-l` arguments does not matter. Transitive dependencies can
+also be found beside the importing artifact. Only imports and their
+dependencies are recorded. Rebuild dependents after changing a library.
+
+Qualified names work for types and constructors too: `Boxes.box<int>`,
+`Boxes.Box<int> 21` or `Boxes.box.Box<int> 21`. Imports and opens are
+lexical. To re-export a module, declare `module Alias = Math` in the
+implementation and its public signature. A type alias such as `type t = int`
+or `type list<'a> = List.t<'a>` preserves type identity and constructor
+visibility. Forward all parameters and indices in order.
 
 ## Sealing and functors
 
@@ -58,3 +89,19 @@ def main: int = AddTwo.run 40
 `functor (X: S) (Y: T) => ...` as `F(A)(B)`. In signatures, write `->`
 instead of `=>`. A public module alias such as `module Dict = Dictionary.Dict`
 can re-export a functor without wrapping its operations.
+
+To make the functor available to other programs, put `Op`, `Inc` and
+`Twice` in `ops.opt`, omitting the client declarations. Write `ops.opti` as:
+
+```optml
+signature Op
+module Inc : Op
+module Twice : functor (X: Op) -> sig
+  val run: int -> int
+end
+```
+
+`signature Op` re-exports the named signature from the implementation.
+After compiling `ops.olib`, a client can `import Ops` and define
+`module AddTwo = Ops.Twice(Ops.Inc)`. Application relocates compiled
+references and checks the argument's rank constraints.

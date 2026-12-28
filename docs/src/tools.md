@@ -56,3 +56,36 @@ Set `optml.libraryPaths` for additional artifact directories and
 `optml.serverPath` to override the bundled binary. Run **OptML: Restart
 Language Server** after changing either. Other editors can launch
 `opam exec -- dune exec optml-lsp` over stdio with full-document sync.
+
+The LSP is a native OCaml executable. Node.js is needed for the VS Code
+client tooling and protocol tests, not to run the server on its own. The
+extension bundles the server and standard library for the packaging host.
+During development, point `optml.serverPath` at the absolute path of
+`_build/default/bin/lsp.exe` and rebuild `@stdlib` after format changes.
+
+A `.opt` with a sibling `.opti` is checked as a library. Without one it
+needs `main`; a lone `.opti` is parsed only. For compiled imports the
+server checks `optml.libraryPaths` (absolute or workspace-relative), the
+workspace's `_build/default/stdlib/compiled`, the importing file's directory,
+then the bundled library. Other clients can set `initializationOptions.libraryPaths`
+or pass `-I DIR` to the server for fallback directories.
+
+## Using the compiler from OCaml
+
+The CLI writes diagnostics to standard error. To inspect the same reports
+programmatically, wrap parsing and compilation in one source scope:
+
+```ocaml
+open Optimal
+
+let compile file text imports =
+  Source.check file (fun () -> Compile.client imports (Lang.parse text))
+```
+
+The result is `Ok image` or `Error reports`. Use `Source.in_file` inside
+the scope for a second file, such as a signature. Each `Information.t`
+carries the code, message, blame, optional span and definition, secondary
+labels, notes and optional help. Positions start at one and ends are
+exclusive. Given a function `source` from filenames to optional contents,
+use `Information.render_all ~source reports` for text or
+`List.map (Information.to_json ~source) reports` for Yojson values.

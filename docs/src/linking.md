@@ -3,7 +3,7 @@
 ## What crosses the library boundary?
 
 `Artifact.save` writes a versioned JSON array containing the format tag,
-payload and a checksum. In `optimal-library-v11` the payload serves several
+payload and a checksum. In `optimal-library-v1` the payload serves several
 consumers:
 
 | Consumer | Information retained |
@@ -39,6 +39,15 @@ the selected artifacts agree. A library rebuilt against one version of a
 dependency cannot silently use a different fingerprint. Rebuild dependents
 as well. The checksum covers the signature text, so even a documentation
 change can affect an artifact's fingerprint.
+
+The checksum detects accidental changes, not the origin of an artifact.
+Use only trusted libraries and images. Rebuild libraries and their
+dependents when the format changes, and use a matching SINE runtime.
+Ordinary function bodies cross the boundary as graph templates, not
+source terms. Verified equations for total functions are retained for
+index checking. Each imported use gets fresh rank variables and layout
+rows; the client solves the combined constraints without lowering the
+imported bodies again.
 
 ## What a template contains
 

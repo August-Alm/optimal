@@ -98,6 +98,12 @@ With `@total`, the compiler checks that recursion descends structurally:
 in the compiled library so that clients can reduce `Nat.add` in types
 without access to the source.
 
+Put `@total` on its own line before `def`. It covers the whole group,
+including every `and` member. Calls within a recursive group must pass a
+strict subterm in a common argument position. `total` itself remains an
+ordinary identifier. An addition used only in a type costs nothing at
+runtime; an ordinary call to `Nat.add` still computes a value.
+
 Notice that `add` inspects its **first** argument. `Vector.append` matches
 on the corresponding vector:
 
@@ -148,3 +154,20 @@ type-check. The program returns `42`.
 Try replacing `Vector.tail pair` with `Vector.tail (Vector.tail pair)`.
 The second call to `Vector.head` now fails at compile time: its argument
 has length `Zero`.
+
+For a separately compiled example with explicit arguments, build
+`examples/vectors.opt` and its sibling signature:
+
+```sh
+opam exec -- dune exec optimal -- examples/vectors.opt _build/vectors.olib
+```
+
+Pass `-l _build/vectors.olib` when compiling this client. The `<int>`
+supplies a type, `{Zero}` supplies the erased predecessor, and `(Succ Zero)`
+supplies the runtime length:
+
+```optml
+import Vectors
+open Vectors
+def main: int = head<int>{Zero} (replicate<int> (Succ Zero) 42)
+```

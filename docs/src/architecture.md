@@ -63,3 +63,22 @@ inserts `Io.finish` to obtain a world transition. An ordinary result uses
 the pure entry path. Both become the root of the linked graph, including
 in native builds. This is why `--report` can list several native functions
 and still describe `main` as a graph entry point.
+
+## Finding a pass in the source
+
+The directories under `lib/` hold the representations. Follow a definition
+through these OCaml modules to see where each representation changes:
+
+| Module | Responsibility |
+| --- | --- |
+| `Elaborate` | Resolve scoped declarations into interfaces and a compilation plan. |
+| `Checking` | Check dependent types, refine indices and establish branch coverage. |
+| `Desugar` | Erase static arguments and resolve relative references. |
+| `Analyze` | Check erased terms, eliminate local lets and infer rank schemes. |
+| `Scalar` | Select eligible native groups and generate graph wrappers. |
+| `Lower` | Turn erased expressions into graph templates with local fan labels. |
+| `Package` | Assemble checked groups and templates into a library artifact. |
+| `Compile` | Check the client entry point in the environment of the imports. |
+| `Link` | Select reachable instances, specialize callbacks and plan relocations. |
+| `Emit` | Turn relocated instances into a SINE image. |
+| `Fold` | Reduce and compact the linked graph. |

@@ -15,7 +15,7 @@ val open_file: string -> mode -> t<handle>
 
 Blank lines inside a block separate paragraphs. A blank line after the block
 detaches it. Preceding and trailing `//` comments still work. Rebuild older
-libraries with the v11 `.olib` format to include the public signature text.
+libraries with the v1 `.olib` format to include the public signature text.
 Local `.opti` files and unsaved edits override the embedded documentation.
 
 The extension includes the compiler's language server and compiled standard

@@ -52,3 +52,23 @@ Integer results wrap to 60 bits and each floating result loses the low four
 bits, matching SINE rather than retaining extra precision across a loop.
 The host compiler links this code, the image and SINE. No installed OptML
 runtime is needed to run the resulting executable.
+
+## Calling library operators
+
+Arithmetic, comparisons, conditionals and local scalar bindings can all
+stay inside a native function. For example, this function uses `Float.pow`
+with an integer exponent and `Float.pown` with a floating exponent:
+
+```optml
+import Float
+
+def hypotenuse (x: float) (y: float): float =
+    Float.pown (Float.pow x 2 + Float.pow y 2) 0.5
+
+def main: float = hypotenuse 3.0 4.0
+```
+
+Pass `-l _build/default/stdlib/compiled/float.olib` and `--native --report`
+to see the selection. Both execution modes print a floating result in
+decimal. Native compilation uses the host `cc` with GNU C11 and pthreads.
+`--fold`, `SINE_WORKERS` and `SINE_PROFILE` still apply to the graph.

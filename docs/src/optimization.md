@@ -15,7 +15,9 @@ The result shares code, not one evaluation of `transform` across all inputs.
 
 The check examines compiled wiring. A captured closure, an argument reached
 through a fan, or a callback changed on a self-call doesn't meet the same
-conditions. Specializations with the same callee, positions and targets
+conditions. The callback must be a direct reference to a definition with
+a leading lambda. It can come from a different library than the traversal.
+Specializations with the same callee, positions and targets
 can be reused across erased type arguments. The linker caps variants at
 64 per image and can retry without specialization if static labels run out.
 
@@ -46,3 +48,27 @@ to an earlier stage when labels are exhausted. Compaction prunes unreachable
 material and renumbers the remaining graph. To isolate a regression, compare
 adjacent modes on the same source rather than attributing every change to
 the final fusion pass.
+
+## Limits on graph growth
+
+`opam exec -- dune exec optimal -- --fold local examples/map.opt` stops
+after local reduction. Later stages have the following limits in `Fold`:
+
+| Stage | Budget |
+| --- | --- |
+| Inlining | At most 16 nodes per eligible body and 48 copied nodes per caller. |
+| Fan commutation | At most 32 steps per definition, fewer for small graphs. Discard growth beyond eight nodes. |
+| Unfolding | Try one recursive call at a time, up to 32 steps and 512 copied nodes per caller. Allow at most 64 extra residual nodes. |
+
+## Fusing traversals
+
+Consider `last_or z (map f (map g xs))` after callback specialization.
+The producer feeds the last argument of a Scott-encoded consumer. Fusion
+pushes the consumer into each producer branch, leaving other arguments
+dynamic. When the same pair recurs, the linker redirects it to a shared
+residual loop. Repeating the rewrite can fuse the chain. A fan between
+traversals breaks the direct connection the rewrite requires.
+
+The producer must match its last argument or return an `if` result. The
+pass requires direct self-recursion, considers at most 64 distinct pairs
+and rejects a fused body larger than the two inputs together.

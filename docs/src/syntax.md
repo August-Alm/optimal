@@ -36,6 +36,14 @@ untyped parameters. The checker uses the expected type and supplied arguments
 to infer type arguments for functions and constructors; `map<int, int> inc`
 makes the instantiation explicit. Local bindings are monomorphic: move a
 helper to a `def` with explicit type parameters to use it at several types.
+Within a recursive group, recursive calls are monomorphic in those parameters.
+
+`fun x y => body` abbreviates `fun x => fun y => body`. Local functions
+accept the same shorthand as definitions: `let inc (x: int) = x + 1`
+binds `fun (x: int) => x + 1`. A `let` binding or a `match` result may
+carry a type annotation. Use one when inference leaves a type unresolved.
+An empty parameter list still binds an argument: `def answer (): int = 42`
+defines a function of type `unit -> int`, not an integer.
 
 ## Patterns and products
 
@@ -50,6 +58,15 @@ Products are flat: `int * bool * string` differs from `int * (bool * string)`.
 Records are nominal. Supply every field exactly once, in any order. Without
 an expected type, the labels must determine a unique visible nongeneric record.
 
+For example, `let prepend = Cons 42` fixes the element type before the
+second argument is supplied, so `prepend Nil` needs no annotation. Without
+that context, write `Nil<int>`. Tuple patterns work in `let`, constructor
+fields, a single tuple match arm and typed parameters:
+
+```optml
+def fst<'a, 'b> ((x, _): 'a * 'b): 'a = x
+```
+
 ```optml
 type box<'a> = { value: 'a; tag: int }
 
@@ -57,6 +74,9 @@ def main: int =
   let box: box<int> = { tag = 0; value = 42 }
   box.value
 ```
+
+Projections chain (`box.value.age` if the value is itself a record).
+Reading one field does not force the others.
 
 ## Expressions
 
@@ -70,6 +90,18 @@ IEEE double after each operation. Write `2.0` or `6.02e23`; integers don't
 implicitly convert. `bool` literals are `true` and `false`. A `string` holds
 bytes: literal text is UTF-8, `\xFF` inserts one byte, `\u{03BB}` encodes a
 Unicode scalar and `++` concatenates. Use `String.equal` for byte equality.
+
+Each float has one sign bit, 11 exponent bits and 48 fraction bits. Both
+literals and intermediate results lose the low four bits. Floating `%`
+uses `fmod`, so `-5.5 % 2.0` is `-1.5`. Floating division by zero yields
+infinity or NaN. Signed zeros compare equal; NaN is unequal even to itself.
+See [Float](reference/float.md) for conversions and math functions.
+
+String escapes also include `\n`, `\r`, `\t`, `\0`, `\"` and `\\`.
+Inside a string `//` is ordinary text. Concatenation associates to the left
+and needs no import. The [String](reference/string.md) module uses byte
+offsets: `String.slice 2 3 "λabc"` returns `"abc"` because the first
+character occupies two UTF-8 bytes. A slice can split a character.
 
 ## Do syntax
 
