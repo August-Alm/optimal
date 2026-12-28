@@ -1,0 +1,25 @@
+type list<'a> =
+  | Nil : list<'a>
+  | Cons : 'a -> list<'a> -> list<'a>
+
+def range (count: int): list<int> =
+  if count <= 0 then Nil<int>
+  else Cons<int> count (range (count - 1))
+
+def map<'a, 'b> (f: 'a -> 'b) (xs: list<'a>): list<'b> =
+  match xs with
+  | Nil => Nil<'b>
+  | Cons x tail => Cons<'b> (f x) (map f tail)
+
+def iterate (count: int) (value: int): int =
+  if count <= 0 then value
+  else iterate (count - 1) ((value * 3 + 1) % 100003)
+
+def transform (value: int): int = iterate 500 value
+
+def alternating_sum (xs: list<int>): int =
+  match xs with
+  | Nil => 0
+  | Cons x tail => x - alternating_sum tail
+
+def main: int = alternating_sum (map transform (range 4096))

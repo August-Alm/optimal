@@ -96,12 +96,15 @@ let () =
 
 let surface text = Optimal.Desugar.program (Optimal.Lang.parse text)
 
-let run_bytes ?failure input image =
+let run_bytes ?failure ?(streaming=false) input image =
 	let file = Filename.temp_file "optimal" ".sine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
 		Optimal.Sine.save file image;
+		let command = if streaming then
+			"$ENV{SINE_WORKERS}=4; $ENV{SINE_PROFILE}=1; alarm 3; exec @ARGV"
+			else "alarm 3; exec @ARGV" in
 		let channels = Unix.open_process_args_full "perl"
-			[| "perl"; "-e"; "alarm 3; exec @ARGV"; "./sine-runner"; file |] (Unix.environment ()) in
+			[| "perl"; "-e"; command; "./sine-runner"; file |] (Unix.environment ()) in
 		let reader, writer, errors = channels in
 		output_string writer input;
 		close_out writer;
@@ -109,6 +112,9 @@ let run_bytes ?failure input image =
 		let diagnostic = In_channel.input_all errors in
 		let status = Unix.close_process_full channels in
 		(match failure with
+		 | None when streaming ->
+			assert (status = Unix.WEXITED 0);
+			Scanf.sscanf diagnostic "workers=4 tasks=%d" (fun tasks -> assert (tasks > 32))
 		 | None -> assert (status = Unix.WEXITED 0 && diagnostic = "")
 		 | Some message -> assert (status = Unix.WEXITED 1 && diagnostic = message));
 		output)
@@ -116,6 +122,11 @@ let run_bytes ?failure input image =
 let run_image image = String.trim (run_bytes "" image)
 
 let native core = run_image (Optimal.Compile.executable core)
+
+let () =
+	let source = In_channel.with_open_text "../examples/map_parallel.opt" In_channel.input_all in
+	let image = Optimal.Compile.executable (surface source) in
+	assert (run_bytes ~streaming:true "" image = "-224255\n")
 
 let () =
 	let open Optimal in

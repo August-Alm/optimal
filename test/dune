@@ -5,7 +5,7 @@
 
 (test
  (name test_optimal)
- (deps ../lib/erased/spec.md ../examples/vectors.opt ../examples/vectors.opti
+ (deps ../lib/erased/spec.md ../examples/vectors.opt ../examples/vectors.opti ../examples/map_parallel.opt
 		 ../stdlib/string.opt ../stdlib/string.opti ../stdlib/io.opt ../stdlib/io.opti
 		../stdlib/result.opt ../stdlib/result.opti
 		 demand.opt sine-runner)

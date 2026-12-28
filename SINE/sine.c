@@ -23,6 +23,8 @@ static _Thread_local struct reducer {
     u64 top, fl, allocated, threshold, collections, reclaimed, interactions;
     u64 depth, labels, epoch;
     unsigned budget, pending, attempts, worker_id;
+    u64 sample_slot, sample_epoch, stream_code;
+    unsigned stream_base, stream_width;
     struct task *outstanding[MAX_WORKERS];
     u64 instances[4096], crossings[4096][3], class_id[4096], class_epoch[4096];
 } local;
@@ -46,17 +48,17 @@ static unsigned char *impure;
 typedef struct {
     u64 source[CUT_LIMIT], count;
     u64 copy_left;
-    int has_ref;
+    port first_ref;
 } cut;
 
-static int include_peer(cut *part, port peer, u64 slot) {
+static int include_peer(cut *part, port peer, port boundary) {
     if (TAG(peer) == REF) {
-        part->has_ref = 1;
+        if (!part->first_ref) part->first_ref = peer;
         return !impure[peer >> 4];
     }
     if (TAG(peer) != VAR && TAG(peer) < CON) return TAG(peer) != TOK;
     u64 node = peer >> 17;
-    if (node == slot / 2) return peer == (slot << 16);
+    if (node == boundary >> 17) return peer == boundary;
     if (!node || !local.links[node].a) return 0;
     if (TAG(local.links[node].a) == OPR) {
         u64 code = (KIND(local.links[node].a) >> 4) & 0x7ff;
@@ -69,15 +71,15 @@ static int include_peer(cut *part, port peer, u64 slot) {
     return 1;
 }
 
-static int isolate(cut *part, u64 slot) {
+static int isolate(cut *part, port start, port boundary) {
     part->count = 0;
-    part->has_ref = 0;
-    if (!include_peer(part, local.mem[slot], slot)) return 0;
+    part->first_ref = 0;
+    if (!include_peer(part, start, boundary)) return 0;
     for (u64 index = 0; index < part->count; index++) {
         u64 node = part->source[index];
-        if (!include_peer(part, local.links[node].b, slot) ||
-            !include_peer(part, local.mem[2 * node], slot) ||
-            !include_peer(part, local.mem[2 * node + 1], slot)) return 0;
+        if (!include_peer(part, local.links[node].b, boundary) ||
+            !include_peer(part, local.mem[2 * node], boundary) ||
+            !include_peer(part, local.mem[2 * node + 1], boundary)) return 0;
     }
     return part->count != 0;
 }
@@ -303,7 +305,7 @@ static inline __attribute__((always_inline)) void reduce(u64 root, int parallel)
             call(defs[b >> 4], a);
             continue;
         }
-        if (parallel && local.pending && TAG(a) == OPR) join_operand(a >> 16);
+        if (parallel && (local.pending || local.sample_slot) && TAG(a) == OPR) join_operand(a >> 16);
         if (TAG(a) < TAG(b)) { port t = a; a = b; b = t; }
         u64 x = a >> 16, y = b >> 16;
         if (TAG(a) < CON) drop(a), drop(b);

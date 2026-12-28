@@ -192,11 +192,27 @@ Definitions and literals are immutable. Dynamic buffers use atomic reference
 counts; to avoid contention, a handoff can copy up to 1 MiB of shared buffer
 payload. Larger buffers stay shared. The IO stack stays with the caller.
 
-Each split divides the remaining worker budget between its two branches.
-With N workers there are at most N-1 handoffs for the entire run, so a join
-cannot exhaust the pool with queued children. This favors balanced recursion;
-early small tasks, long dependency chains and shared inputs can limit speedup.
-Use one worker for small programs where thread startup dominates.
+Balanced splits divide the remaining worker budget between the branches.
+For a strict right fold such as `head - fold tail`, the scheduler can instead
+stream independent mapped heads to workers while the caller follows the tail.
+It samples the first head locally when the two closed operands lead to
+different definitions. At 32 or more reference expansions it enables streaming
+for that operator. Otherwise it continues locally. Operand reversal preserves
+the original order even for subtraction. At most N-1 tasks are outstanding
+with N workers; the caller receives the oldest result before reusing its slot.
+The fold itself still retains its pending operators until it reaches the end.
+
+Try [map_parallel.opt](../examples/map_parallel.opt) from the project root:
+
+```sh
+_build/default/bin/main.exe examples/map_parallel.opt /tmp/map_parallel.sine
+SINE_WORKERS=8 SINE_PROFILE=1 ./SINE/sine /tmp/map_parallel.sine -s
+```
+
+This is a demand optimization, not an eager list traversal. The `last_or`
+consumer in [map.opt](../examples/map.opt) only needs the last mapped value.
+Shared dependencies can also prevent handoffs. Use one worker for small
+programs where thread startup dominates.
 
 ### 3.3 Definitions
 

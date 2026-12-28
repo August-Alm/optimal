@@ -16,7 +16,7 @@ typedef struct {
 static worker pool[MAX_WORKERS];
 static struct reducer *coordinator;
 static task tasks[MAX_WORKERS];
-static unsigned workers;
+static unsigned workers, reserved;
 u64 sine_tasks;
 static int stopping;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -43,24 +43,65 @@ static port pack_peer(cut *part, port peer, u64 slot) {
     return 0;
 }
 
+static void receive(task *work) {
+    pthread_mutex_lock(&lock);
+    while (!work->done) pthread_cond_wait(&completed, &lock);
+    local.mem[work->slot] = work->result;
+    pthread_mutex_unlock(&lock);
+}
+
+static task *reserve_task(void) {
+    task *work;
+    if (local.stream_width && local.pending == local.stream_base + local.stream_width) {
+        work = local.outstanding[local.stream_base];
+        receive(work);
+        memmove(local.outstanding + local.stream_base, local.outstanding + local.stream_base + 1,
+                (local.stream_width - 1) * sizeof work);
+        local.pending--;
+        return work;
+    } else {
+        pthread_mutex_lock(&lock);
+        if (reserved >= workers - 1) die("worker budget exhausted");
+        work = &tasks[reserved++];
+        pthread_mutex_unlock(&lock);
+        return work;
+    }
+}
+
 static void offer(port agent) {
     u64 slot = agent >> 16, code = KIND(agent) >> 4;
     if (code >= SWI || TAG(local.mem[slot]) != VAR) return;
+    if (local.stream_width && local.stream_code != KIND(agent)) return;
     if (++local.attempts > 32) { local.budget = 1; return; }
     cut part;
     for (int pass = 0; pass < 16; pass++) {
         if (TAG(local.mem[slot]) != VAR) return;
-        if (isolate(&part, slot)) {
-            if (!part.has_ref) return;
+        if (isolate(&part, local.mem[slot], slot << 16)) {
+            if (!part.first_ref) return;
+            port left = local.links[slot / 2].b;
+            cut head;
+            if (TAG(left) == VAR && isolate(&head, left, agent) &&
+                head.first_ref && head.first_ref != part.first_ref) {
+                if (!local.stream_width) {
+                    local.sample_slot = slot;
+                    local.sample_epoch = local.epoch;
+                    return;
+                }
+                part = head;
+            } else if (local.stream_width) return;
             for (unsigned job = 0; job < local.pending; job++)
                 for (u64 index = 0; index < part.count; index++)
                     if (part.source[index] == local.outstanding[job]->slot / 2) return;
-            pthread_mutex_lock(&lock);
-            task *work = &tasks[sine_tasks++];
-            pthread_mutex_unlock(&lock);
+            task *work = reserve_task();
+            if (local.stream_width) {
+                port right = local.mem[slot];
+                wire(slot << 16, left);
+                wire(agent ^ (FLIP << 4), right);
+                local.attempts = 0;
+            }
             work->done = 0;
-            work->workers = local.budget / 2;
-            local.budget -= work->workers;
+            work->workers = local.stream_width ? 1 : local.budget / 2;
+            if (!local.stream_width) local.budget -= work->workers;
             work->slot = slot;
             work->count = part.count;
             part.copy_left = 1u << 20;
@@ -77,6 +118,7 @@ static void offer(port agent) {
             local.mem[slot] = ERA;
             local.outstanding[local.pending++] = work;
             pthread_mutex_lock(&lock);
+            sine_tasks++;
             work->next = pool[local.worker_id].queue;
             pool[local.worker_id].queue = work;
             pthread_cond_signal(&ready);
@@ -88,13 +130,21 @@ static void offer(port agent) {
 }
 
 static void join_operand(u64 slot) {
+    if (local.sample_slot == slot) {
+        local.sample_slot = 0;
+        if (local.epoch - local.sample_epoch >= 32) {
+            local.stream_code = KIND(local.links[slot / 2].a);
+            local.stream_base = local.pending;
+            local.stream_width = local.budget - 1;
+        } else local.budget = 1;
+        return;
+    }
+    if (!local.pending) return;
     task *work = local.outstanding[local.pending - 1];
     if (work->slot != slot) return;
-    pthread_mutex_lock(&lock);
-    while (!work->done) pthread_cond_wait(&completed, &lock);
-    local.mem[slot] = work->result;
+    receive(work);
+    if (local.stream_width) local.budget = 1;
     local.pending--;
-    pthread_mutex_unlock(&lock);
 }
 
 static task *steal(void) {
@@ -127,6 +177,7 @@ static void *worker_loop(void *context) {
             if (!local.mem || (max_nodes && !local.loc)) die("worker allocation failed");
         }
         local.budget = work->workers;
+        local.stream_width = local.sample_slot = 0;
         local.attempts = 0;
         local.top = 2;
         local.fl = local.allocated = local.depth = 0;
@@ -201,7 +252,8 @@ static void start_workers(void) {
         die("SINE_WORKERS must be between 1 and 32");
     workers = (unsigned)requested;
     local.budget = workers;
-    local.attempts = sine_tasks = stopping = 0;
+    local.stream_width = local.sample_slot = 0;
+    local.attempts = reserved = sine_tasks = stopping = 0;
     if (workers == 1) return;
     coordinator = &local;
     classify_definitions();
