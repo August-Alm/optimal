@@ -8,6 +8,9 @@ module Int = Int
 module Float = Float
 module String = String
 module Io = Io
+module Comparable = Comparable
+module Dict = Dictionary.Dict
+module Set = Set.Set
 
 type option<'a> = Option.t<'a>
 type result<'a, 'e> = Result.t<'a, 'e>

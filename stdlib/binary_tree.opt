@@ -1,0 +1,148 @@
+import Option
+import List
+
+type t<'key, 'value> =
+  | Empty: t<'key, 'value>
+  | Node: int -> t<'key, 'value> -> 'key -> 'value -> t<'key, 'value> -> t<'key, 'value>
+
+def empty<'key, 'value>: t<'key, 'value> = Empty
+
+def is_empty<'key, 'value> (tree: t<'key, 'value>): bool =
+  match tree with
+  | Empty => true
+  | Node _ _ _ _ _ => false
+
+def size<'key, 'value> (tree: t<'key, 'value>): int =
+  match tree with
+  | Empty => 0
+  | Node count _ _ _ _ => count
+
+def node<'key, 'value> (left: t<'key, 'value>) (key: 'key) (value: 'value) (right: t<'key, 'value>): t<'key, 'value> =
+  Node (1 + size left + size right) left key value right
+
+def rotate_left<'key, 'value> (left: t<'key, 'value>) (key: 'key) (value: 'value) (right: t<'key, 'value>): t<'key, 'value> =
+  match right with
+  | Empty => node left key value right
+  | Node _ inner pivot item outer =>
+    match inner with
+    | Empty => node (node left key value inner) pivot item outer
+    | Node count before middle data after =>
+      if count < 2 * size outer then node (node left key value inner) pivot item outer
+      else node (node left key value before) middle data (node after pivot item outer)
+
+def rotate_right<'key, 'value> (left: t<'key, 'value>) (key: 'key) (value: 'value) (right: t<'key, 'value>): t<'key, 'value> =
+  match left with
+  | Empty => node left key value right
+  | Node _ outer pivot item inner =>
+    match inner with
+    | Empty => node outer pivot item (node inner key value right)
+    | Node count before middle data after =>
+      if count < 2 * size outer then node outer pivot item (node inner key value right)
+      else node (node outer pivot item before) middle data (node after key value right)
+
+def balance<'key, 'value> (left: t<'key, 'value>) (key: 'key) (value: 'value) (right: t<'key, 'value>): t<'key, 'value> =
+  let left_size = size left
+  let right_size = size right
+  let count = left_size + right_size
+  if count <= 1 then Node (count + 1) left key value right
+  else if right_size > 3 * left_size then rotate_left left key value right
+  else if left_size > 3 * right_size then rotate_right left key value right
+  else Node (count + 1) left key value right
+
+def insert<'key, 'value> (compare: 'key -> 'key -> int) (key: 'key) (value: 'value) (tree: t<'key, 'value>): t<'key, 'value> =
+  match tree with
+  | Empty => Node 1 Empty key value Empty
+  | Node count left current previous right =>
+    let order = compare key current
+    if order < 0 then balance (insert compare key value left) current previous right
+    else if order > 0 then balance left current previous (insert compare key value right)
+    else Node count left key value right
+
+def find<'key, 'value> (compare: 'key -> 'key -> int) (key: 'key) (tree: t<'key, 'value>): Option.t<'value> =
+  match tree with
+  | Empty => Option.None
+  | Node _ left current value right =>
+    let order = compare key current
+    if order < 0 then find compare key left
+    else if order > 0 then find compare key right
+    else Option.Some value
+
+def extract_min<'key, 'value> (left: t<'key, 'value>) (key: 'key) (value: 'value) (right: t<'key, 'value>): 'key * 'value * t<'key, 'value> =
+  match left with
+  | Empty => (key, value, right)
+  | Node _ before next item after =>
+    let (first, data, rest) = extract_min before next item after
+    (first, data, balance rest key value right)
+
+def join<'key, 'value> (left: t<'key, 'value>) (right: t<'key, 'value>): t<'key, 'value> =
+  match right with
+  | Empty => left
+  | Node _ branch key value rest =>
+    let (first, data, tail) = extract_min branch key value rest
+    balance left first data tail
+
+def remove<'key, 'value> (compare: 'key -> 'key -> int) (key: 'key) (tree: t<'key, 'value>): t<'key, 'value> =
+  match tree with
+  | Empty => Empty
+  | Node _ left current value right =>
+    let order = compare key current
+    if order < 0 then balance (remove compare key left) current value right
+    else if order > 0 then balance left current value (remove compare key right)
+    else join left right
+
+def build<'key, 'value> (count: int) (entries: List.t<'key * 'value>): t<'key, 'value> * List.t<'key * 'value> =
+  if count = 0 then (Empty, entries)
+  else
+    let half = count / 2
+    let (left, remaining) = build half entries
+    match remaining with
+    | List.Nil => (left, List.Nil)
+    | List.Cons (key, value) tail =>
+      let (right, rest) = build (count - half - 1) tail
+      (Node count left key value right, rest)
+
+def from_sorted_list<'key, 'value> (entries: List.t<'key * 'value>): t<'key, 'value> =
+  let (tree, _) = build (List.length entries) entries
+  tree
+
+def merge<'key, 'value> (compare: 'key -> 'key -> int) (left: List.t<'key * 'value>) (right: List.t<'key * 'value>): List.t<'key * 'value> =
+  match left with
+  | List.Nil => right
+  | List.Cons first before =>
+    match right with
+    | List.Nil => left
+    | List.Cons second after =>
+      let (left_key, _) = first
+      let (right_key, _) = second
+      let order = compare left_key right_key
+      if order < 0 then List.Cons first (merge compare before right)
+      else if order > 0 then List.Cons second (merge compare left after)
+      else List.Cons second (merge compare before after)
+
+def sort<'key, 'value> (compare: 'key -> 'key -> int) (count: int) (entries: List.t<'key * 'value>): List.t<'key * 'value> * List.t<'key * 'value> =
+  if count <= 1 then
+    match entries with
+    | List.Nil => (List.Nil, List.Nil)
+    | List.Cons entry rest => (List.singleton entry, rest)
+  else
+    let half = count / 2
+    let (left, remaining) = sort compare half entries
+    let (right, rest) = sort compare (count - half) remaining
+    (merge compare left right, rest)
+
+def from_list<'key, 'value> (compare: 'key -> 'key -> int) (entries: List.t<'key * 'value>): t<'key, 'value> =
+  let (sorted, _) = sort compare (List.length entries) entries
+  from_sorted_list sorted
+
+def foldr<'key, 'value, 'acc> (f: 'key -> 'value -> 'acc -> 'acc) (seed: 'acc) (tree: t<'key, 'value>): 'acc =
+  match tree with
+  | Empty => seed
+  | Node _ left key value right => foldr f (f key value (foldr f seed right)) left
+
+def fold_map<'key, 'value, 'acc> (mapper: 'key -> 'value -> 'acc) (combine: 'acc -> 'acc -> 'acc) (identity: 'acc) (tree: t<'key, 'value>): 'acc =
+  match tree with
+  | Empty => identity
+  | Node _ left key value right =>
+    let before = fold_map mapper combine identity left
+    let after = fold_map mapper combine identity right
+    combine before (combine (mapper key value) after)

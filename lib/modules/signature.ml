@@ -18,7 +18,7 @@ let freshen prefix view =
   collect prefix view;
   rename (lookup values) (lookup types) view
 
-let rec resolve scope prefix = function
+let rec resolve ?(imported = []) scope prefix = function
   | Named name ->
       let context, key = owner scope name in
       freshen prefix (find "signature" key context.signatures)
@@ -35,6 +35,10 @@ let rec resolve scope prefix = function
           let view = find "signature" key scope.signatures in
           { current with signatures = bind key view current.signatures }
         | Export_module (key, target) ->
+          let env = match List.assoc_opt key imported with
+            | Some view when String.starts_with ~prefix:(key ^ ".") target ->
+                { env with modules = (key, view) :: env.modules }
+            | _ -> env in
           { current with modules = bind key (path env target) current.modules }
         | Export_alias alias ->
           { current with types = bind alias.key (Names.alias env alias) current.types }
@@ -62,14 +66,14 @@ let rec resolve scope prefix = function
 
 let normalize params = Substitution.normalize params []
 
-let check_aliases scope actual = function
+let check_aliases scope expected actual = function
   | Sig specs -> List.iter (function
       | Export_alias alias ->
           let entry = find "required type" alias.key actual.types in
-          if entry.declaration.family <> (Names.family scope alias.target).declaration.family then
+          if entry.declaration.family <> Names.type_name scope alias.target then
             Desugar.fail "type %s is not an alias of %s" alias.key alias.target
       | Export_module (key, target) ->
-          if find "required module" key actual.modules <> path scope target then
+          if find "required module" key actual.modules <> find "module" key expected.modules then
             Desugar.fail "module %s is not an alias of %s" key target
       | _ -> ()) specs
   | Named _ | Arrow _ -> ()

@@ -1,12 +1,20 @@
 open Artifact
 
+type destination = Family of int | Scalar of Types.ty * Scheme.node
+
 let group ?(families = Fun.id) mapping symbols entry =
   let rec ty = function
-    | Types.Data (family, args) -> Types.Data (mapping.(family), List.map ty args)
+    | Types.Data (family, args) ->
+        (match mapping.(family) with
+         | Family index -> Types.Data (index, List.map ty args)
+         | Scalar (scalar, _) -> scalar)
     | Arr (dom, cod) -> Arr (ty dom, ty cod)
     | other -> other in
   let node = function
-    | Scheme.Layout (family, args, rows) -> Scheme.Layout (mapping.(family), args, rows)
+    | Scheme.Layout (family, args, rows) ->
+      (match mapping.(family) with
+       | Family index -> Scheme.Layout (index, args, rows)
+       | Scalar (_, node) -> node)
     | other -> other in
   let target = function
     | Template.Export name -> Template.Export (symbols name)
@@ -36,9 +44,16 @@ let group ?(families = Fun.id) mapping symbols entry =
 
 let mapping families rename = Array.map (fun key ->
   let name = rename key in
-  match Desugar.index families name with
-  | Some index -> index
-  | None -> Desugar.fail "unresolved type %s" name)
+  match Core.primitive name with
+  | Some Int -> Scalar (Types.Int, Scheme.IntType)
+  | Some Float -> Scalar (Types.Float, Scheme.FloatType)
+  | Some Bool -> Scalar (Types.Bool, Scheme.BoolType)
+  | Some Unit -> Scalar (Types.Unit, Scheme.UnitType)
+  | Some String -> Scalar (Types.String, Scheme.StringType)
+  | _ ->
+      match Desugar.index families name with
+      | Some index -> Family index
+      | None -> Desugar.fail "unresolved type %s" name)
 
 let specialize decls mapping resolve_symbol entry =
   let open Types in

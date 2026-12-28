@@ -24,7 +24,11 @@ let symbol scope name =
 let ty scope = map_ty ~symbol:(symbol scope) (type_name scope)
 
 let alias scope (alias : Ast.alias) =
-  let entry = family scope alias.target in
+  let entry = match primitive alias.target with
+    | Some _ when not (List.mem_assoc alias.target scope.types) ->
+        { abstract = true; declaration = { family = alias.target; params = []; indices = [];
+                                           labels = []; constructors = [] } }
+    | _ -> family scope alias.target in
   Desugar.distinct "parameter" alias.parameters;
   Desugar.distinct "index" (List.map fst alias.binders);
   Desugar.arity alias.target (List.length entry.declaration.params) alias.parameters;

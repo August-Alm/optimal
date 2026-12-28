@@ -1,5 +1,10 @@
 import Option
 
+type t = int
+
+def compare (left: int) (right: int): int =
+  if left < right then -1 else if left > right then 1 else 0
+
 external length : string -> int = "LEN"
 external get : string -> int -> int = "GET"
 external to_string : int -> string = "INT_STRING"

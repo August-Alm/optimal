@@ -1,0 +1,15 @@
+module Dict: functor (M: Comparable.COMPARABLE) -> sig
+  type t<'value>
+  val empty<'value>: t<'value>
+  val singleton<'value>: M.t -> 'value -> t<'value>
+  val is_empty<'value>: t<'value> -> bool
+  val size<'value>: t<'value> -> int
+  val insert<'value>: M.t -> 'value -> t<'value> -> t<'value>
+  val find<'value>: M.t -> t<'value> -> Option.t<'value>
+  val mem<'value>: M.t -> t<'value> -> bool
+  val remove<'value>: M.t -> t<'value> -> t<'value>
+  val foldr<'value, 'acc>: (M.t -> 'value -> 'acc -> 'acc) -> 'acc -> t<'value> -> 'acc
+  val fold_map<'value, 'acc>: (M.t -> 'value -> 'acc) -> ('acc -> 'acc -> 'acc) -> 'acc -> t<'value> -> 'acc
+  val to_list<'value>: t<'value> -> List.t<M.t * 'value>
+  val from_list<'value>: List.t<M.t * 'value> -> t<'value>
+end

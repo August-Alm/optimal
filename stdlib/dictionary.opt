@@ -1,0 +1,53 @@
+import Binary_tree
+import Comparable
+import List
+import Option
+
+module Dict = functor (M: Comparable.COMPARABLE) => struct
+  type t<'value> =
+    | Tree: Binary_tree.t<M.t, 'value> -> t<'value>
+
+  def empty<'value>: t<'value> = Tree Binary_tree.empty
+
+  def singleton<'value> (key: M.t) (value: 'value): t<'value> =
+    Tree (Binary_tree.insert M.compare key value Binary_tree.empty)
+
+  def is_empty<'value> (dict: t<'value>): bool =
+    match dict with
+    | Tree tree => Binary_tree.is_empty tree
+
+  def size<'value> (dict: t<'value>): int =
+    match dict with
+    | Tree tree => Binary_tree.size tree
+
+  def insert<'value> (key: M.t) (value: 'value) (dict: t<'value>): t<'value> =
+    match dict with
+    | Tree tree => Tree (Binary_tree.insert M.compare key value tree)
+
+  def find<'value> (key: M.t) (dict: t<'value>): Option.t<'value> =
+    match dict with
+    | Tree tree => Binary_tree.find M.compare key tree
+
+  def mem<'value> (key: M.t) (dict: t<'value>): bool =
+    match find key dict with
+    | Option.None => false
+    | Option.Some _ => true
+
+  def remove<'value> (key: M.t) (dict: t<'value>): t<'value> =
+    match dict with
+    | Tree tree => Tree (Binary_tree.remove M.compare key tree)
+
+  def foldr<'value, 'acc> (f: M.t -> 'value -> 'acc -> 'acc) (seed: 'acc) (dict: t<'value>): 'acc =
+    match dict with
+    | Tree tree => Binary_tree.foldr f seed tree
+
+  def fold_map<'value, 'acc> (mapper: M.t -> 'value -> 'acc) (combine: 'acc -> 'acc -> 'acc) (identity: 'acc) (dict: t<'value>): 'acc =
+    match dict with
+    | Tree tree => Binary_tree.fold_map mapper combine identity tree
+
+  def to_list<'value> (dict: t<'value>): List.t<M.t * 'value> =
+    foldr (fun key value rest => List.Cons (key, value) rest) List.Nil dict
+
+  def from_list<'value> (entries: List.t<M.t * 'value>): t<'value> =
+    Tree (Binary_tree.from_list M.compare entries)
+end

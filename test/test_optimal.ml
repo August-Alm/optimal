@@ -290,7 +290,206 @@ let () =
 		|> List.filter (fun name -> Filename.check_suffix name ".olib")
 		|> List.map (fun name -> Artifact.load (Filename.concat compiled name)) in
 	let collection ?stage text = link ?stage libraries ("import Stdlib\nopen Stdlib\n" ^ text) in
-	let sizes = build "sizes" libraries ~signature:{|
+		let after_setup = collection {|
+module Keys = Set(Int)
+def iterate (count: int) (value: int): int =
+	if count <= 0 then value else iterate (count - 1) (value + 1)
+def sum (count: int): int =
+	if count <= 0 then 0 else iterate 128 count + sum (count - 1)
+def main: int =
+	let keys = Keys.from_list (List.initialize 63 (fun index => index))
+	if Keys.size keys = 63 then sum 128 else 0
+|} in
+		assert (run_bytes ~streaming:true "" after_setup = "24640\n");
+		List.iter (fun stage -> assert (run_image (collection ~stage {|
+module Keys = Set(Int)
+module Scores = Dict(Int)
+def describe (key: int) (value: string): string = Int.to_string key ++ value
+def main: int =
+	let keys = Keys.from_list (List.Cons 3 (List.Cons 1 (List.Cons 2 List.Nil)))
+	let scores = Scores.insert 2 "b" (Scores.singleton 1 "a")
+	let text = Keys.fold_map Int.to_string String.append "" keys
+	let pairs = Scores.fold_map describe String.append "" scores
+	let blank = Scores.fold_map describe String.append "" Scores.empty
+	if String.equal (text ++ pairs ++ blank) "1231a2b" then 42 else 0
+|}) = "42")) [Fold.Off; Fold.Full];
+		let tree_test = "import Int\n" ^ read "../stdlib/binary_tree.opt" ^ {|
+def audit (low: int) (high: int) (tree: t<int, int>): int =
+	match tree with
+	| Empty => 0
+	| Node count left key value right =>
+		let before = audit low key left
+		let after = audit key high right
+		if key <= low then -1 else if key >= high then -1 else if value != key then -1
+		else if before < 0 then -1 else if after < 0 then -1
+		else if count != before + after + 1 then -1
+		else if count <= 2 then count
+		else if before > 3 * after then -1 else if after > 3 * before then -1 else count
+def add_key (tree: t<int, int>) (key: int): t<int, int> = insert Int.compare key key tree
+def drop_key (tree: t<int, int>) (key: int): t<int, int> = remove Int.compare key tree
+def main: int =
+	let ordered = List.foldl add_key Empty (List.initialize 31 (fun index => index))
+	let mixed = List.foldl add_key Empty (List.initialize 31 (fun index => (index * 13) % 31))
+	let pruned = List.foldl drop_key mixed (List.initialize 20 (fun index => (index * 7) % 31))
+	let bulk = from_list Int.compare (List.initialize 32 (fun index => (index, index)))
+	if audit (-1) 31 ordered != 31 then 0 else if audit (-1) 31 mixed != 31 then 0
+	else if audit (-1) 31 pruned != 11 then 0 else audit (-1) 32 bulk
+|} in
+		assert (run_image (link libraries tree_test) = "32");
+	assert (run_image (collection {|
+module Scores = Dict(Int)
+module Numbers = Set(Float)
+def main: int =
+	let scores = Scores.insert 1 42 Scores.empty
+	let numbers = Numbers.insert 1.5 Numbers.empty
+	if Numbers.mem 1.5 numbers then Option.get_or 0 (Scores.find 1 scores) else 0
+|}) = "42");
+	let numeric_keys = {|
+module Keys = Set(Int)
+module Scores = Dict(Float)
+def main: int =
+	let keys = Keys.insert 2 (Keys.singleton 1)
+	let nan = 0.0 / 0.0
+	let scores = Scores.insert nan 42 (Scores.singleton 1.5 7)
+	if Keys.mem 2 keys then Option.get_or 0 (Scores.find nan scores) else 0
+|} in
+	List.iter (fun stage ->
+		let check text expected = assert (run_image (collection ~stage text) = expected) in
+		check "def main: int = Int.compare (-576460752303423488) 576460752303423487" "-1";
+		check "def main: int = Int.compare 576460752303423487 (-576460752303423488)" "1";
+		check "def main: int = Float.compare (-0.0) 0.0" "0";
+		check "def main: int = Float.compare (0.0 / 0.0) 1.0" "-1";
+		check "def main: int = Float.compare 1.0 (0.0 / 0.0)" "1";
+		check numeric_keys "42") [Fold.Off; Fold.Full];
+	let collection_prelude = {|
+import Stdlib
+open Stdlib
+module IntKey = struct
+	type t =
+		| Key: int -> t
+	def compare (left: t) (right: t): int =
+		match left with
+		| Key left_number =>
+			match right with
+			| Key right_number =>
+				if left_number < right_number then 0 - 1 else if left_number > right_number then 1 else 0
+end
+module IntDict = Dict(IntKey)
+module IntSet = Set(IntKey)
+module ReverseKey = struct
+	type t = IntKey.t
+	def compare (left: t) (right: t): int = IntKey.compare right left
+end
+module ReverseSet = Set(ReverseKey)
+module GroupKey = struct
+	type t = IntKey.t
+	def compare (left: t) (right: t): int =
+		match left with
+		| IntKey.Key left_number =>
+			match right with
+			| IntKey.Key right_number =>
+				if left_number / 10 < right_number / 10 then 0 - 1 else if left_number / 10 > right_number / 10 then 1 else 0
+end
+module GroupDict = Dict(GroupKey)
+module GroupSet = Set(GroupKey)
+def score (flag: bool): int = if flag then 1 else 0
+def key_number (key: IntKey.t): int =
+	match key with
+	| IntKey.Key number => number
+def entry_score (acc: int) (entry: IntKey.t * int): int =
+	let (key, value) = entry
+	acc * 1000 + key_number key * 100 + value
+def key_score (acc: int) (key: IntKey.t): int = acc * 10 + key_number key
+|} in
+	let check_collection text =
+		List.iter (fun stage ->
+			try assert (run_image (link ~stage libraries (collection_prelude ^ text)) = "42")
+			with exn -> failwith (Printf.sprintf "collection test failed: %s\n%s" (Printexc.to_string exn) text))
+			[Fold.Off; Fold.Fans; Fold.Full] in
+	check_collection {|
+def main: int =
+	let original = IntDict.from_list (List.Cons (IntKey.Key 4, 40) (List.Cons (IntKey.Key 2, 20) (List.Cons (IntKey.Key 6, 60) (List.Cons (IntKey.Key 5, 50) (List.Cons (IntKey.Key 7, 70) List.Nil)))))
+	let updated = IntDict.insert (IntKey.Key 2) 22 original
+	let removed = IntDict.remove (IntKey.Key 4) updated
+	let removed = IntDict.remove (IntKey.Key 7) removed
+	let removed = IntDict.remove (IntKey.Key 99) removed
+	match IntDict.find (IntKey.Key 2) original with
+	| Option.None => 0
+	| Option.Some old =>
+		match IntDict.find (IntKey.Key 2) removed with
+		| Option.None => 0
+		| Option.Some current =>
+			let total = score (old = 20) + score (current = 22) + score (IntDict.size original = 5) + score (IntDict.size removed = 3) + score (IntDict.mem (IntKey.Key 4) original) + score (IntDict.mem (IntKey.Key 5) removed)
+			if total = 6 then if IntDict.mem (IntKey.Key 4) removed then 0 else 42 else 0
+|};
+	check_collection {|
+def main: int =
+	let dict = IntDict.from_list (List.Cons (IntKey.Key 3, 30) (List.Cons (IntKey.Key 1, 10) (List.Cons (IntKey.Key 2, 20) (List.Cons (IntKey.Key 2, 21) List.Nil))))
+	if List.foldl entry_score 0 (IntDict.to_list dict) = 110221330 then 42 else 0
+|};
+	check_collection {|
+def main: int =
+	let left = IntSet.from_list (List.Cons (IntKey.Key 3) (List.Cons (IntKey.Key 1) (List.Cons (IntKey.Key 2) (List.Cons (IntKey.Key 2) List.Nil))))
+	let removed = IntSet.remove (IntKey.Key 2) left
+	let total = score (List.foldl key_score 0 (IntSet.to_list left) = 123) + score (IntSet.size left = 3) + score (IntSet.size removed = 2) + score (IntSet.mem (IntKey.Key 2) left)
+	if total = 4 then if IntSet.mem (IntKey.Key 2) removed then 0 else 42 else 0
+|};
+	check_collection {|
+def main: int =
+	let left = IntSet.from_list (List.Cons (IntKey.Key 1) (List.Cons (IntKey.Key 2) List.Nil))
+	let right = IntSet.from_list (List.Cons (IntKey.Key 2) (List.Cons (IntKey.Key 3) List.Nil))
+	if List.foldl key_score 0 (IntSet.to_list (IntSet.union left right)) = 123 then 42 else 0
+|};
+	check_collection {|
+def main: int =
+	let left = IntSet.from_list (List.Cons (IntKey.Key 1) (List.Cons (IntKey.Key 2) List.Nil))
+	let right = IntSet.from_list (List.Cons (IntKey.Key 2) (List.Cons (IntKey.Key 3) List.Nil))
+	if List.foldl key_score 0 (IntSet.to_list (IntSet.intersection left right)) = 2 then 42 else 0
+|};
+	check_collection {|
+def main: int =
+	let left = IntSet.from_list (List.Cons (IntKey.Key 1) (List.Cons (IntKey.Key 2) List.Nil))
+	let right = IntSet.from_list (List.Cons (IntKey.Key 2) (List.Cons (IntKey.Key 3) List.Nil))
+	if List.foldl key_score 0 (IntSet.to_list (IntSet.difference left right)) = 1 then 42 else 0
+|};
+	check_collection {|
+def main: int =
+	let dict = IntDict.singleton (IntKey.Key 1) 7
+	let set = IntSet.singleton (IntKey.Key 1)
+	let total = score (IntDict.is_empty (IntDict.remove (IntKey.Key 1) dict)) + score (IntSet.is_empty (IntSet.remove (IntKey.Key 1) set)) + score (IntDict.size dict = 1) + score (IntSet.size set = 1) + score (IntDict.mem (IntKey.Key 1) dict) + score (IntSet.mem (IntKey.Key 1) set)
+	if total = 6 then if IntDict.mem (IntKey.Key 2) dict then 0 else if IntSet.mem (IntKey.Key 2) set then 0 else 42 else 0
+|};
+	check_collection {|
+def main: int =
+	let left = ReverseSet.from_list (List.Cons (IntKey.Key 1) (List.Cons (IntKey.Key 2) (List.Cons (IntKey.Key 3) List.Nil)))
+	let right = ReverseSet.from_list (List.Cons (IntKey.Key 2) (List.Cons (IntKey.Key 4) List.Nil))
+	let total = score (List.foldl key_score 0 (ReverseSet.to_list left) = 321) + score (List.foldl key_score 0 (ReverseSet.to_list (ReverseSet.intersection left right)) = 2) + score (List.foldl key_score 0 (ReverseSet.to_list (ReverseSet.difference left right)) = 31)
+	if total = 3 then 42 else 0
+|};
+	check_collection {|
+def main: int =
+	let dict = GroupDict.from_list (List.Cons (IntKey.Key 21, 1) (List.Cons (IntKey.Key 22, 42) List.Nil))
+	match GroupDict.find (IntKey.Key 29) dict with
+	| Option.None => 0
+	| Option.Some value =>
+		if GroupDict.size dict = 1 then if List.foldl entry_score 0 (GroupDict.to_list dict) = 2242 then value else 0 else 0
+|};
+	check_collection {|
+def main: int =
+	let left = IntDict.remove (IntKey.Key 2) (IntDict.insert (IntKey.Key 1) 1 (IntDict.singleton (IntKey.Key 2) 2))
+	let right = IntDict.remove (IntKey.Key 1) (IntDict.insert (IntKey.Key 2) 2 (IntDict.singleton (IntKey.Key 1) 1))
+	let total = score (IntDict.size left = 1) + score (IntDict.mem (IntKey.Key 1) left) + score (IntDict.size right = 1) + score (IntDict.mem (IntKey.Key 2) right)
+	if total = 4 then 42 else 0
+|};
+		check_collection {|
+def main: int =
+	let left = GroupSet.from_list (List.Cons (IntKey.Key 21) (List.Cons (IntKey.Key 22) List.Nil))
+	let right = GroupSet.singleton (IntKey.Key 29)
+	if List.foldl key_score 0 (GroupSet.to_list (GroupSet.union left right)) != 22 then 0
+	else if List.foldl key_score 0 (GroupSet.to_list (GroupSet.intersection left right)) != 22 then 0
+	else if GroupSet.is_empty (GroupSet.difference left right) then 42 else 0
+|};
+		let sizes = build "sizes" libraries ~signature:{|
 val next: Nat.t -> Nat.t
 val pair: Vector.t<int>(next (Succ Zero))|} {|
 import Stdlib

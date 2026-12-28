@@ -22,7 +22,9 @@ static _Thread_local struct reducer {
     u64 *loc, *identity, *expansions;
     u64 top, fl, allocated, threshold, collections, reclaimed, interactions;
     u64 depth, labels, epoch;
-    unsigned budget, pending, attempts, worker_id;
+    unsigned budget, pending, worker_id;
+    unsigned attempts[SWI];
+    u64 retry_epoch[SWI];
     u64 sample_slot, sample_epoch, stream_code;
     unsigned stream_base, stream_width;
     struct task *outstanding[MAX_WORKERS];

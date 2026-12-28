@@ -1,0 +1,12 @@
+type t<'key, 'value>
+
+val empty<'key, 'value>: t<'key, 'value>
+val from_sorted_list<'key, 'value>: List.t<'key * 'value> -> t<'key, 'value>
+val from_list<'key, 'value>: ('key -> 'key -> int) -> List.t<'key * 'value> -> t<'key, 'value>
+val is_empty<'key, 'value>: t<'key, 'value> -> bool
+val size<'key, 'value>: t<'key, 'value> -> int
+val insert<'key, 'value>: ('key -> 'key -> int) -> 'key -> 'value -> t<'key, 'value> -> t<'key, 'value>
+val find<'key, 'value>: ('key -> 'key -> int) -> 'key -> t<'key, 'value> -> Option.t<'value>
+val remove<'key, 'value>: ('key -> 'key -> int) -> 'key -> t<'key, 'value> -> t<'key, 'value>
+val foldr<'key, 'value, 'acc>: ('key -> 'value -> 'acc -> 'acc) -> 'acc -> t<'key, 'value> -> 'acc
+val fold_map<'key, 'value, 'acc>: ('key -> 'value -> 'acc) -> ('acc -> 'acc -> 'acc) -> 'acc -> t<'key, 'value> -> 'acc

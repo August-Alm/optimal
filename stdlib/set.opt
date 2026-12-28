@@ -1,0 +1,100 @@
+import Binary_tree
+import Comparable
+import List
+import Option
+
+module Set = functor (M: Comparable.COMPARABLE) => struct
+  type t =
+    | Tree: Binary_tree.t<M.t, unit> -> t
+
+  def empty: t = Tree Binary_tree.empty
+
+  def singleton (value: M.t): t = Tree (Binary_tree.insert M.compare value () Binary_tree.empty)
+
+  def is_empty (set: t): bool =
+    match set with
+    | Tree tree => Binary_tree.is_empty tree
+
+  def size (set: t): int =
+    match set with
+    | Tree tree => Binary_tree.size tree
+
+  def insert (value: M.t) (set: t): t =
+    match set with
+    | Tree tree => Tree (Binary_tree.insert M.compare value () tree)
+
+  def mem (value: M.t) (set: t): bool =
+    match set with
+    | Tree tree =>
+      match Binary_tree.find M.compare value tree with
+      | Option.None => false
+      | Option.Some _ => true
+
+  def remove (value: M.t) (set: t): t =
+    match set with
+    | Tree tree => Tree (Binary_tree.remove M.compare value tree)
+
+  def foldr<'acc> (f: M.t -> 'acc -> 'acc) (seed: 'acc) (set: t): 'acc =
+    match set with
+    | Tree tree => Binary_tree.foldr (fun key _ rest => f key rest) seed tree
+
+  def fold_map<'acc> (mapper: M.t -> 'acc) (combine: 'acc -> 'acc -> 'acc) (identity: 'acc) (set: t): 'acc =
+    match set with
+    | Tree tree => Binary_tree.fold_map (fun key _ => mapper key) combine identity tree
+
+  def to_list (set: t): List.t<M.t> = foldr List.Cons List.Nil set
+
+  def entry (value: M.t): M.t * unit = (value, ())
+
+  def from_list (values: List.t<M.t>): t = Tree (Binary_tree.from_list M.compare (List.map entry values))
+
+  def from_sorted (values: List.t<M.t>): t = Tree (Binary_tree.from_sorted_list (List.map entry values))
+
+  def all_values (left: List.t<M.t>) (right: List.t<M.t>): List.t<M.t> =
+    match left with
+    | List.Nil => right
+    | List.Cons left_value left_rest =>
+      match right with
+      | List.Nil => left
+      | List.Cons right_value right_rest =>
+        let order = M.compare left_value right_value
+        if order < 0 then List.Cons left_value (all_values left_rest right)
+        else if order > 0 then List.Cons right_value (all_values left right_rest)
+        else List.Cons left_value (all_values left_rest right_rest)
+
+  def union (left: t) (right: t): t =
+    if is_empty left then right else if is_empty right then left
+    else from_sorted (all_values (to_list left) (to_list right))
+
+  def common_values (left: List.t<M.t>) (right: List.t<M.t>): List.t<M.t> =
+    match left with
+    | List.Nil => List.Nil
+    | List.Cons left_value left_rest =>
+      match right with
+      | List.Nil => List.Nil
+      | List.Cons right_value right_rest =>
+        let order = M.compare left_value right_value
+        if order < 0 then common_values left_rest right
+        else if order > 0 then common_values left right_rest
+        else List.Cons left_value (common_values left_rest right_rest)
+
+  def intersection (left: t) (right: t): t =
+    if is_empty left then left else if is_empty right then right
+    else from_sorted (common_values (to_list left) (to_list right))
+
+  def remaining_values (left: List.t<M.t>) (right: List.t<M.t>): List.t<M.t> =
+    match left with
+    | List.Nil => List.Nil
+    | List.Cons left_value left_rest =>
+      match right with
+      | List.Nil => left
+      | List.Cons right_value right_rest =>
+        let order = M.compare left_value right_value
+        if order < 0 then List.Cons left_value (remaining_values left_rest right)
+        else if order > 0 then remaining_values left right_rest
+        else remaining_values left_rest right_rest
+
+  def difference (left: t) (right: t): t =
+    if is_empty left then left else if is_empty right then left
+    else from_sorted (remaining_values (to_list left) (to_list right))
+end

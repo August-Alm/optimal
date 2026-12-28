@@ -68,11 +68,20 @@ static task *reserve_task(void) {
     }
 }
 
+enum { OFFER_LIMIT = 32, RETRY_EXPANSIONS = 256 };
+
+static void reset_offers(void) {
+    memset(local.attempts, 0, sizeof local.attempts);
+    memset(local.retry_epoch, 0, sizeof local.retry_epoch);
+}
+
 static void offer(port agent) {
     u64 slot = agent >> 16, code = KIND(agent) >> 4;
     if (code >= SWI || TAG(local.mem[slot]) != VAR) return;
     if (local.stream_width && local.stream_code != KIND(agent)) return;
-    if (++local.attempts > 32) { local.budget = 1; return; }
+    if (local.epoch < local.retry_epoch[code]) return;
+    if (++local.attempts[code] >= OFFER_LIMIT)
+        local.retry_epoch[code] = local.epoch + RETRY_EXPANSIONS;
     cut part;
     for (int pass = 0; pass < 16; pass++) {
         if (TAG(local.mem[slot]) != VAR) return;
@@ -93,11 +102,11 @@ static void offer(port agent) {
                 for (u64 index = 0; index < part.count; index++)
                     if (part.source[index] == local.outstanding[job]->slot / 2) return;
             task *work = reserve_task();
+            local.attempts[code] = local.retry_epoch[code] = 0;
             if (local.stream_width) {
                 port right = local.mem[slot];
                 wire(slot << 16, left);
                 wire(agent ^ (FLIP << 4), right);
-                local.attempts = 0;
             }
             work->done = 0;
             work->workers = local.stream_width ? 1 : local.budget / 2;
@@ -132,11 +141,13 @@ static void offer(port agent) {
 static void join_operand(u64 slot) {
     if (local.sample_slot == slot) {
         local.sample_slot = 0;
+        u64 code = KIND(local.links[slot / 2].a) >> 4;
         if (local.epoch - local.sample_epoch >= 32) {
+            local.attempts[code] = local.retry_epoch[code] = 0;
             local.stream_code = KIND(local.links[slot / 2].a);
             local.stream_base = local.pending;
             local.stream_width = local.budget - 1;
-        } else local.budget = 1;
+        } else local.retry_epoch[code] = local.epoch + RETRY_EXPANSIONS;
         return;
     }
     if (!local.pending) return;
@@ -178,7 +189,7 @@ static void *worker_loop(void *context) {
         }
         local.budget = work->workers;
         local.stream_width = local.sample_slot = 0;
-        local.attempts = 0;
+        reset_offers();
         local.top = 2;
         local.fl = local.allocated = local.depth = 0;
         schedule_collection();
@@ -252,8 +263,9 @@ static void start_workers(void) {
         die("SINE_WORKERS must be between 1 and 32");
     workers = (unsigned)requested;
     local.budget = workers;
+    reset_offers();
     local.stream_width = local.sample_slot = 0;
-    local.attempts = reserved = sine_tasks = stopping = 0;
+    reserved = sine_tasks = stopping = 0;
     if (workers == 1) return;
     coordinator = &local;
     classify_definitions();

@@ -185,6 +185,11 @@ Each handoff relocates the component into a queue entry **once** and frees
 the source nodes. A worker steals the entry, restores its wires and fan
 identities in its own arena, and returns a number or buffer at the join.
 Shared producers that still connect the two operands prevent the handoff.
+Failed searches back off separately for each strict builtin. After 32 attempts
+without a handoff, the reducer probes that builtin at most once per 256 reference
+expansions. A cheap streaming sample also pauses probing for 256 expansions.
+This leaves workers available for later phases after a serial setup. A successful
+handoff or expensive sample restores the normal search rate.
 This requires well-formed nets whose demanded strict operands produce scalar
 values. The scheduler does not distribute arbitrary active pairs.
 

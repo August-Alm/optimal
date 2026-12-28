@@ -10,7 +10,7 @@
 	../stdlib/option.opt ../stdlib/option.opti ../stdlib/float.opt ../stdlib/float.opti
 	../stdlib/int.opt ../stdlib/int.opti ../stdlib/bool.opt ../stdlib/bool.opti
 		 ../stdlib/string.opt ../stdlib/string.opti ../stdlib/io.opt ../stdlib/io.opti
-		../stdlib/result.opt ../stdlib/result.opti
+		../stdlib/result.opt ../stdlib/result.opti ../stdlib/binary_tree.opt
 				 demand.opt native.opt sine-runner)
  (libraries optimal unix))
 

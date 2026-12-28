@@ -178,8 +178,8 @@ any order. Only imported libraries and their dependencies are recorded.
 Rebuild dependents when a required artifact changes. Imports and opens are
 lexical, not re-exported. `module Alias = Math` explicitly exports an alias.
 
-Use `type list<'a> = List.t<'a>` to give an existing type family another
-name. Aliases forward all parameters and indices in order and preserve the
+Use `type list<'a> = List.t<'a>` or `type t = int` to give an existing type
+another name. Aliases forward all parameters and indices in order and preserve the
 original type, constructors and visibility. A library can repeat the alias
 in its signature, and use `module Alias = Math` there to re-export a module.
 
@@ -507,6 +507,67 @@ the length index without changing element order.
 Both modules use `foldl f seed xs` for `f (f seed x) y` and `foldr f seed xs`
 for `f x (f y seed)` on two elements `x`, `y`. `map`, `mapi`, `get`, `find`,
 `exists`, `for_all`, `length`, `is_empty` and `replicate` are available on both.
+
+### Sets and dictionaries
+
+[Set](stdlib/set.opti) and [Dict](stdlib/dictionary.opti) are functors
+parameterized by [Comparable.COMPARABLE](stdlib/comparable.opt).
+The comparison must define a consistent total order: negative means less than,
+zero means equal, and positive means greater than. For example:
+
+```text
+import Stdlib
+open Stdlib
+
+module Numbers = Set(Float)
+module Scores = Dict(Int)
+
+def main: int =
+	let scores = Scores.insert 1 42 Scores.empty
+	Option.get_or 0 (Scores.find 1 scores)
+```
+
+`Int.t` and `Float.t` are aliases for `int` and `float`. Both modules provide
+`compare` returning `-1`, `0` or `1`. `Float.compare` treats signed zeros as
+equal and orders all NaNs together before every non-NaN value.
+
+Updates return new collections without changing their inputs. `insert` replaces
+an equal key (and its value for dictionaries); in `from_list` the last equal
+key wins. `find` returns an option. `to_list` and `foldr` follow comparison
+order; sets also provide `union`, `intersection`, and `difference`.
+
+Both collections use persistent weight-balanced trees. Nodes cache subtree
+sizes, so `size` reads the root count. Lookup, insertion and removal follow
+a logarithmic path. Updates rotate a node when one subtree exceeds three
+times the size of the other, except when the node has at most one descendant.
+
+`from_list` sorts and deduplicates entries in O(n log n) time, then builds a
+balanced tree in one in-order pass over the sorted entries. Set operations
+merge ordered traversals in linear time and build a balanced result. `union`
+and `intersection` retain the left representative when keys compare equal.
+These costs count tree and list operations, not SINE interactions or the cost
+of forcing deferred work.
+
+`fold_map mapper combine identity collection` maps each set element or
+dictionary key/value pair, then combines the results in comparison order.
+`combine` must be associative and `identity` a two-sided identity, since
+each empty subtree contributes it. Commutativity is not required.
+
+```text
+import Stdlib
+open Stdlib
+module Scores = Dict(Int)
+
+def main: int =
+	let scores = Scores.insert 2 10 (Scores.singleton 1 22)
+	Scores.fold_map (fun key value => key * value) (fun x y => x + y) 0 scores
+```
+
+Unlike `foldr`, `fold_map` reduces each subtree without passing an accumulator
+from the other subtree. This does not guarantee a parallel handoff in SINE.
+Run `opam exec -- perl examples/bench_fold_map.pl` to compare the two folds
+with one and eight workers. Timings include collection construction. The
+benchmark checks the results and profiles worker tasks in separate runs.
 
 ## Options and conversions
 

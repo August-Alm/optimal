@@ -96,12 +96,17 @@ let library ?signature_file ~name ~signature imports source =
   if name = "" || name.[0] < 'A' || name.[0] > 'Z' || List.mem_assoc name imports.Imports.requires ||
       not (String.for_all (function 'A'..'Z' | 'a'..'z' | '0'..'9' | '_' -> true | _ -> false) name)
   then Desugar.fail "invalid library name %s" name;
-  let library, scope, _, core, _ = build name imports source in
+  let library, scope, dependencies, core, _ = build name imports source in
+  let imported = List.filter_map (function
+    | Ast.Import key ->
+        let lib = List.find (fun (lib : Artifact.t) -> lib.name = key) dependencies.libraries in
+        Some (key, lib.interface)
+    | _ -> None) source in
   let scope = { scope with signatures = library.interface.signatures } in
   let interface =
     try
-      let expected = Signature.resolve scope (Interface.join name "$spec") signature in
-      Signature.check_aliases scope library.interface signature;
+      let expected = Signature.resolve ~imported scope (Interface.join name "$spec") signature in
+      Signature.check_aliases scope expected library.interface signature;
       let sealed = Signature.seal expected library.interface in
       Signature.validate core sealed;
       sealed

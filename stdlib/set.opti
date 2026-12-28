@@ -1,0 +1,17 @@
+module Set: functor (M: Comparable.COMPARABLE) -> sig
+  type t
+  val empty: t
+  val singleton: M.t -> t
+  val is_empty: t -> bool
+  val size: t -> int
+  val insert: M.t -> t -> t
+  val mem: M.t -> t -> bool
+  val remove: M.t -> t -> t
+  val foldr<'acc>: (M.t -> 'acc -> 'acc) -> 'acc -> t -> 'acc
+  val fold_map<'acc>: (M.t -> 'acc) -> ('acc -> 'acc -> 'acc) -> 'acc -> t -> 'acc
+  val to_list: t -> List.t<M.t>
+  val from_list: List.t<M.t> -> t
+  val union: t -> t -> t
+  val intersection: t -> t -> t
+  val difference: t -> t -> t
+end
