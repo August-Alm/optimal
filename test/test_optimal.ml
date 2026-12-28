@@ -282,6 +282,27 @@ let () =
 	let rejects action =
 		try ignore (action ()); false with Types.Error _ | Desugar.Error _ -> true
 	in
+	let floats = build "float" [] ~signature:(read "../stdlib/float.opti") (read "../stdlib/float.opt") in
+	let float_client stage text = link ~stage [floats] ("import Float\n" ^ text) in
+	List.iter (fun stage ->
+		let check text expected = assert (run_image (float_client stage text) = expected) in
+		check "def neg (x:float): float = -x\ndef main: float = neg (1.25e1 * 2.0 - 1.5) % 4.0" "-3.5";
+		check "def main: float = Float.pow (-2.0) (-3) + Float.pown 9.0 0.5" "2.875";
+		check "def main: float = Float.pow (-1.0) 9007199254740993" "-1";
+		check "def main: float = Float.exp (Float.log 1.0) + Float.floor 1.9 + Float.ceiling 2.1 + Float.round (-2.5)" "2";
+		check "def main: int = Float.to_int (Float.of_int 43 / 2.0)" "21";
+		check "def main: int = Float.to_int (1.0 / 0.0)" "0";
+		check "def main: float = (1.0 + 1e-15) - 1.0" "0";
+		check "def main: bool = 1.0000000000000002 = 1.0" "1";
+		check "def main: bool = -0.0 = 0.0" "1";
+		List.iter (fun op ->
+			check ("def main: bool = 0.0 / 0.0 " ^ op ^ " 1.0") (if op = "!=" then "1" else "0"))
+			["="; "!="; "<"; "<="; ">"; ">="];
+		check "def main: bool = if -2.0 < -1.0 then 1.5 >= 1.5 else false" "1") [Fold.Off; Fold.Full];
+	List.iter (fun text -> assert (rejects (fun () -> float_client Fold.Full text))) [
+		"def main: float = 1 + 2.0"; "def main: bool = 1.0 = 1";
+		"def main: float = Float.pow 2.0 3.0"; "def main: float = Float.pown 2.0 3";
+	];
 	let result = build "result" [] ~signature:(read "../stdlib/result.opti") (read "../stdlib/result.opt") in
 	let io = build "io" [result] ~signature:(read "../stdlib/io.opti") (read "../stdlib/io.opt") in
 	let io_client stage text = link ~stage [io; result] ("import Io\n" ^ text) in
@@ -1222,7 +1243,8 @@ let () =
 		let core = surface text in
 		assert (observe ~fuel:100 core.library core.main = Some (Leaf expected));
 		let output = match expected with
-			| Int value -> string_of_int value | Bool value -> string_of_int (Bool.to_int value)
+			 | Int value -> string_of_int value | Bool value -> string_of_int (Bool.to_int value)
+			 | Float bits -> Printf.sprintf "%.16g" (Optimal.Primitive.float_value bits)
 			| Unit -> "0" | String bytes -> "\"" ^ bytes ^ "\"" in
 		assert (native core = output)
 	in

@@ -60,6 +60,7 @@ let rec check scope mode ctx expr expected = match expr, expected.shape with
 and infer scope mode ctx = function
   | Impossible -> raise (Error "unreachable marker outside match arm")
   | Literal (Int value) -> Primitive.check value; fresh scope.state Integer
+  | Literal (Float _) -> fresh scope.state Floating
   | Literal (Bool _) -> fresh scope.state Boolean
   | Literal Unit -> fresh scope.state Singleton
   | Literal (String _) -> fresh scope.state Buffer
@@ -68,7 +69,7 @@ and infer scope mode ctx = function
       let shape = match op, left.shape, right.shape with
         | Primitive.Native name, first, second ->
           let op = Operators.find name in
-          let scalar = function Operators.String -> Buffer | Int | Ignored -> Integer in
+          let scalar = function Operators.String -> Buffer | Float -> Floating | Bool -> Boolean | Int | Ignored -> Integer in
           if first <> scalar op.left || second <> scalar op.right then raise (Error "invalid external operands");
           scalar op.result
         | (Primitive.Eq | Ne), Boolean, Boolean -> Boolean

@@ -7,10 +7,10 @@ endif
 all: sine test
 
 sine: main.c sine.c sine.h sine_ops.h scheduler.h parallel.h $(EXTENSIONS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ main.c sine.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ main.c sine.c -lm
 
 test: test.c sine.c sine.h sine_ops.h scheduler.h parallel.h $(EXTENSIONS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test.c sine.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test.c sine.c -lm
 
 clean:
 	rm -f sine test

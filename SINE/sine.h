@@ -10,7 +10,7 @@ typedef uint64_t port;
 // CON, DUP, OPR: binary agents; val = node, ext = label (CON, DUP) or operator (OPR).
 // A slot holds the port it is wired to: an agent's port (that agent's principal
 // port) or the VAR of another slot, which then holds the VAR of this one.
-enum { VAR, ERA, NUM, BUF, TOK, REF, CON = 8, DUP, OPR };
+enum { VAR, ERA, NUM, BUF, TOK, REF, FLOAT_RESULT, CON = 8, DUP, OPR };
 
 // Operators: x arrives at the principal port, y at slot 0; the result goes to slot 1.
 enum {
@@ -20,6 +20,7 @@ enum {
     SWI,    // slot 0 meets a pair of branches: x == 0 picks the first, else the second
     PUSH,   // token, value -> token: adds an argument for the next CALL
     CALL,   // token, function number -> (token, result): runs sine_ffi[y]
+    FRESULT,
     FLIP = 0x800
 };
 

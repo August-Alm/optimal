@@ -148,6 +148,18 @@ static inline void wire(port a, port b) {
     push(a, b);
 }
 
+static inline double flt(port p) { double d; p &= ~15ull; memcpy(&d, &p, 8); return d; }
+static inline port fnum(double d) {
+    port p;
+    memcpy(&p, &d, 8);
+    return (p & ~15ull) | NUM;
+}
+
+static inline port float_to_int(port number) {
+    double value = flt(number);
+    return NUMP(value >= -0x1p59 && value < 0x1p59 ? (i64)value : 0);
+}
+
 #ifdef SINE_EXTENSIONS
 #include SINE_EXTENSIONS
 #define BUILTIN(name, code, left, right, result) _Static_assert(name == code, "wrong builtin code");
@@ -157,13 +169,6 @@ static inline void wire(port a, port b) {
 #undef BUILTIN
 #undef CUSTOM
 #endif
-
-static inline double flt(port p) { double d; p &= ~15ull; memcpy(&d, &p, 8); return d; }
-static inline port fnum(double d) {
-    port p;
-    memcpy(&p, &d, 8);
-    return (p & ~15ull) | NUM;
-}
 
 static port io_write(port *a) {     // fd buf -> bytes written
     buf *b = BUFP(a[1]);
@@ -216,8 +221,9 @@ static port op(u64 o, port a, port b) {
     case FMUL: return fnum(flt(a) * flt(b));
     case FDIV: return fnum(flt(a) / flt(b));
     case FLT:  return NUMP(flt(a) < flt(b));
+    case FRESULT: return (a & ~15ull) | FLOAT_RESULT;
     case ITOF: return fnum(x);
-    case FTOI: return NUMP((i64)flt(a));
+    case FTOI: return float_to_int(a);
     case LEN:  r = NUMP(p->len); drop(a); return r;
     case GET:  r = NUMP((u64)y < p->len ? p->d[y] : 0); drop(a); return r;
     case CAT:
@@ -424,6 +430,7 @@ void sine_show(FILE *f, port p) {
     if (t == VAR) fprintf(f, "x%lld", (long long)(v < local.mem[v] >> 16 ? v : local.mem[v] >> 16));
     else if (t == ERA) fputc('*', f);
     else if (t == NUM) fprintf(f, "%lld", (long long)INT(p));
+    else if (t == FLOAT_RESULT) fprintf(f, "%.16g", flt(p));
     else if (t == BUF) {
         buf *value = BUFP(p);
         fputc('"', f);

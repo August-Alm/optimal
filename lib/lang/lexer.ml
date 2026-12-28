@@ -47,11 +47,15 @@ let string_literal input =
   read ()
 
 let line_comment = [%sedlex.regexp? "//", Star (Compl ('\r' | '\n'))]
+let digits = [%sedlex.regexp? Plus ('0'..'9')]
+let exponent = [%sedlex.regexp? ('e' | 'E'), Opt ('+' | '-'), digits]
 
 let rec token input = match%sedlex input with
   | Plus (' ' | '\t' | '\r' | '\n') -> token input
   | line_comment -> token input
-  | Plus ('0'..'9') ->
+  | digits, (('.', Star ('0'..'9'), Opt exponent) | exponent) ->
+      FLOAT (Primitive.float_bits (float_of_string (Sedlexing.Utf8.lexeme input)))
+  | digits ->
       (match int_of_string_opt (Sedlexing.Utf8.lexeme input) with
        | Some value when value <= 1 lsl 59 -> NUMBER value
        | _ -> fail (fst (Sedlexing.lexing_positions input)) "integer outside signed 60-bit range")

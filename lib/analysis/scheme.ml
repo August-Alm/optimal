@@ -3,7 +3,7 @@ open Infer
 
 type node =
     Parameter of int
-  | BaseType | IntType | BoolType | UnitType | StringType | Function of int * int
+  | BaseType | IntType | FloatType | BoolType | UnitType | StringType | Function of int * int
   | Layout of int * int list * int list option array
 [@@deriving yojson]
 
@@ -24,7 +24,7 @@ let capture (state : state) params exports =
       seen.(ty.id) <- true;
       nodes.(ty.id) <- (match ty.shape with
         | Rigid index -> Parameter index
-        | Atom -> BaseType | Integer -> IntType | Boolean -> BoolType
+        | Atom -> BaseType | Integer -> IntType | Floating -> FloatType | Boolean -> BoolType
         | Singleton -> UnitType
         | Buffer -> StringType
         | Arrow (dom, cod) -> Function (visit dom, visit cod)
@@ -52,6 +52,7 @@ let instantiate ?(require = defer) families scheme state params =
         let ty = match scheme.nodes.(index) with
           | Parameter number -> lookup "unknown parameter" params number
           | BaseType -> fresh state Atom | IntType -> fresh state Integer | BoolType -> fresh state Boolean
+          | FloatType -> fresh state Floating
           | UnitType -> fresh state Singleton
           | StringType -> fresh state Buffer
           | Function (dom, cod) -> fresh state (Arrow (get dom, get cod))

@@ -94,6 +94,7 @@ let expression initial (globals : globals) recursive value expected =
     | Impossible -> fail "unexpected impossible branch"
     | Do _ -> fail "do blocks require module elaboration"
     | Literal (Int _ as value) -> Literal value, Int
+    | Literal (Float _ as value) -> Literal value, Float
     | Literal (Bool _ as value) -> Literal value, Bool
     | Literal Unit -> Literal Unit, Unit
     | Literal (String bytes) -> Literal (String bytes), String
@@ -109,22 +110,26 @@ let expression initial (globals : globals) recursive value expected =
                   let args = type_arguments env name params args in
                   args, instance env params args ty in
         Name (name, args), ty
-      | Binary ((Primitive.Eq | Ne) as op, left, right) ->
-        let left, domain = visit left in
-        let right, _ = infer ~expected:domain env right in
-        (match head env domain with
-         | Int | Bool -> Binary (op, left, right), Bool
-         | _ -> fail "expected integer or boolean operands")
+      | Binary (Native "$neg", value, _) ->
+          let value, domain = infer ?expected env value in
+          (match head env domain with
+           | Float -> Binary (Native "FSUB", Literal (Float (Primitive.float_bits (-0.))), value), Float
+           | _ -> equal env Int domain; Binary (Sub, Literal (Int 0), value), Int)
+      | Binary (Native name as op, left, right) ->
+          let operator = Operators.find name in
+          let left, _ = infer ~expected:(scalar operator.left) env left in
+          let right, _ = infer ~expected:(scalar operator.right) env right in
+          Binary (op, left, right), scalar operator.result
     | Binary (op, left, right) ->
-        let left, dom, result = match op with
-          | Primitive.Native name ->
-            let operator = Operators.find name in
-            fst (infer ~expected:(scalar operator.left) env left), scalar operator.right, scalar operator.result
-          | Primitive.Eq | Ne -> assert false
-              | Add | Sub | Mul | Div | Rem -> fst (infer ~expected:Int env left), Int, Int
-              | Lt | Le | Gt | Ge -> fst (infer ~expected:Int env left), Int, Bool in
-        let right, _ = infer ~expected:dom env right in
-        Binary (op, left, right), result
+          let arithmetic = match op with Add | Sub | Mul | Div | Rem -> true | _ -> false in
+          let hint = match expected with Some (Int | Float) when arithmetic -> expected | _ -> None in
+          let left, domain = infer ?expected:hint env left in
+          let right, _ = infer ~expected:domain env right in
+          let op, domain = match head env domain with
+            | Float -> Primitive.Native (Primitive.float_op op), Float
+            | Bool when op = Eq || op = Ne -> op, Bool
+            | _ -> equal env Int domain; op, Int in
+          Binary (op, left, right), (if arithmetic then domain else Bool)
     | If (cond, yes, no) ->
         let cond, _ = infer ~expected:Bool env cond in
         let yes, ty = infer ?expected env yes in

@@ -92,6 +92,7 @@ The runtime keeps ζ, δ and ε, gives the two binary agents a label, and adds f
 | `ERA` | 0 | ε |
 | `REF` *d* | 0 | a reference to definition *d*, a closed net with one free port |
 | `NUM` | 0 | a number: a 60-bit integer, or a double with its low 4 bits cut |
+| `FLOAT_RESULT` | 0 | a terminal float for `sine_show`; arithmetic still uses `NUM` |
 | `OPR` *op* | 2 | an operator: `x` at the principal port, `y` at the first auxiliary port, result at the second |
 | `BUF` | 0 | an immutable byte buffer |
 | `TOK` | 0 | the world token, which orders IO; the runtime creates exactly one |
@@ -119,7 +120,8 @@ An operator fires when both `x` and `y` are values (`NUM`, `BUF` or `TOK`), in w
 | `EQ` `LT` | integers | 0 or 1 |
 | `FADD` `FSUB` `FMUL` `FDIV` | floats | float |
 | `FLT` | floats | 0 or 1 |
-| `ITOF` `FTOI` | number, ignored | converted number |
+| `ITOF` `FTOI` | number, ignored | converted number; `FTOI` truncates toward zero, returning 0 outside the signed 60-bit range or for NaN |
+| `FRESULT` | float, ignored | mark the final result for decimal display |
 | `LEN` | buffer, ignored | length |
 | `GET` | buffer, index | byte, or 0 if out of range |
 | `CAT` | buffer, buffer | concatenation |

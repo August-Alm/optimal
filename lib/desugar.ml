@@ -38,6 +38,7 @@ let resolve imports declarations groups =
     | Indexed (family, args, _) -> ty params (Data (family, args))
     | Product fields -> ty params (Data (Tuples.family (List.length fields), fields))
     | Int -> Types.Int
+    | Float -> Types.Float
     | Bool -> Types.Bool
     | Unit -> Types.Unit
     | String -> Types.String
@@ -89,7 +90,7 @@ let resolve imports declarations groups =
       | Do _ | Lambda _ -> fail "unelaborated expression"
       | Inst (value, _) | Ghost (_, _, value) -> expr locals value
       | Literal literal ->
-          (match literal with Int value -> Primitive.check value | Bool _ | Unit | String _ -> ());
+          (match literal with Int value -> Primitive.check value | Float _ | Bool _ | Unit | String _ -> ());
           Terms.Literal literal
       | Binary (op, left, right) ->
           Terms.Binary (op, expr locals left, expr locals right)

@@ -2,7 +2,27 @@
 #define OPTIMAL_OPERATORS_H
 
 #include "../SINE/sine_ops.h"
+#include <math.h>
 #include <string.h>
+
+static inline port float_rem(port left, port right) { return fnum(fmod(flt(left), flt(right))); }
+static inline port float_eq(port left, port right) { return NUMP(flt(left) == flt(right)); }
+static inline port float_ne(port left, port right) { return NUMP(flt(left) != flt(right)); }
+static inline port float_le(port left, port right) { return NUMP(flt(left) <= flt(right)); }
+static inline port float_gt(port left, port right) { return NUMP(flt(left) > flt(right)); }
+static inline port float_ge(port left, port right) { return NUMP(flt(left) >= flt(right)); }
+static inline port float_pow(port base, port exponent) {
+    double value = flt(base);
+    i64 power = INT(exponent);
+    double magnitude = pow(fabs(value), (double)power);
+    return fnum(signbit(value) && (power & 1) ? -magnitude : magnitude);
+}
+static inline port float_pown(port base, port exponent) { return fnum(pow(flt(base), flt(exponent))); }
+static inline port float_exp(port value, port ignored) { (void)ignored; return fnum(exp(flt(value))); }
+static inline port float_log(port value, port ignored) { (void)ignored; return fnum(log(flt(value))); }
+static inline port float_floor(port value, port ignored) { (void)ignored; return fnum(floor(flt(value))); }
+static inline port float_ceiling(port value, port ignored) { (void)ignored; return fnum(ceil(flt(value))); }
+static inline port float_round(port value, port ignored) { (void)ignored; return fnum(round(flt(value))); }
 
 static inline port string_compare(port left, port right) {
     buf *a = BUFP(left), *b = BUFP(right);

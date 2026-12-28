@@ -10,7 +10,7 @@ let variable env name =
 let rec apply ?(params = []) ?(rename = Fun.id) ?(builtin = fun _ -> None) ?(binder = Fun.id) env annotation =
   let visit = apply ~params ~rename ~builtin ~binder env in
   match annotation with
-  | Int | Bool | Unit | String -> annotation
+  | Int | Float | Bool | Unit | String -> annotation
   | Param name -> Option.value (List.assoc_opt name params) ~default:annotation
   | Arr (dom, cod) -> Arr (visit dom, visit cod)
   | Product fields -> Product (List.map visit fields)

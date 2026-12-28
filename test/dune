@@ -1,11 +1,12 @@
 (rule
  (target sine-runner)
  (deps ../SINE/main.c ../SINE/sine.c ../SINE/sine.h ../SINE/sine_ops.h ../SINE/scheduler.h ../SINE/parallel.h ../runtime/operators.h ../runtime/operators.def ../runtime/io.h)
- (action (run cc -std=gnu11 -pthread -I../runtime "-DSINE_EXTENSIONS=\"operators.h\"" -o %{target} ../SINE/main.c ../SINE/sine.c)))
+ (action (run cc -std=gnu11 -pthread -I../runtime "-DSINE_EXTENSIONS=\"operators.h\"" -o %{target} ../SINE/main.c ../SINE/sine.c -lm)))
 
 (test
  (name test_optimal)
  (deps ../lib/erased/spec.md ../examples/vectors.opt ../examples/vectors.opti ../examples/map_parallel.opt
+	 ../stdlib/float.opt ../stdlib/float.opti
 		 ../stdlib/string.opt ../stdlib/string.opti ../stdlib/io.opt ../stdlib/io.opti
 		../stdlib/result.opt ../stdlib/result.opti
 				 demand.opt native.opt sine-runner)
@@ -26,6 +27,23 @@
 	(run perl -e "alarm 5; exec {$ARGV[0]} @ARGV or die $!" "./native test"))
 	(diff graph.result native.result)
 	(run perl -e "die unless <> eq qq(42\\n)" native.result))))
+
+(rule
+ (alias runtest)
+ (deps native_float.opt sine-runner ../stdlib/float.opt ../stdlib/float.opti)
+ (action
+  (progn
+	(run %{exe:../bin/main.exe} ../stdlib/float.opt float.olib)
+	(run %{exe:../bin/main.exe} --fold off -l float.olib native_float.opt float.sine)
+	(with-stderr-to float.report
+	 (run %{exe:../bin/main.exe} --native --report --fold off -l float.olib native_float.opt float.exe))
+	(run perl -e "local $/; my ($native, $graph) = split /Graph:/, scalar <>; for (qw(hypotenuse accumulate sum precise unordered convert)) { die $_ unless $native =~ /^ +$_ +/m } die unless $graph =~ /choose +not all arguments/" float.report)
+	(with-stdout-to float.graph.result
+	 (run perl -e "alarm 5; exec @ARGV" ./sine-runner float.sine))
+	(with-stdout-to float.native.result
+	 (run perl -e "alarm 5; exec @ARGV" ./float.exe))
+	(diff float.graph.result float.native.result)
+	(run perl -e "die unless <> eq qq(8\n)" float.native.result))))
 
 (rule
  (alias runtest)

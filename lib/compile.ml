@@ -16,7 +16,8 @@ let assemble ?(io = false) ~stage ~linked ~import ~export (program : Desugar.pro
         Lower.template decls (resolve owner) groups.(owner).(member).body
     | Export name -> export name
   in
-  Link.instances ~resolve:fetch (Lower.template ~io decls (resolve (-1)) program.main)
+  let float_result = program.result = Types.Float in
+  Link.instances ~resolve:fetch (Lower.template ~io ~float_result decls (resolve (-1)) program.main)
   |> Fold.image stage
 
 let executable ?(stage = Fold.Full) program =

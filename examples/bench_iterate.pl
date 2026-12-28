@@ -36,7 +36,7 @@ my $driver = read_all('SINE/main.c');
 $driver =~ s/%\.3f s/%.6f s/;
 generate('main.c', $driver);
 build('cc', '-O3', '-std=gnu11', '-pthread', '-ISINE', '-Iexamples', "-I$work/runtime",
-    '-DSINE_EXTENSIONS="iterate.h"', "$work/main.c", 'SINE/sine.c', '-o', "$work/graph-runner");
+    '-DSINE_EXTENSIONS="iterate.h"', "$work/main.c", 'SINE/sine.c', '-o', "$work/graph-runner", '-lm');
 
 my $source = read_all('examples/map_parallel.opt');
 $source =~ s/def iterate\b.*?(?=def transform\b)/external iterate : int -> int -> int = "ITERATE"\n\n/s

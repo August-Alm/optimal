@@ -34,37 +34,64 @@ let rec demand = function
 
 let parameters (definition : Terms.definition) =
   let rec collect count signature body = match signature, body with
-    | Types.Arr ((Int | Bool), result), Terms.Lam ((Int | Bool), rest) ->
+    | Types.Arr ((Int | Float | Bool), result), Terms.Lam ((Int | Float | Bool), rest) ->
         collect (count + 1) result rest
-    | (Int | Bool), _ when count > 0 -> count, body
+    | (Int | Float | Bool), _ when count > 0 -> count, body
     | Arr (String, _), _ -> reject "string parameter"
     | Arr (Arr _, _), _ -> reject "function parameter"
-    | Arr ((Int | Bool), _), _ -> reject "not an explicit function body"
+    | Arr ((Int | Float | Bool), _), _ -> reject "not an explicit function body"
     | Arr _, _ -> reject "non-scalar parameter"
     | String, _ -> reject "string result"
-    | (Int | Bool), _ -> reject "no scalar parameters"
+    | (Int | Float | Bool), _ -> reject "no scalar parameters"
     | _ -> reject "non-scalar result" in
   collect 0 definition.signature definition.body
+
+let float_operator (op : Operators.t) = match op.left, op.right, op.result with
+  | Float, (Float | Int | Ignored), (Float | Bool | Int)
+  | Int, Ignored, Float -> true
+  | _ -> false
+
+type target = Function of int * int | Operator of string * int
+
+let operator_templates = lazy (
+  let wrapper (op : Operators.t) =
+    let scalar = function Operators.Float -> Types.Float | Int -> Types.Int | _ -> assert false in
+    let body, arity = match op.right with
+      | Ignored -> Terms.Binary (Native op.name, Var 0, Literal (Int 0)), 1
+      | right -> Terms.Lam (scalar right, Binary (Native op.name, Var 1, Var 0)), 2 in
+    let term = Terms.Lam (scalar op.left, body) in
+    Lower.template [||] (fun _ _ -> assert false) term, Operator (op.name, arity) in
+  List.filter float_operator Operators.all |> List.map wrapper)
+
+let register_import known name implementation =
+  match List.assoc_opt implementation (Lazy.force operator_templates) with
+  | Some target -> Hashtbl.replace known name target
+  | None -> ()
 
 let analyze ~base ~resolve definitions =
   let members = List.map parameters definitions |> Array.of_list in
   let rec value : Terms.expr -> expr = function
     | Var index -> Variable index
-    | Literal (Int number) -> Constant number
+    | Literal (Int number | Float number) -> Constant number
     | Literal (Bool flag) -> Constant (Bool.to_int flag)
-    | Binary (Native name, _, _) -> reject ("external operator " ^ name)
+    | Binary (Native name as op, left, right) ->
+      (match Operators.find_opt name with
+         | Some operator when float_operator operator -> Binary (op, value left, value right)
+       | _ -> reject ("external operator " ^ name))
     | Binary (op, left, right) -> Binary (op, value left, value right)
     | If (test, yes, no) -> Branch (value test, value yes, value no)
-    | Bind ((Int | Bool), init, body) -> Let (value init, value body)
+    | Bind ((Int | Float | Bool), init, body) -> Let (value init, value body)
     | App _ as call ->
         let rec collect args = function
           | Terms.App (fn, arg) -> collect (value arg :: args) fn
-          | Recur index -> apply (base + index, fst members.(index)) args
+          | Recur index -> apply (Function (base + index, fst members.(index))) args
           | Ref (offset, index, []) -> apply (resolve offset index) args
           | _ -> reject "indirect or polymorphic call"
-        and apply (code, arity) args =
-          if List.length args <> arity then reject "partial application";
-          Call (code, args) in
+        and apply target args = match target, args with
+          | Function (code, arity), _ when List.length args = arity -> Call (code, args)
+          | Operator (name, 1), [arg] -> Binary (Native name, arg, Constant 0)
+          | Operator (name, 2), [left; right] -> Binary (Native name, left, right)
+          | _ -> reject "partial application" in
         collect [] call
     | CasesOnData _ -> reject "pattern matching"
     | _ -> reject "non-scalar expression" in
@@ -99,7 +126,7 @@ let specialize ?(report = fun _ _ -> ()) table known names imports (group : Term
     List.mapi (fun index (fn : func) ->
       let code = base + index in
       let name = Printf.sprintf "$scalar%d" code in
-      Hashtbl.add known (List.nth names index) (code, fn.arity);
+      Hashtbl.add known (List.nth names index) (Function (code, fn.arity));
       Hashtbl.add table name (code, fn);
       report index None;
       wrapper name (List.nth group.members index) fn.arity) functions

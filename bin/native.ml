@@ -4,7 +4,7 @@ open Scalar
 let binary = function
   | Primitive.Add -> "add" | Sub -> "sub" | Mul -> "mul" | Div -> "div" | Rem -> "rem"
   | Eq -> "eq" | Ne -> "ne" | Lt -> "lt" | Le -> "le" | Gt -> "gt" | Ge -> "ge"
-  | Native _ -> assert false
+  | Native name -> name
 
 let emit_group channel functions members =
   let base = fst (List.hd members) in
@@ -106,6 +106,19 @@ static inline i64 scalar_lt(i64 left, i64 right) { return left < right; }
 static inline i64 scalar_le(i64 left, i64 right) { return left <= right; }
 static inline i64 scalar_gt(i64 left, i64 right) { return left > right; }
 static inline i64 scalar_ge(i64 left, i64 right) { return left >= right; }
+static inline i64 scalar_FADD(i64 left, i64 right) { return INT(fnum(flt(NUMP(left)) + flt(NUMP(right)))); }
+static inline i64 scalar_FSUB(i64 left, i64 right) { return INT(fnum(flt(NUMP(left)) - flt(NUMP(right)))); }
+static inline i64 scalar_FMUL(i64 left, i64 right) { return INT(fnum(flt(NUMP(left)) * flt(NUMP(right)))); }
+static inline i64 scalar_FDIV(i64 left, i64 right) { return INT(fnum(flt(NUMP(left)) / flt(NUMP(right)))); }
+static inline i64 scalar_FLT(i64 left, i64 right) { return flt(NUMP(left)) < flt(NUMP(right)); }
+static inline i64 scalar_ITOF(i64 left, i64 ignored) { (void)ignored; return INT(fnum(left)); }
+static inline i64 scalar_FTOI(i64 left, i64 ignored) { (void)ignored; return INT(float_to_int(NUMP(left))); }
+#define BUILTIN(name, code, left, right, result)
+#define CUSTOM(name, code, left, right, result, fn) \
+  static inline i64 scalar_##name(i64 first, i64 second) { return INT(fn(NUMP(first), NUMP(second))); }
+#include "runtime/operators.def"
+#undef CUSTOM
+#undef BUILTIN
 |}
 
 let driver = {|};
@@ -177,7 +190,7 @@ let build source output loops image =
       output_string channel driver);
     let staged = Filename.temp_file ~temp_dir:(Filename.dirname output) ".optimal-" ".exe" in
     Fun.protect ~finally:(fun () -> if Sys.file_exists staged then Sys.remove staged) (fun () ->
-      let args = [|"cc"; "-O3"; "-std=gnu11"; "-pthread"; "-I"; dir; path "program.c"; "-o"; staged|] in
+      let args = [|"cc"; "-O3"; "-std=gnu11"; "-pthread"; "-I"; dir; path "program.c"; "-o"; staged; "-lm"|] in
       let pid = Unix.create_process "cc" args Unix.stdin Unix.stdout Unix.stderr in
       match snd (Unix.waitpid [] pid) with
       | Unix.WEXITED 0 ->

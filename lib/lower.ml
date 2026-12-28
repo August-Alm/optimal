@@ -69,7 +69,7 @@ let binary net (op : Primitive.op) left right =
   | Ge -> negate (emit Lt left right)
   | Le -> negate (emit Lt right left)
 
-let definition ~io net decls resolve expression =
+let definition ~io ~float_result net decls resolve expression =
   let rec lower (env : term list) (expr : Terms.expr) target =
     let emit = lower env in
     let reference group member =
@@ -78,7 +78,7 @@ let definition ~io net decls resolve expression =
     in
     match expr with
     | Impossible -> Net.wire net Era target
-    | Literal (Int value) -> Net.wire net (Num value) target
+    | Literal (Int value | Float value) -> Net.wire net (Num value) target
     | Literal (Bool value) -> Net.wire net (Num (Bool.to_int value)) target
     | Literal Unit -> Net.wire net (Num 0) target
     | Literal (String bytes) -> Net.wire net (Buf bytes) target
@@ -115,11 +115,12 @@ let definition ~io net decls resolve expression =
   if io then apply net (lower [] expression) (Net.wire net input) output
   else begin
     Net.wire net input Era;
-    lower [] expression output
+    if float_result then operator net FloatResult (lower [] expression) (Net.wire net (Num 0)) output
+    else lower [] expression output
   end;
   Net.finish net root
 
-let template ?(io = false) decls target expression =
+let template ?(io = false) ?(float_result = false) decls target expression =
   let dependencies = Hashtbl.create 8 and ordered = Queue.create () in
   let resolve group member =
     let key = target group member in
@@ -133,7 +134,7 @@ let template ?(io = false) decls target expression =
   in
   let fans = ref 0 in
   let fresh_label () = let index = !fans in incr fans; index in
-  let graph = definition ~io (Net.create ~fresh_label) decls resolve expression in
+  let graph = definition ~io ~float_result (Net.create ~fresh_label) decls resolve expression in
   let rec parameters = function
     | Terms.Lam (domain, body) -> (match domain with Types.Arr _ -> true | _ -> false) :: parameters body
     | _ -> [] in

@@ -1,0 +1,32 @@
+import Float
+
+def hypotenuse (x: float) (y: float): float =
+  Float.pown (Float.pow x 2 + Float.pow y 2) 0.5
+
+def accumulate (count: int) (value: float) (step: float): float =
+  let next = value + step
+  if count <= 0 then next else accumulate (count - 1) next step
+
+def sum (count: int) (value: float): float =
+  if count <= 0 then value else value + sum (count - 1) value
+
+def precise (value: float): bool =
+  (value + 1e-15) - value = 0.0
+
+def unordered (value: float): bool =
+  if value <= 0.0 then false else if value > 0.0 then false else value != value
+
+def convert (value: float): int =
+  Float.to_int (Float.round (value % 5.0))
+
+def choose (flag: bool) (value: float): float =
+  if flag then value else 0.0
+
+def main: float =
+  if precise 1.0 then
+    if unordered (0.0 / 0.0) then
+      if convert (-7.5) = -3 then
+        choose true (accumulate 3 (hypotenuse 3.0 4.0) (sum 2 0.25))
+      else 1.0
+    else 2.0
+  else 3.0

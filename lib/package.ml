@@ -22,6 +22,8 @@ let build ?main ?loops ?report name available items =
     let names = List.mapi (fun index (member : member) ->
       globals := (member.name, member.dependent) :: !globals;
       Hashtbl.add symbols member.name (entry.scheme, index);
+      if Option.is_some loops && not (Hashtbl.mem scalars member.name) then
+        Scalar.register_import scalars member.name member.implementation;
       member.name) entry.members in
     entries := ((names, entry.scheme.arity), Scheme.instantiate identity entry.scheme) :: !entries;
     groups := entry :: !groups

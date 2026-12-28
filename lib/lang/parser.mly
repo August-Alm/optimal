@@ -25,7 +25,7 @@ let bind_call owner value name annotation body =
 %token IMPORT OPEN MODULE SIGNATURE SIG STRUCT END FUNCTOR VAL FAT_ARROW
 %token <string> PATH QNAME
 %token IF THEN ELSE TRUE FALSE PLUS MINUS SLASH PERCENT LESS LE GE NE EQUAL_EQUAL
-%token <int> NUMBER
+%token <int> NUMBER FLOAT
 %token ARROW EQUAL COLON STAR COMMA LPAREN RPAREN LBRACKET RBRACKET LT GT BAR
 %token INDENT DEDENT NEWLINE EOF
 %token LBRACE RBRACE RECORD_OPEN DOT SEMI
@@ -246,7 +246,8 @@ unary:
   | MINUS value=unary
     { match value with
       | Literal (Int number) -> Literal (Int (-number))
-      | _ -> Binary (Sub, Literal (Int 0), value) }
+      | Literal (Float bits) -> Literal (Float (bits lxor (-1 lsl 59)))
+      | _ -> Binary (Native "$neg", value, Literal (Int 0)) }
 
 arm_pattern:
   | BAR name=NAME FAT_ARROW
@@ -307,6 +308,7 @@ atomic:
   | bytes=STRING { Literal (String bytes) }
   | LPAREN RPAREN { Literal (Sys.opaque_identity Primitive.Unit) }
   | number=NUMBER { Literal (Int number) }
+  | bits=FLOAT { Literal (Float bits) }
   | TRUE { Literal (Sys.opaque_identity (Primitive.Bool true)) }
   | FALSE { Literal (Sys.opaque_identity (Primitive.Bool false)) }
   | name=identifier args=angles(ty) { Name (name, args) }

@@ -30,7 +30,7 @@ let layouts ?main declarations parameters groups =
     | Product fields -> record fields; List.iter ty fields
     | Data (_, args) | Indexed (_, args, _) -> List.iter ty args
     | Pi (_, _, domain, result) | Arr (domain, result) -> ty domain; ty result
-    | Int | Bool | Unit | String | Param _ -> () in
+    | Int | Float | Bool | Unit | String | Param _ -> () in
   let rec term = function
     | Impossible | Literal _ -> ()
     | Name (_, args) -> List.iter ty args

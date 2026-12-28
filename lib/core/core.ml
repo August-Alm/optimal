@@ -6,6 +6,7 @@ type index =
 
 type ty =
   | Int
+  | Float
   | Bool
   | Unit
   | String
@@ -19,19 +20,20 @@ type ty =
 
 let primitive = function
   | "int" -> Some Int
+  | "float" -> Some Float
   | "bool" -> Some Bool
   | "unit" -> Some Unit
   | "string" -> Some String
   | _ -> None
 
-let scalar = function Operators.String -> String | Int | Ignored -> Int
+let scalar = function Operators.String -> String | Float -> Float | Bool -> Bool | Int | Ignored -> Int
 
 let display_name name =
   if String.starts_with ~prefix:"$client." name then String.sub name 8 (String.length name - 8)
   else name
 
 let rec show_type = function
-  | Int -> "int" | Bool -> "bool" | Unit -> "unit" | String -> "string"
+  | Int -> "int" | Float -> "float" | Bool -> "bool" | Unit -> "unit" | String -> "string"
   | Param name -> if String.starts_with ~prefix:"?" name then "_" else name
   | Arr (domain, result) ->
       let text = show_type domain in

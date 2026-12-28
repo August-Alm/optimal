@@ -43,7 +43,7 @@ let rec occurs name = function
 exception Clash
 
 let rec mentions name = function
-  | Int | Bool | Unit | String | Param _ -> false
+  | Int | Float | Bool | Unit | String | Param _ -> false
   | Arr (dom, cod) -> mentions name dom || mentions name cod
   | Pi (_, key, dom, cod) -> mentions name dom || (key <> name && mentions name cod)
   | Product args | Data (_, args) -> List.exists (mentions name) args
@@ -78,7 +78,7 @@ let solve env key ty =
     | Param name -> name = key
     | Arr (domain, body) | Pi (_, _, domain, body) -> occurs domain || occurs body
     | Product args | Data (_, args) | Indexed (_, args, _) -> List.exists occurs args
-    | Int | Bool | Unit | String -> false in
+    | Int | Float | Bool | Unit | String -> false in
   if occurs ty then fail "infinite type in inferred application";
   let replace = Substitution.apply ~params:[key, ty] [] in
   env.solutions := (key, ty) :: List.map (fun (name, value) -> name, replace value) !(env.solutions)
@@ -93,7 +93,7 @@ let rec equal env left right =
     if List.length xs <> List.length ys then mismatch (); List.iter2 same xs ys
   in
   match head env left, head env right with
-  | Int, Int | Bool, Bool | Unit, Unit | String, String -> ()
+  | Int, Int | Float, Float | Bool, Bool | Unit, Unit | String, String -> ()
   | Param name, Param other when name = other -> ()
   | Param key, ty when flexible key -> solve env key ty
   | ty, Param key when flexible key -> solve env key ty
@@ -139,7 +139,7 @@ let rec term env expected = function
 let rec annotation env ty =
   let visit = annotation env in
   match ty with
-  | Int | Bool | Unit | String -> ty
+  | Int | Float | Bool | Unit | String -> ty
   | Param name ->
       if not (List.mem name env.params) then fail "unbound parameter %s" name; ty
   | Arr (dom, cod) -> Arr (visit dom, visit cod)

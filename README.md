@@ -84,7 +84,8 @@ and `SINE_PROFILE` work as for graph execution. `-s` counts graph interactions,
 not calls or iterations inside generated C functions.
 
 After checking types and ranks, the compiler looks for monomorphic functions
-with one or more `int` or `bool` arguments and an `int` or `bool` result. It
+with one or more scalar arguments and a scalar result. Scalars can be any
+mix of `int`, `float` and `bool`. Native extraction
 supports arithmetic, comparisons, conditionals, scalar `let` bindings and
 fully applied calls to eligible earlier functions or members of the same
 recursive group. For example, both functions here can run in C:
@@ -103,12 +104,15 @@ so a discarded expression cannot introduce divergence.
 
 Tail calls within a group jump directly to the next body with simultaneous
 argument updates. Non-tail recursion saves return frames on a growable heap
-stack. Arithmetic wraps at 60 bits as in SINE. Graph calls with more than two
+stack. Integers wrap at 60 bits. Every float operation discards the low four
+bits of its double result, just as in SINE. Graph calls with more than two
 arguments pack the leading scalars into a temporary buffer; calls between
 native functions do not need this packing. Partial application remains in
 the graph.
 
-Other functions, including those from compiled libraries, stay in the graph.
+Fully applied calls to the standard `Float` operators can run directly in
+extracted functions. The compiler recognizes their compiled operator wrappers,
+not their names. Other imported functions stay in the graph.
 Omit `--native` to produce a portable SINE image. Run
 `opam exec -- perl examples/bench_iterate.pl` to compare the original graph,
 handwritten C operator, automatic native build and OCaml on the same map.
@@ -436,7 +440,7 @@ force the others.
 
 ## Primitive values
 
-The primitive types are `int`, `bool`, `string`, and `unit`. The only value of `unit`
+The primitive types are `int`, `float`, `bool`, `string`, and `unit`. The only value of `unit`
 is `()`. An empty parameter list binds one anonymous runtime argument of
 type `unit`, so `answer` below has type `unit -> int` and `answer ()` has
 type `int`.
@@ -447,6 +451,43 @@ def main: int =
 	let get () = answer ()
 	get ()
 ```
+
+## Floats
+
+Write `2.0`, `-0.125`, or `6.02e23` for a `float`. SINE stores the upper 60 bits
+of an IEEE 754 double: one sign bit, 11 exponent bits and 48 fraction bits.
+Literals and the result of each operation discard the four lowest bits.
+
+`+`, `-`, `*`, `/`, `%`, `=`, `!=`, `<`, `<=`, `>` and `>=` work on two floats
+without an import. Integers are not implicitly converted. `%` uses `fmod`, so
+`-5.5 % 2.0` is `-1.5`. Floating division by zero gives infinity or NaN.
+Signed zeros compare equal; NaN compares unequal to every value, including itself.
+
+```text
+import Float
+
+def hypotenuse (x: float) (y: float): float =
+	Float.pown (Float.pow x 2 + Float.pow y 2) 0.5
+
+def main: float = hypotenuse 3.0 4.0
+```
+
+Compile [stdlib/float.opt](stdlib/float.opt) to `float.olib` and pass it with
+`-l`. The [Float signature](stdlib/float.opti) exposes these pure C operations:
+
+| Function | Type | Meaning |
+| --- | --- | --- |
+| `Float.pow` | `float -> int -> float` | Integer exponent, including negative powers |
+| `Float.pown` | `float -> float -> float` | Floating exponent |
+| `Float.exp`, `Float.log` | `float -> float` | Natural exponential and logarithm |
+| `Float.floor`, `Float.ceiling` | `float -> float` | Round down or up |
+| `Float.round` | `float -> float` | Nearest integer, ties away from zero |
+| `Float.of_int` | `int -> float` | Convert to 60-bit float |
+| `Float.to_int` | `float -> int` | Truncate toward zero; return 0 for nonfinite or out-of-range values |
+
+Rebuild the portable runner with `make -C SINE`. Both portable and `--native`
+executables print a `float` main in decimal. With `--native`, `hypotenuse`
+above runs in C, including both power operations.
 
 ## Strings
 
