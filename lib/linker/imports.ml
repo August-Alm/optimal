@@ -6,7 +6,7 @@ type t = {
   declarations : Ast.data_decl list;
   names : (string list * int) list;
   schemes : (int array * Scheme.t) array;
-  graphs : (string, Template.t) Hashtbl.t;
+  exports : (string, member) Hashtbl.t;
 }
 
 let family_names declarations = List.map (fun decl -> decl.Ast.family) declarations
@@ -23,20 +23,20 @@ let create (libraries : Artifact.t list) =
   let declarations = List.concat_map (fun (lib : Artifact.t) -> lib.declarations) libraries |> Tuples.merge in
   let families = family_names declarations in
   Desugar.distinct "family" families;
-  let graphs = Hashtbl.create 16 in
+  let exports = Hashtbl.create 16 in
   let collect (lib : Artifact.t) =
     let mapping = Array.map (fun family -> match Desugar.index families family with
       | Some index -> index
       | None -> Desugar.fail "missing family %s" family) lib.families in
     List.map (fun group ->
       let names = List.map (fun (member : member) ->
-        if Hashtbl.mem graphs member.name then Desugar.fail "duplicate export %s" member.name;
-        Hashtbl.add graphs member.name member.implementation;
+        if Hashtbl.mem exports member.name then Desugar.fail "duplicate export %s" member.name;
+        Hashtbl.add exports member.name member;
         member.name) group.members in
       (names, group.scheme.arity), (mapping, group.scheme)) lib.groups
   in
   let names, schemes = List.concat_map collect libraries |> List.split in
-  { libraries; requires; declarations; names; schemes = Array.of_list schemes; graphs }
+  { libraries; requires; declarations; names; schemes = Array.of_list schemes; exports }
 
 let linked imports state index params =
   if index < 0 || index >= Array.length imports.schemes then raise (Types.Error "unknown group");
@@ -45,9 +45,11 @@ let linked imports state index params =
 
 let name imports index member = List.nth (fst (List.nth imports.names index)) member
 
-let export imports name = match Hashtbl.find_opt imports.graphs name with
-  | Some graph -> graph
+let member imports name = match Hashtbl.find_opt imports.exports name with
+  | Some member -> member
   | None -> Desugar.fail "unresolved export %s" name
+
+let export imports name = (member imports name).implementation
 
 let select imports names =
   let rec include_library selected key =

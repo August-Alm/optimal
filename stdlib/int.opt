@@ -10,10 +10,17 @@ def sub (x: int) (y: int): int = x - y
 def div (x: int) (y: int): int = x / y
 def rem (x: int) (y: int): int = x % y
 
-external gcd: int -> int -> int = "IGCD"
-external lcm: int -> int -> int = "ILCM"
-external max: int -> int -> int = "IMAX"
-external min: int -> int -> int = "IMIN"
+def magnitude (x: int): int = if x < 0 then -x else x
+
+def gcd (x: int) (y: int): int =
+  if y = 0 then magnitude x else gcd y (x % y)
+
+def lcm (x: int) (y: int): int =
+  let divisor = gcd x y
+  if divisor = 0 then 0 else (magnitude x / divisor) * magnitude y
+
+def max (x: int) (y: int): int = if x > y then x else y
+def min (x: int) (y: int): int = if x < y then x else y
 
 external length : string -> int = "LEN"
 external get : string -> int -> int = "GET"

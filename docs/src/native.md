@@ -7,17 +7,47 @@ The delicate question is when evaluating the operands eagerly is sound.
 
 ```mermaid
 flowchart TD
-    Group[Checked erased group] --> Test{Scalar and demanded?}
-    Test -->|No| Graph[Original bodies]
+    Link[Link and specialize] --> Group[Recursive components of linked graphs]
+    Group --> Test{Scalar and demanded?}
+    Test -->|No| Graph[Original graphs]
     Test -->|Yes| Wrapper[Graph wrappers]
     Test -->|Yes| Code[Scalar C functions]
-    Graph --> Image[Linked and folded image]
+    Graph --> Image[Fold residual image]
     Wrapper --> Image
     Image --> Host[Host C compiler]
     Code --> Host
     SINE[Embedded SINE] --> Host
     Host --> Binary[Standalone executable]
 ```
+
+## Reading a function from its graph
+
+Consider an ordinary definition from the `Int` library:
+
+```optml
+def max (x: int) (y: int): int = if x > y then x else y
+```
+
+The client has no source for `max`. It has the signature `int -> int -> int`
+and a graph. After the definition wrapper, two `CON` nodes bind the arguments.
+Following each binder through its fan gives two uses: one in the comparison
+and one in the pair of alternatives. The `SWI` node selects the first
+alternative on zero and the second on nonzero. Reading back the wires gives
+`if y < x then x else y`: lowering reversed the operands of `>`, but we do
+not need to recover the original spelling.
+
+`Scalar.read_graph` indexes principal connections, including active pairs,
+and traces the result back to its inputs. It recognizes a local binding as
+a lambda applied to its initializer, and a direct call as an application
+chain ending at a `REF`. A function must be recognized in full. Unrecognized
+nodes, partial applications and indirect calls keep it on the graph.
+
+The timing matters. Linking has already resolved library references and may
+have replaced a callback with a known function. For example, `repeat[twice]`
+in a native report denotes a specialized instance with `twice` fixed; its
+signature lists only the remaining parameters. Folding has not yet rewritten
+the binder and fan structures the reader relies on. All selection and C
+compilation happen ahead of time, before SINE starts.
 
 ## Demand is part of correctness
 
@@ -27,16 +57,17 @@ def choose (flag: bool) (x: int): int = if flag then x else 0
 
 All types are scalar, yet `choose false expensive` need never evaluate
 `expensive`. If it diverges, a strict C call would change the program's
-termination behavior. `Scalar.specialize` requires every argument on every
+termination behavior. `Scalar.extract` requires every argument on every
 path, possibly through another strict call. A skippable local initializer
 must be provably terminating; the current test accepts call-free expressions.
 Every member of a recursive group has to pass.
 
-Selection occurs after checking types and ranks and before `Lower.template`.
 Eligible functions are monomorphic, take one or more `int`, `bool` or `float`
-arguments and return a scalar. Fully applied calls can target earlier eligible
-functions or members of the same group. The compiler recognizes supported
-imported `Float` wrappers by their operators, not by spelling alone.
+arguments and return a scalar. The compiler visits strongly connected
+components of the reachable call graph, callees first. A fully applied call
+can target an already accepted function or another member of the current
+component. If one member fails, none of that component's provisional native
+calls are emitted. Callers can still use its original graphs.
 
 ## Crossing the boundary
 

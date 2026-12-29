@@ -22,7 +22,7 @@
 	(run %{exe:../bin/main.exe} native.opt graph.sine)
 	(with-stderr-to native.report
 	 (run %{exe:../bin/main.exe} --native --report native.opt "native test"))
-	(run perl -e "local $/; die unless <> =~ /Native:.*fib\\s+int -> int.*Graph:.*main\\s+entry point/s" native.report)
+	(run perl -e "local $/; my $report = <>; die if $report =~ /unreachable/; my ($native, $graph) = split /Graph:/, $report; die unless $native =~ /fib\\s+int -> int/ && $native =~ /repeat\\[twice\\]\\s+int -> int -> int/ && $graph =~ /main\\s+entry point/" native.report)
 	(with-stdout-to graph.result
 	(run perl -e "alarm 5; exec {$ARGV[0]} @ARGV or die $!" ./sine-runner graph.sine))
 	(with-stdout-to native.result
@@ -38,7 +38,7 @@
 	(run %{exe:../bin/main.exe} --fold off -l ../stdlib/compiled/stdlib.olib native_int.opt int.sine)
 	(with-stderr-to int.report
 	 (run %{exe:../bin/main.exe} --native --report --fold off -l ../stdlib/compiled/stdlib.olib native_int.opt int.exe))
-	(run perl -e "local $/; my ($native) = split /Graph:/, <>; for (qw(gcd lcm max min)) { die $_ unless $native =~ /^ +$_\\s+int -> int -> int$/m }" int.report)
+	(run perl -e "local $/; my ($native) = split /Graph:/, <>; for (qw(gcd lcm max min Int.gcd Int.lcm Int.max Int.min)) { die $_ unless $native =~ /^ +\\Q$_\\E\\s+int -> int -> int$/m }" int.report)
 	(with-stdout-to int.graph.result
 	 (run perl -e "alarm 5; exec @ARGV" ./sine-runner int.sine))
 	(with-stdout-to int.native.result

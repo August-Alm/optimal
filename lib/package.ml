@@ -1,6 +1,6 @@
 open Artifact
 
-let build ?main ?loops ?report name available items =
+let build ?main name available items =
   let plan, scope, interface = Elaborate.run available.Imports.libraries name items in
   let imports = Imports.select available plan.imports in
   let declarations = List.rev plan.declarations in
@@ -16,14 +16,11 @@ let build ?main ?loops ?report name available items =
   let context = Array.of_list decls in
   let groups = ref [] and entries = ref [] in
   let symbols = Hashtbl.create 32 in
-  let scalars = Hashtbl.create 16 in
   let register entry =
     let names = List.mapi (fun index (member : member) ->
       Option.iter (Hashtbl.replace core.totals member.name) member.reduction;
       globals := (member.name, member.dependent) :: !globals;
       Hashtbl.add symbols member.name (entry.scheme, index);
-      if Option.is_some loops && not (Hashtbl.mem scalars member.name) then
-        Scalar.register_import scalars member.name member.implementation;
       member.name) entry.members in
     entries := ((names, entry.scheme.arity), Scheme.instantiate identity entry.scheme) :: !entries;
     groups := entry :: !groups
@@ -70,19 +67,11 @@ let build ?main ?loops ?report name available items =
         let target owner index = Template.Export (match owner with
           | None -> (List.nth source.members index).name
           | Some offset -> List.nth (fst (List.nth names offset)) index) in
-        let bodies = match loops with
-          | Some table ->
-              let exports = List.map (fun (member : Core.ty Core.member) -> member.name) source.members in
-              let report = Option.map (fun emit index reason ->
-                let member = List.nth source.members index in
-                emit (Core.display_name member.name) member.signature reason) report in
-              Scalar.specialize ?report table scalars exports names group
-          | None -> List.map (fun (member : Terms.definition) -> member.body) group.members in
-        let member (source : Core.ty Core.member) ((definition : Terms.definition), body) =
+        let member (source : Core.ty Core.member) (definition : Terms.definition) =
           { name = source.name; dependent = parameters, source.signature; signature = definition.signature;
             reduction = Hashtbl.find_opt core.totals source.name;
-            implementation = Lower.template context target body } in
-        register { scheme; members = List.map2 member source.members (List.combine group.members bodies) }
+            implementation = Lower.template context target definition.body } in
+          register { scheme; members = List.map2 member source.members group.members }
   in
   List.iter step (List.rev plan.steps);
   Signature.validate core interface;

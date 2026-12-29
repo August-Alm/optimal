@@ -35,7 +35,7 @@ let build ~specialize ~resolve main =
       raise (Types.Error "SINE image exceeds 4096 duplication sites")
     end;
     next_fan := fan_base + fans;
-    Instance.{ graph; references = Array.map intern dependencies; fan_base;
+    (owner, args), Instance.{ graph; references = Array.map intern dependencies; fan_base;
            arity = List.length template.parameters - List.length args;
            dispatch = template.dispatch }
   in
@@ -46,6 +46,9 @@ let build ~specialize ~resolve main =
   done;
   Array.of_list (List.rev !definitions)
 
-let instances ~resolve main =
-  try build ~specialize:true ~resolve main with
-  | Fan_budget -> build ~specialize:false ~resolve main
+let instances ?optimize ~resolve main =
+  let linked = try build ~specialize:true ~resolve main with
+    | Fan_budget -> build ~specialize:false ~resolve main in
+  let origins, instances = Array.split linked in
+  Option.iter (fun run -> run origins instances) optimize;
+  instances

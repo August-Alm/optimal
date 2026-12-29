@@ -37,15 +37,7 @@ let float_op = function
 
 let wrap value = (value lsl 3) asr 3
 
-let rec gcd left right = if right = 0 then left else gcd right (left mod right)
-
 let native name left right = match name, left, right with
-  | "IGCD", Int left, Int right -> Some (Int (wrap (gcd (abs left) (abs right))))
-  | "ILCM", Int left, Int right ->
-      let first = abs left and second = abs right in
-      Some (Int (if first = 0 || second = 0 then 0 else wrap (first / gcd first second * second)))
-  | "IMAX", Int left, Int right -> Some (Int (max left right))
-  | "IMIN", Int left, Int right -> Some (Int (min left right))
   | "ITOF", Int number, _ -> Some (floating (float_of_int number))
   | "INT_STRING", Int number, _ -> Some (String (string_of_int number))
   | "FLOAT_PARSE", String text, _ -> Some (floating (parse_decimal text))

@@ -152,11 +152,11 @@ def main: int = 0|} in
 
 let () =
 	let eligible body =
-		let program = surface ("def step (count: int) (value: int): int = " ^ body ^
+		let program = Optimal.Lang.parse ("def step (count: int) (value: int): int = " ^ body ^
 			"\ndef main: int = step 3 1\n") in
-		let definition = List.hd (List.hd program.library).members in
-		try ignore (Optimal.Scalar.analyze ~base:0 ~resolve:(fun _ _ -> assert false) [definition]); true
-		with Optimal.Scalar.Unsupported _ -> false in
+		let loops = Hashtbl.create 1 in
+		ignore (Optimal.Compile.client ~loops (Optimal.Imports.create []) program);
+		Hashtbl.length loops = 1 in
 	assert (eligible "if count <= 0 then value else step (count - 1) ((value * 3 + 1) % 100003)");
 	assert (not (eligible "if count <= 0 then 42 else step (count - 1) value"));
 	assert (not (eligible "if count <= 0 then value else step (count - 1) 42"));
@@ -166,7 +166,7 @@ let () =
 	let source = In_channel.with_open_text "native.opt" In_channel.input_all in
 	let functions = Hashtbl.create 16 in
 	ignore (Optimal.Compile.client ~loops:functions (Optimal.Imports.create []) (Optimal.Lang.parse source));
-	assert (Hashtbl.length functions = 11);
+	assert (Hashtbl.length functions = 12);
 	let entries = Hashtbl.to_seq_values functions |> List.of_seq in
 	assert (List.exists (fun (_, (fn : Optimal.Scalar.func)) -> fn.arity = 4) entries);
 	assert (List.exists (fun (code, (fn : Optimal.Scalar.func)) -> code <> fn.group) entries);

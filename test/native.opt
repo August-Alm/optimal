@@ -28,6 +28,11 @@ def fib (count: int): int =
 
 def twice (value: int): int = value + value
 
+def repeat (step: int -> int) (count: int) (value: int): int =
+  if count <= 0 then value else repeat step (count - 1) (step value)
+
+def unreachable (value: int): int = value + 1
+
 def combine (count: int): int =
   let result = fib count
   if even count then twice result + result else rotate count result result result
@@ -51,7 +56,8 @@ def checks (count: int): int =
 
 def main: int =
   let partial = gcd 1071
-  if down 50 = 0 then
+  if repeat twice 4 3 != 48 then 9
+  else if down 50 = 0 then
     if partial 462 = 21 then
       if square 1 576460752303423487 = 1 then
         if arithmetic 1 576460752303423487 = (0 - 576460752303423487 - 1) then

@@ -14,13 +14,13 @@ flowchart TD
     Core --> Erase[Erase indices and resolve references]
     Erase --> Rank[Check erased types and ranks]
     Rank --> Lower[Lower to graph templates]
-    Rank -->|Native build| Scalar[Select scalar groups]
-    Scalar -->|Graph wrappers and remaining bodies| Lower
-    Scalar --> C[Generated C functions]
     Lower -->|Library| Artifact[.olib]
     Lower -->|Client| Link[Link and specialize]
     Artifact -->|Templates| Link
-    Link --> Fold[Emit and optimize image]
+    Link -->|Graph build| Fold[Emit and optimize image]
+    Link -->|Native build| Scalar[Recognize linked scalar graphs]
+    Scalar -->|Wrappers and remaining graphs| Fold
+    Scalar --> C[Generated C functions]
     Fold --> Image[.sine]
     Fold --> Host[Host C compiler]
     C --> Host

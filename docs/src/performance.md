@@ -116,8 +116,9 @@ Use a named, monomorphic helper with fully applied `int`, `float` or `bool`
 arguments and a scalar result. Keep list traversal and IO outside the loop.
 Prefer tail calls when possible. A parameter needed only in one branch can
 prevent extraction: eager evaluation might force a diverging argument.
-Moving a kernel into a separately compiled library also changes the decision;
-the compiler doesn't recompile arbitrary imported bodies.
+The compiler examines reachable linked graphs, including functions from
+separately compiled libraries. Use `--native --report` on the client to see
+which imported functions and specialized instances were selected.
 
 ## Measure the graph separately
 

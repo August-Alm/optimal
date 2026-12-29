@@ -32,108 +32,190 @@ let rec demand = function
       if Vars.mem 0 uses then Vars.union inputs outer
       else if total value then outer else reject "a local call may be skipped"
 
-let parameters (definition : Terms.definition) =
-  let rec collect count signature body = match signature, body with
-    | Types.Arr ((Int | Float | Bool), result), Terms.Lam ((Int | Float | Bool), rest) ->
-        collect (count + 1) result rest
-    | (Int | Float | Bool), _ when count > 0 -> count, body
-    | Arr (String, _), _ -> reject "string parameter"
-    | Arr (Arr _, _), _ -> reject "function parameter"
-    | Arr ((Int | Float | Bool), _), _ -> reject "not an explicit function body"
-    | Arr _, _ -> reject "non-scalar parameter"
-    | String, _ -> reject "string result"
-    | (Int | Float | Bool), _ -> reject "no scalar parameters"
-    | _ -> reject "non-scalar result" in
-  collect 0 definition.signature definition.body
-
 let scalar_operator (op : Operators.t) = match op.left, op.right, op.result with
-  | Int, Int, Int
   | Float, (Float | Int | Ignored), (Float | Bool | Int)
   | Int, Ignored, Float -> true
   | _ -> false
 
-type target = Function of int * int | Operator of string * int
-
-let operator_templates = lazy (
-  let wrapper (op : Operators.t) =
-    let scalar = function Operators.Float -> Types.Float | Int -> Types.Int | _ -> assert false in
-    let body, arity = match op.right with
-      | Ignored -> Terms.Binary (Native op.name, Var 0, Literal (Int 0)), 1
-      | right -> Terms.Lam (scalar right, Binary (Native op.name, Var 1, Var 0)), 2 in
-    let term = Terms.Lam (scalar op.left, body) in
-    Lower.template [||] (fun _ _ -> assert false) term, Operator (op.name, arity) in
-  List.filter scalar_operator Operators.all |> List.map wrapper)
-
-let register_import known name implementation =
-  match List.assoc_opt implementation (Lazy.force operator_templates) with
-  | Some target -> Hashtbl.replace known name target
-  | None -> ()
-
-let analyze ~base ~resolve definitions =
-  let members = List.map parameters definitions |> Array.of_list in
-  let rec value : Terms.expr -> expr = function
-    | Var index -> Variable index
-    | Literal (Int number | Float number) -> Constant number
-    | Literal (Bool flag) -> Constant (Bool.to_int flag)
-    | Binary (Native name as op, left, right) ->
-      (match Operators.find_opt name with
-         | Some operator when scalar_operator operator -> Binary (op, value left, value right)
-       | _ -> reject ("external operator " ^ name))
-    | Binary (op, left, right) -> Binary (op, value left, value right)
-    | If (test, yes, no) -> Branch (value test, value yes, value no)
-    | Bind ((Int | Float | Bool), init, body) -> Let (value init, value body)
-    | App _ as call ->
-        let rec collect args = function
-          | Terms.App (fn, arg) -> collect (value arg :: args) fn
-          | Recur index -> apply (Function (base + index, fst members.(index))) args
-          | Ref (offset, index, []) -> apply (resolve offset index) args
-          | _ -> reject "indirect or polymorphic call"
-        and apply target args = match target, args with
-          | Function (code, arity), _ when List.length args = arity -> Call (code, args)
-          | Operator (name, 1), [arg] -> Binary (Native name, arg, Constant 0)
-          | Operator (name, 2), [left; right] -> Binary (Native name, left, right)
-          | _ -> reject "partial application" in
-        collect [] call
-    | CasesOnData _ -> reject "pattern matching"
-    | _ -> reject "non-scalar expression" in
-  Array.to_list members |> List.map (fun (arity, term) ->
-    let body = value term in
-    if Vars.cardinal (demand body) <> arity then reject "not all arguments are always demanded";
-    { group = base; arity; body })
+let read_graph ~resolve ~arity (graph : Sine.definition) =
+  let open Sine in
+  let slots = graph.slots in
+  let nodes = Array.length slots / 2 in
+  let principal = Array.make nodes (Era, Era) in
+  let index port peer = match port with
+    | (Con node | Opr (_, node) | Dup (_, node)) -> principal.(node) <- port, peer
+    | _ -> () in
+  Array.iteri (fun slot port -> index port (Slot slot)) slots;
+  List.iter (fun (left, right) -> index left right; index right left) graph.redexes;
+  let used = Array.make nodes false in
+  let claim node =
+    if used.(node) then reject "shared or cyclic expression";
+    used.(node) <- true in
+  let first node = slots.(2 * node) and second node = slots.(2 * node + 1) in
+  let variables = Array.make (Array.length slots) None in
+  let rec bind depth slot = match slots.(slot) with
+    | Dup (_, node) -> claim node; bind depth (2 * node); bind depth (2 * node + 1)
+    | _ -> variables.(slot) <- Some depth in
+  let rec value depth = function
+    | Num number -> Constant number
+    | Slot slot ->
+        (match variables.(slot) with
+        | Some level when level < depth -> Variable (depth - level - 1)
+        | _ when slot mod 2 = 1 ->
+            let node = slot / 2 in
+            claim node;
+            let read = value depth in
+            (match principal.(node) with
+            | Opr (Swi, _), test ->
+                (match first node with
+                | Con pair -> claim pair; Branch (read test, read (second pair), read (first pair))
+                | _ -> reject "non-scalar switch")
+            | Opr (op, _), left ->
+                let op : Primitive.op = match op with
+                  | Add -> Add | Sub -> Sub | Mul -> Mul | Div -> Div | Rem -> Rem
+                  | Eq -> Eq | Lt -> Lt
+                  | Native name ->
+                      (match Operators.find_opt name with
+                      | Some operator when scalar_operator operator -> Native name
+                      | _ -> reject ("external operator " ^ name))
+                  | _ -> reject "non-scalar operator" in
+                Binary (op, read left, read (first node))
+            | Con _, Con binder ->
+                claim binder;
+                let init = read (first node) in
+                bind depth (2 * binder);
+                Let (init, value (depth + 1) (second binder))
+            | Con _, fn -> call depth [read (first node)] fn
+            | _ -> reject "non-scalar expression")
+        | _ -> reject "non-scalar expression")
+    | _ -> reject "non-scalar expression"
+  and call depth args = function
+    | Slot slot when slot mod 2 = 1 ->
+        let node = slot / 2 in
+        claim node;
+        (match principal.(node) with
+        | Con _, Ref index when first node = Era ->
+            let code, count = resolve index in
+            if List.length args <> count then reject "partial application";
+            Call (code, args)
+        | Con _, fn -> call depth (value depth (first node) :: args) fn
+        | _ -> reject "indirect or polymorphic call")
+    | _ -> reject "indirect or polymorphic call" in
+  let rec parameters depth = function
+    | Con node when depth < arity ->
+        claim node; bind depth (2 * node); parameters (depth + 1) (second node)
+    | port when depth = arity -> value depth port
+    | _ -> reject "not an explicit function body" in
+  match graph.root with
+  | Con root when first root = Era ->
+      claim root;
+      let body = parameters 0 (second root) in
+      if not (Array.for_all Fun.id used) then reject "unrecognized graph nodes";
+      if Vars.cardinal (demand body) <> arity then reject "not all arguments are always demanded";
+      body
+  | _ -> reject "not a function graph"
 
 let first_code = List.fold_left (fun next (op : Operators.t) -> max next (op.code + 1)) 64 Operators.all
 
-let wrapper name (definition : Terms.definition) arity =
-  let rec pack index =
-    if index = arity - 1 then Terms.Var index
-    else Terms.Binary (Native "$pack", pack (index + 1), Var index) in
-  let call = if arity = 1 then Terms.Binary (Native name, Var 0, Literal (Int 0))
-    else Terms.Binary (Native name, pack 1, Var 0) in
-  let rec bind = function
-    | Terms.Lam (ty, body) -> Terms.Lam (ty, bind body)
-    | _ -> call in
-  bind definition.body
+let wrapper name arity =
+  let open Sine in
+  let net = Net.create ~fresh_label:(fun () -> assert false) in
+  let root, input, output = Net.con net in
+  Net.wire net input Era;
+  let emit = Lower.operator net (Native name) in
+  Lower.abstract net arity [] (function
+    | [arg] -> emit arg (Net.wire net (Num 0))
+    | last :: rest ->
+        let args = List.rev rest in
+        emit (List.fold_left (Lower.operator net (Native "$pack")) (List.hd args) (List.tl args)) last
+    | [] -> assert false) output;
+  Net.finish net root
 
-let specialize ?(report = fun _ _ -> ()) table known names imports (group : Terms.group) =
-  let base = first_code + 1 + Hashtbl.length table in
-  let resolve offset index =
-    let name = List.nth (fst (List.nth imports offset)) index in
-    match Hashtbl.find_opt known name with Some target -> target
-    | None -> reject ("call to graph function " ^ Core.display_name name) in
-  try
-    if group.arity <> 0 then reject "polymorphic definition";
-    if base + List.length names > 2048 then reject "native operator limit reached";
-    let functions = analyze ~base ~resolve group.members in
-    List.mapi (fun index (fn : func) ->
-      let code = base + index in
-      let name = Printf.sprintf "$scalar%d" code in
-      Hashtbl.add known (List.nth names index) (Function (code, fn.arity));
-      Hashtbl.add table name (code, fn);
-      report index None;
-      wrapper name (List.nth group.members index) fn.arity) functions
-  with Unsupported reason ->
-    let reason = if List.length names > 1 then "recursive group: " ^ reason else reason in
-    List.mapi (fun index (member : Terms.definition) -> report index (Some reason); member.body) group.members
+let components (instances : Instance.t array) process =
+  let size = Array.length instances in
+  let order = Array.make size (-1) and low = Array.make size 0 in
+  let active = Array.make size false and stack = Stack.create () and next = ref 0 in
+  let rec visit key =
+    order.(key) <- !next; low.(key) <- !next; incr next;
+    Stack.push key stack; active.(key) <- true;
+    Array.iter (fun child ->
+      if order.(child) = -1 then begin
+        visit child;
+        low.(key) <- min low.(key) low.(child)
+      end else if active.(child) then low.(key) <- min low.(key) order.(child)
+    ) instances.(key).references;
+    if low.(key) = order.(key) then begin
+      let rec pop acc =
+        let child = Stack.pop stack in
+        active.(child) <- false;
+        if child = key then key :: acc else pop (child :: acc) in
+      let keys = pop [] in
+      if key <> 0 then process keys
+    end in
+  visit 0
+
+let extract ?report table imports origins (instances : Instance.t array) =
+  let member key = match fst origins.(key) with
+    | Some (Template.Export name) -> Imports.member imports name
+    | _ -> reject "local graph" in
+  let name key = Core.display_name (member key).name in
+  let codes = Array.make (Array.length instances) None in
+  let removed key position =
+    List.exists (fun (param, _) -> param.Specialize.position = position) (snd origins.(key)) in
+  let check key =
+    let entry = member key in
+    if fst entry.dependent <> [] then reject "polymorphic definition";
+    let rec signature position count = function
+      | Types.Arr (_, rest) when removed key position -> signature (position + 1) count rest
+      | Arr ((Int | Float | Bool), rest) -> signature (position + 1) (count + 1) rest
+      | Arr (String, _) -> reject "string parameter"
+      | Arr (Arr _, _) -> reject "function parameter"
+      | Arr _ -> reject "non-scalar parameter"
+      | Int | Float | Bool ->
+          if count = 0 then reject "no scalar parameters";
+          if count <> instances.(key).arity then reject "not an explicit function body"
+      | String -> reject "string result"
+      | _ -> reject "non-scalar result" in
+    signature 0 0 entry.signature in
+  let describe emit outcome key =
+    let entry = member key in
+    match outcome, snd origins.(key) with
+    | None, (_ :: _ as bindings) ->
+        let callback = function
+          | _, Template.Export symbol -> Core.display_name symbol
+          | _, Local _ -> "local" in
+        let rec signature position = function
+          | Types.Arr (_, rest) when removed key position -> signature (position + 1) rest
+          | Arr (arg, rest) -> Core.Arr (signature 0 arg, signature (position + 1) rest)
+          | Int -> Core.Int | Float -> Float | Bool -> Bool
+          | _ -> assert false in
+        let label = name key ^ "[" ^ String.concat ", " (List.map callback bindings) ^ "]" in
+        emit label (signature 0 entry.signature) None
+    | _ -> emit (name key) (snd entry.dependent) outcome in
+  components instances (fun keys ->
+    let base = first_code + 1 + Hashtbl.length table in
+    let outcome = try
+      if base + List.length keys > 2048 then reject "native operator limit reached";
+      List.iteri (fun offset key -> check key; codes.(key) <- Some (base + offset)) keys;
+      let functions = List.mapi (fun offset key ->
+        let instance = instances.(key) in
+        let resolve index =
+          let target = instance.references.(index) in
+          match codes.(target) with
+          | Some code -> code, instances.(target).arity
+          | None -> reject ("call to graph function " ^ name target) in
+        let body = read_graph ~resolve ~arity:instance.arity instance.graph in
+        key, base + offset, { group = base; arity = instance.arity; body }) keys in
+      List.iter (fun (key, code, fn) ->
+        let symbol = Printf.sprintf "$scalar%d" code in
+        Hashtbl.add table symbol (code, fn);
+        let graph = wrapper symbol fn.arity in
+        instances.(key) <- { instances.(key) with graph; references = [||] }) functions;
+      None
+    with Unsupported reason ->
+      List.iter (fun key -> codes.(key) <- None) keys;
+      Some (if List.length keys > 1 then "recursive group: " ^ reason else reason) in
+    Option.iter (fun emit -> List.iter (describe emit outcome) keys) report)
 
 let opcode table name = if name = "$pack" then first_code else match Hashtbl.find_opt table name with
   | Some (code, _) -> code
