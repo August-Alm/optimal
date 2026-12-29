@@ -2,6 +2,10 @@ import Option
 
 type t = float
 
+def add (x: t) (y: t): float = x + y
+def sub (x: t) (y: t): float = x - y
+def div (x: t) (y: t): float = x / y
+
 def compare (left: float) (right: float): int =
 	if left < right then -1
 	else if left > right then 1

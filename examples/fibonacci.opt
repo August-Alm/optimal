@@ -1,0 +1,9 @@
+import Stdlib
+open Stdlib
+
+def fibs: list<int> =
+  let fs = fibs
+  Cons 0 (Cons 1 (List.map2 Int.add fs (List.tail fs)))
+
+def main: int =
+  Option.get_or 0 (List.get 10 fibs)

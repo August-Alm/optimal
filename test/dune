@@ -32,6 +32,22 @@
 
 (rule
  (alias runtest)
+ (deps native_int.opt sine-runner (glob_files ../stdlib/compiled/*.olib))
+ (action
+  (progn
+	(run %{exe:../bin/main.exe} --fold off -l ../stdlib/compiled/stdlib.olib native_int.opt int.sine)
+	(with-stderr-to int.report
+	 (run %{exe:../bin/main.exe} --native --report --fold off -l ../stdlib/compiled/stdlib.olib native_int.opt int.exe))
+	(run perl -e "local $/; my ($native) = split /Graph:/, <>; for (qw(gcd lcm max min)) { die $_ unless $native =~ /^ +$_\\s+int -> int -> int$/m }" int.report)
+	(with-stdout-to int.graph.result
+	 (run perl -e "alarm 5; exec @ARGV" ./sine-runner int.sine))
+	(with-stdout-to int.native.result
+	 (run perl -e "alarm 5; exec @ARGV" ./int.exe))
+	(diff int.graph.result int.native.result)
+	(run perl -e "die unless <> eq qq(42\\n)" int.native.result))))
+
+(rule
+ (alias runtest)
  (deps native_float.opt sine-runner ../stdlib/option.opt ../stdlib/option.opti ../stdlib/float.opt ../stdlib/float.opti)
  (action
   (progn

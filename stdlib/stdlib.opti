@@ -18,3 +18,13 @@ type nat = Nat.t
 type list<'a> = List.t<'a>
 type vector<'a>(n: nat) = Vector.t<'a>(n)
 type io<'a> = Io.t<'a>
+
+val id<'a>: 'a -> 'a
+val const<'a, 'b>: 'b -> 'a -> 'b
+
+val uncurry<'a, 'b, 'c>: ('a -> 'b -> 'c) -> ('a * 'b) -> 'c
+val curry<'a, 'b, 'c>: (('a * 'b) -> 'c) -> 'a -> 'b -> 'c
+
+val fst<'a, 'b>: ('a * 'b) -> 'a
+val snd<'a, 'b>: ('a * 'b) -> 'b
+val swap<'a, 'b>: ('a * 'b) -> ('b * 'a)

@@ -30,6 +30,33 @@ static inline port number_string(const char *text, size_t length) {
     return (port)result | BUF;
 }
 
+static inline u64 gcd_magnitude(u64 left, u64 right) {
+    while (right) {
+        u64 remainder = left % right;
+        left = right;
+        right = remainder;
+    }
+    return left;
+}
+
+static inline port int_gcd(port left, port right) {
+    return NUMP(gcd_magnitude(llabs(INT(left)), llabs(INT(right))));
+}
+
+static inline port int_lcm(port left, port right) {
+    u64 first = llabs(INT(left)), second = llabs(INT(right));
+    if (!first || !second) return NUMP(0);
+    return NUMP((first / gcd_magnitude(first, second)) * second);
+}
+
+static inline port int_max(port left, port right) {
+    return INT(left) > INT(right) ? left : right;
+}
+
+static inline port int_min(port left, port right) {
+    return INT(left) < INT(right) ? left : right;
+}
+
 static inline port int_string(port value, port ignored) {
     (void)ignored;
     char text[32];

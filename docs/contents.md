@@ -5,6 +5,7 @@
 # Part I. Programming in OptML
 
 - [Running your first program](first-program.md)
+- [On demand evaluation](on-demand.md)
 - [Syntax and inference](syntax.md)
 - [Dependent types](indices.md)
 - [Working with ranks](ranks.md)

@@ -32,3 +32,26 @@ type nat = Nat.t
 type list<'a> = List.t<'a>
 type vector<'a>(n: nat) = Vector.t<'a>(n)
 type io<'a> = Io.t<'a>
+
+def id<'a> (x: 'a): 'a = x
+
+def const<'a, 'b> (x: 'b) (_: 'a): 'b = x
+
+def uncurry<'a, 'b, 'c> (f: 'a -> 'b -> 'c) (xy: 'a * 'b): 'c =
+  let (x, y) = xy
+  f x y
+
+def curry<'a, 'b, 'c> (f: 'a * 'b -> 'c) (x: 'a) (y: 'b): 'c =
+  f (x, y)
+
+def fst<'a, 'b> (xy: ('a * 'b)): 'a =
+  let (x, y) = xy
+  x
+
+def snd<'a, 'b> (xy: ('a * 'b)): 'b =
+  let (x, y) = xy
+  y
+
+def swap<'a, 'b> (xy: ('a * 'b)): 'b * 'a =
+  let (x, y) = xy
+  (y, x)

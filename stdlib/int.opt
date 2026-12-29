@@ -5,6 +5,16 @@ type t = int
 def compare (left: int) (right: int): int =
   if left < right then -1 else if left > right then 1 else 0
 
+def add (x: int) (y: int): int = x + y
+def sub (x: int) (y: int): int = x - y
+def div (x: int) (y: int): int = x / y
+def rem (x: int) (y: int): int = x % y
+
+external gcd: int -> int -> int = "IGCD"
+external lcm: int -> int -> int = "ILCM"
+external max: int -> int -> int = "IMAX"
+external min: int -> int -> int = "IMIN"
+
 external length : string -> int = "LEN"
 external get : string -> int -> int = "GET"
 external to_string : int -> string = "INT_STRING"

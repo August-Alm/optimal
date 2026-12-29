@@ -1,5 +1,9 @@
 type t = float
 
+val add: t -> t -> float
+val sub: t -> t -> float
+val div: t -> t -> float
+
 (** Returns `-1`, `0` or `1` in ascending order. Signed zeros compare equal.
 	All NaNs compare equal to one another and sort before every non-NaN value. *)
 val compare: t -> t -> int

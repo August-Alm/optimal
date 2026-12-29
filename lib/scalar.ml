@@ -46,7 +46,8 @@ let parameters (definition : Terms.definition) =
     | _ -> reject "non-scalar result" in
   collect 0 definition.signature definition.body
 
-let float_operator (op : Operators.t) = match op.left, op.right, op.result with
+let scalar_operator (op : Operators.t) = match op.left, op.right, op.result with
+  | Int, Int, Int
   | Float, (Float | Int | Ignored), (Float | Bool | Int)
   | Int, Ignored, Float -> true
   | _ -> false
@@ -61,7 +62,7 @@ let operator_templates = lazy (
       | right -> Terms.Lam (scalar right, Binary (Native op.name, Var 1, Var 0)), 2 in
     let term = Terms.Lam (scalar op.left, body) in
     Lower.template [||] (fun _ _ -> assert false) term, Operator (op.name, arity) in
-  List.filter float_operator Operators.all |> List.map wrapper)
+  List.filter scalar_operator Operators.all |> List.map wrapper)
 
 let register_import known name implementation =
   match List.assoc_opt implementation (Lazy.force operator_templates) with
@@ -76,7 +77,7 @@ let analyze ~base ~resolve definitions =
     | Literal (Bool flag) -> Constant (Bool.to_int flag)
     | Binary (Native name as op, left, right) ->
       (match Operators.find_opt name with
-         | Some operator when float_operator operator -> Binary (op, value left, value right)
+         | Some operator when scalar_operator operator -> Binary (op, value left, value right)
        | _ -> reject ("external operator " ^ name))
     | Binary (op, left, right) -> Binary (op, value left, value right)
     | If (test, yes, no) -> Branch (value test, value yes, value no)
