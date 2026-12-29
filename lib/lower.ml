@@ -70,7 +70,31 @@ let binary net (op : Primitive.op) left right =
   | Le -> negate (emit Lt right left)
 
 let definition ~io ~float_result net decls resolve expression =
-  let rec lower (env : term list) (expr : Terms.expr) target =
+  let rec uses index : Terms.expr -> int = function
+    | Var pos -> Bool.to_int (index = pos)
+    | Impossible | Literal _ | Recur _ | Ref _ -> 0
+    | Lam (_, body) -> uses (index + 1) body
+    | Bind (_, init, body) -> uses index init + uses (index + 1) body
+    | Binary (_, left, right) | App (left, right) -> uses index left + uses index right
+    | If (test, yes, no) -> uses index test + uses index yes + uses index no
+    | Con (_, _, _, fields) -> List.fold_left (fun sum field -> sum + uses index field) 0 fields
+    | CasesOnData (value, _, arms, family) ->
+        List.fold_left2 (fun sum fields arm -> sum + uses (index + List.length fields) arm)
+          (uses index value) decls.(family).Types.constructors arms in
+  let select env fields test alternatives choice target =
+    let routed = List.filter_map (fun (index, ty) -> match ty with
+      | Types.Data _ when uses index test = 0 &&
+          List.for_all (fun (offset, arm) -> uses (index + offset) arm = 1) alternatives -> Some index
+      | _ -> None) (List.mapi (fun index ty -> index, ty) fields) in
+    let arm emit =
+      let rec route env = function
+        | [] -> emit env
+        | index :: rest -> lambda net (fun variable ->
+            route (List.mapi (fun pos prev -> if pos = index then variable else prev) env) rest) in
+      route env routed in
+    let branch = choice arm in
+    List.fold_left (fun fn index -> apply net fn (List.nth env index)) branch routed target in
+  let rec lower ?(bound = []) (env : term list) (expr : Terms.expr) target =
     let emit = lower env in
     let reference group member =
       let entry = Net.wire net (Ref (resolve group member)) in
@@ -84,32 +108,39 @@ let definition ~io ~float_result net decls resolve expression =
     | Literal (String bytes) -> Net.wire net (Buf bytes) target
     | Binary (op, left, right) -> binary net op (emit left) (emit right) target
     | If (condition, yes, no) ->
-        let branches port =
-          let pair, zero, nonzero = Net.con net in
-          Net.wire net pair port;
-          emit no zero;
-          emit yes nonzero
-        in
-        operator net Swi (emit condition) branches target
+        select env bound condition [0, yes; 0, no] (fun arm ->
+          let branches port =
+            let pair, zero, nonzero = Net.con net in
+            Net.wire net pair port;
+            arm (fun locs -> lower locs no) zero;
+            arm (fun locs -> lower locs yes) nonzero in
+          operator net Swi (emit condition) branches) target
     | Terms.Var index -> List.nth env index target
     | Recur member -> reference None member
     | Ref (group, member, _) -> reference (Some group) member
-    | Lam (_, body) -> lambda net (fun v -> lower (v :: env) body) target
+    | Lam _ ->
+        let rec parameters fields = function
+          | Terms.Lam (ty, body) -> parameters (ty :: fields) body
+          | body -> bind env fields body in
+        parameters [] expr target
     | App (fn, arg) -> apply net (emit fn) (emit arg) target
-    | Bind (_, value, body) ->
-        let fn = lambda net (fun v -> lower (v :: env) body) in
-        apply net fn (emit value) target
+    | Bind (ty, value, body) -> apply net (bind env [ty] body) (emit value) target
     | Con (family, _, tag, fields) ->
         let count = List.length decls.(family).Types.constructors in
         let ctor = abstract net (List.length fields) [] (fun args ->
           construct net count tag (List.rev args)) in
         List.fold_left (apply net) ctor (List.map emit fields) target
     | CasesOnData (scrutinee, _, branches, family) ->
-        let arm fields branch =
-          abstract net (List.length fields) env (fun locs -> lower locs branch)
-        in
-        let arms = List.map2 arm decls.(family).Types.constructors branches in
-        List.fold_left (apply net) (emit scrutinee) arms target
+        let rows = decls.(family).Types.constructors in
+        let alternatives = List.map2 (fun fields body -> List.length fields, body) rows branches in
+        let candidates = if List.length rows > 1 then bound else [] in
+        select env candidates scrutinee alternatives (fun arm ->
+          let handler fields branch =
+            abstract net (List.length fields) [] (fun args ->
+              arm (fun locs -> lower ~bound:(List.rev fields) (args @ locs) branch)) in
+          List.fold_left (apply net) (emit scrutinee) (List.map2 handler rows branches)) target
+  and bind env fields body =
+    abstract net (List.length fields) env (fun locs -> lower ~bound:fields locs body)
   in
   let root, input, output = Net.con net in
   if io then apply net (lower [] expression) (Net.wire net input) output

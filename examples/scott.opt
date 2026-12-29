@@ -1,0 +1,36 @@
+type list<'a> =
+  | Nil: list<'a>
+  | Cons: 'a -> list<'a> -> list<'a>
+
+def singleton<'a> (x: 'a): list<'a> = Cons x Nil
+
+def insert (y: int) (xs: list<int>): list<int> =
+  match xs with
+  | Nil => singleton y
+  | Cons z zs =>
+    if y <= z then Cons y (Cons z zs)
+    else Cons z (insert y zs)
+
+def insertion_sort (xs: list<int>): list<int> =
+  match xs with
+  | Nil => Nil
+  | Cons x rest => insert x (insertion_sort rest)
+
+//def sort_into (xs: list<int>) (acc: list<int>): list<int> =
+//  match xs with
+//  | Nil => acc
+//  | Cons x rest => sort_into rest (insert x acc)
+//
+//def insertion_sort_left (xs: list<int>): list<int> = sort_into xs Nil
+
+def sum_list (xs: list<int>): int =
+  match xs with
+  | Nil => 0
+  | Cons x rest => x + sum_list rest
+
+def generate (n: int) (i: int) (acc: list<int>): list<int> =
+  if i < n then generate n (i + 1) (Cons i acc) else acc
+
+def generate_list (n: int): list<int> = generate n 0 Nil
+
+def main: int = sum_list (insertion_sort (generate_list 1000))

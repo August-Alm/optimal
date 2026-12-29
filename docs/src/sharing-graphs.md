@@ -89,6 +89,31 @@ port. A `CON` holds the branches in **zero, nonzero** order: `else` first,
 `then` second. Both branches have graph representations, but choosing a
 branch does not require computing both results.
 
+There is an important distinction between two uses **in the same branch**
+and one use **in each alternative**. Consider a step of insertion sort:
+
+```optml
+| Cons z zs =>
+  if y <= z then Cons y (Cons z zs)
+  else Cons z (insert y zs)
+```
+
+Both branches mention the tail `zs`, but only one will consume it. Wiring
+the binder to a fan can make that fan commute through the remaining list as
+the chosen branch demands it. The discarded side can stay connected to the
+live graph, so tracing garbage collection alone cannot remove the extra work.
+
+Instead, the compiler gives each alternative an input port for the tail and
+applies the selected alternative to `zs` once. In a `match`, these extra
+inputs come after the constructor fields. The tail is not forced by this
+routing. The same rule applies to a list accumulator returned by one arm and
+passed to a recursive call by another.
+
+This is a wiring optimization during lowering. It considers algebraic data
+bound immediately outside an `if` or multi-arm `match`, requires exactly one
+use in every alternative and none in the condition or scrutinee. A value
+needed twice within a branch still gets the ordinary sharing treatment.
+
 ## Data and definitions
 
 An OptML data constructor is not simply a SINE `CON`. `Lower.construct`

@@ -199,12 +199,14 @@ let () =
 	assert (Optimal.Scalar.regions loops [|split|] = [|split|]);
 	assert (Hashtbl.length loops = 1)
 
-let run_bytes ?failure ?(streaming=false) input image =
+let run_bytes ?failure ?max_slots ?(streaming=false) input image =
 	let file = Filename.temp_file "optimal" ".sine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
 		Optimal.Sine.save file image;
 		let command = if streaming then
 			"$ENV{SINE_WORKERS}=4; $ENV{SINE_PROFILE}=1; alarm 3; exec @ARGV"
+			else if Option.is_some max_slots then
+			"$ENV{SINE_WORKERS}=1; $ENV{SINE_PROFILE}=1; alarm 3; exec @ARGV"
 			else "alarm 3; exec @ARGV" in
 		let channels = Unix.open_process_args_full "perl"
 			[| "perl"; "-e"; command; "./sine-runner"; file |] (Unix.environment ()) in
@@ -218,13 +220,53 @@ let run_bytes ?failure ?(streaming=false) input image =
 		 | None when streaming ->
 			assert (status = Unix.WEXITED 0);
 			Scanf.sscanf diagnostic "workers=4 tasks=%d" (fun tasks -> assert (tasks > 32))
-		 | None -> assert (status = Unix.WEXITED 0 && diagnostic = "")
+		 | None ->
+			assert (status = Unix.WEXITED 0);
+			(match max_slots with
+			 | Some limit -> Scanf.sscanf diagnostic "slots=%d" (fun slots -> assert (slots <= limit))
+			 | None -> assert (diagnostic = ""))
 		 | Some message -> assert (status = Unix.WEXITED 1 && diagnostic = message));
 		output)
 
 let run_image image = String.trim (run_bytes "" image)
 
 let native core = run_image (Optimal.Compile.executable core)
+
+let () =
+	let source = {|
+type list =
+	| Nil: list
+	| Cons: int -> list -> list
+
+def insert (y: int) (xs: list): list =
+	match xs with
+	| Nil => Cons y Nil
+	| Cons z zs => if y <= z then Cons y (Cons z zs) else Cons z (insert y zs)
+
+def sort (xs: list): list =
+	match xs with
+	| Nil => Nil
+	| Cons x rest => insert x (sort rest)
+
+def sort_into (xs: list) (acc: list): list =
+	match xs with
+	| Nil => acc
+	| Cons x rest => sort_into rest (insert x acc)
+
+def generate (index: int) (acc: list): list =
+	if index < 100 then generate (index + 1) (Cons index acc) else acc
+
+def check (expected: int) (xs: list): int =
+	match xs with
+	| Nil => expected
+	| Cons x rest => if x = expected then check (expected + 1) rest else -1
+
+def main: int = check 0 |} in
+	List.iter (fun (call, max_slots) ->
+		let program = Optimal.Lang.parse (source ^ call) in
+		let image = Optimal.Compile.client (Optimal.Imports.create []) program in
+		assert (run_bytes ~max_slots "" image = "100\n"))
+		["(sort (generate 0 Nil))", 80000; "(sort_into (generate 0 Nil) Nil)", 20000]
 
 let () =
 	let source = In_channel.with_open_text "../examples/map_parallel.opt" In_channel.input_all in
