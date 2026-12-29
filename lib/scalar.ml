@@ -37,6 +37,11 @@ let scalar_operator (op : Operators.t) = match op.left, op.right, op.result with
   | Int, Ignored, Float -> true
   | _ -> false
 
+let integer_op : Sine.operator -> Primitive.op option = function
+  | Add -> Some Add | Sub -> Some Sub | Mul -> Some Mul | Div -> Some Div
+  | Rem -> Some Rem | Eq -> Some Eq | Lt -> Some Lt
+  | _ -> None
+
 let read_graph ~resolve ~arity (graph : Sine.definition) =
   let open Sine in
   let slots = graph.slots in
@@ -72,13 +77,11 @@ let read_graph ~resolve ~arity (graph : Sine.definition) =
                 | _ -> reject "non-scalar switch")
             | Opr (op, _), left ->
                 let op : Primitive.op = match op with
-                  | Add -> Add | Sub -> Sub | Mul -> Mul | Div -> Div | Rem -> Rem
-                  | Eq -> Eq | Lt -> Lt
                   | Native name ->
                       (match Operators.find_opt name with
                       | Some operator when scalar_operator operator -> Native name
                       | _ -> reject ("external operator " ^ name))
-                  | _ -> reject "non-scalar operator" in
+                  | _ -> (match integer_op op with Some op -> op | None -> reject "non-scalar operator") in
                 Binary (op, read left, read (first node))
             | Con _, Con binder ->
                 claim binder;
@@ -216,6 +219,57 @@ let extract ?report table imports origins (instances : Instance.t array) =
       List.iter (fun key -> codes.(key) <- None) keys;
       Some (if List.length keys > 1 then "recursive group: " ^ reason else reason) in
     Option.iter (fun emit -> List.iter (describe emit outcome) keys) report)
+
+let regions table image =
+  let open Sine in
+  let kernels = Hashtbl.create 8 in
+  let intern body = match Hashtbl.find_opt kernels body with
+    | Some symbol -> Some symbol
+    | None ->
+        let code = first_code + 1 + Hashtbl.length table in
+        if code >= 2048 then None else
+        let symbol = Printf.sprintf "$region%d" code in
+        Hashtbl.add kernels body symbol;
+        Hashtbl.add table symbol (code, { group = code; arity = 1; body });
+        Some symbol in
+  let fuse graph =
+    let operand node = graph.slots.(2 * node) in
+    let output node = 2 * node + 1 in
+    let step = function
+      | Opr (op, node) ->
+          (match operand node, integer_op op with
+          | Num literal, Some primitive -> Some (node, primitive, literal)
+          | _ -> None)
+      | _ -> None in
+    let removed = Array.make (Array.length graph.slots / 2) false in
+    let internal = Array.make (Array.length removed) false in
+    Array.iter (fun port -> match step port with
+      | Some (node, _, _) ->
+          (match step graph.slots.(output node) with
+          | Some (next, _, _) -> internal.(next) <- true
+          | None -> ())
+      | None -> ()) graph.slots;
+    let slots = Array.copy graph.slots in
+    let rec collect count nodes body (node, op, literal) =
+      let body = Binary (op, body, Constant literal) in
+      match step graph.slots.(output node) with
+      | Some next when count < 64 -> collect (count + 1) (node :: nodes) body next
+      | None when count >= 3 -> Some (node, nodes, body)
+      | _ -> None in
+    Array.iteri (fun input port -> match step port with
+      | Some ((first, _, _) as start) when not internal.(first) ->
+          (match collect 1 [] (Variable 0) start with
+          | Some (last, nodes, body) ->
+              Option.iter (fun symbol ->
+                List.iter (fun node -> removed.(node) <- true) nodes;
+                slots.(input) <- Opr (Native symbol, last);
+                slots.(2 * last) <- Num 0) (intern body)
+          | None -> ())
+      | _ -> ()) graph.slots;
+    if Array.exists Fun.id removed then
+      fst (Specialize.compact ~relabel:false { graph with slots } removed)
+    else graph in
+  Array.map fuse image
 
 let opcode table name = if name = "$pack" then first_code else match Hashtbl.find_opt table name with
   | Some (code, _) -> code

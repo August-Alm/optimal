@@ -22,7 +22,9 @@ flowchart TD
     Scalar -->|Wrappers and remaining graphs| Fold
     Scalar --> C[Generated C functions]
     Fold --> Image[.sine]
-    Fold --> Host[Host C compiler]
+    Fold -->|Native build| Regions[Fuse linear integer regions]
+    Regions --> C
+    Regions --> Host[Host C compiler]
     C --> Host
     Runtime[SINE runtime] --> Host
     Host --> Exe[Standalone executable]

@@ -173,6 +173,32 @@ let () =
 	assert (List.exists (fun (_, (fn : Optimal.Scalar.func)) ->
 		match fn.body with Let (Call _, _) -> true | _ -> false) entries)
 
+let () =
+	let open Optimal.Sine in
+	let shared label = { root = Con 0; redexes = []; slots = [|
+		Opr (Mul, 1); Con 5;
+		Num 3; Opr (Add, 2);
+		Num 1; Opr (Rem, 3);
+		Num 17; Dup (label, 4);
+		Slot 10; Slot 11;
+		Slot 8; Slot 9 |] } in
+	let loops = Hashtbl.create 1 in
+	let image = Optimal.Scalar.regions loops [|shared 37; shared 81|] in
+	assert (Hashtbl.length loops = 1);
+	let symbol = Hashtbl.to_seq_keys loops |> List.of_seq |> List.hd in
+	Array.iter2 (fun graph label ->
+		assert (graph.slots = [| Opr (Native symbol, 1); Con 3; Num 0; Dup (label, 2);
+			Slot 6; Slot 7; Slot 4; Slot 5 |])) image [|37; 81|];
+	let split = { root = Con 0; redexes = []; slots = [|
+		Opr (Mul, 1); Con 5;
+		Num 3; Opr (Add, 2);
+		Num 1; Dup (37, 3);
+		Opr (Rem, 4); Slot 11;
+		Num 17; Slot 10;
+		Slot 9; Slot 7 |] } in
+	assert (Optimal.Scalar.regions loops [|split|] = [|split|]);
+	assert (Hashtbl.length loops = 1)
+
 let run_bytes ?failure ?(streaming=false) input image =
 	let file = Filename.temp_file "optimal" ".sine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->

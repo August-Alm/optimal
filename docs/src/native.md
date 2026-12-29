@@ -14,7 +14,9 @@ flowchart TD
     Test -->|Yes| Code[Scalar C functions]
     Graph --> Image[Fold residual image]
     Wrapper --> Image
-    Image --> Host[Host C compiler]
+    Image --> Regions[Fuse linear integer regions]
+    Regions --> Host[Host C compiler]
+    Regions --> Code
     Code --> Host
     SINE[Embedded SINE] --> Host
     Host --> Binary[Standalone executable]
@@ -40,7 +42,8 @@ not need to recover the original spelling.
 and traces the result back to its inputs. It recognizes a local binding as
 a lambda applied to its initializer, and a direct call as an application
 chain ending at a `REF`. A function must be recognized in full. Unrecognized
-nodes, partial applications and indirect calls keep it on the graph.
+nodes, partial applications and indirect calls keep the function on the graph,
+though individual arithmetic chains may still be extracted later.
 
 The timing matters. Linking has already resolved library references and may
 have replaced a callback with a known function. For example, `repeat[twice]`
@@ -83,6 +86,35 @@ Integer results wrap to 60 bits and each floating result loses the low four
 bits, matching SINE rather than retaining extra precision across a loop.
 The host compiler links this code, the image and SINE. No installed OptML
 runtime is needed to run the resulting executable.
+
+## Extracting a region without losing sharing
+
+```optml
+def shared (n: int): int * int =
+    let value = (n * 3 + 1) % 17
+    (value + 2, value * 5)
+```
+
+The pair result rules out whole-function extraction. But the multiplication,
+addition and remainder form a chain with one dynamic input and one output.
+`Scalar.regions` can replace those three operators with one native operator.
+The graph still decides when to supply `n` and how to distribute the result.
+
+Why not compile each component of the pair independently? Both would then
+compute the remainder. Instead, the pass follows only direct connections from
+one operator's output to the next operator's principal port. It never follows
+a fan into its consumers. In particular, if the fan were placed **before**
+the remainder, the two operations before the fan and the single operation
+after it would not qualify as a chain of three.
+
+This second pass runs **after** the selected graph folding stage, so it does
+not hide arithmetic from constant folding. It accepts chains of 3 to 64
+integer arithmetic or comparison operators with literal right operands.
+The lower bound avoids generating a function for every small adjustment;
+the upper bound limits the size of generated expressions. Calls, switches
+and additional dynamic inputs end a chain. Identical chains reuse one
+compiled kernel, not one computed value. The native build summary counts
+these kernels separately from whole functions.
 
 ## Calling library operators
 

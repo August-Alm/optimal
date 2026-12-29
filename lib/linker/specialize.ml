@@ -38,7 +38,7 @@ let parameters target (template : Template.t) =
   | Con root when recursive <> [] -> List.mapi (inspect root) template.parameters |> List.filter_map Fun.id
   | _ -> []
 
-let compact graph removed =
+let compact ?(relabel = true) graph removed =
   let count = ref 0 and fans = ref 0 in
   let numbers = Array.map (fun drop -> if drop then -1 else begin incr count; !count - 1 end) removed in
   let number node = let index = numbers.(node) in assert (index >= 0); index in
@@ -46,7 +46,7 @@ let compact graph removed =
     | Slot index -> Slot (2 * number (index / 2) + index mod 2)
     | Con node -> Con (number node)
     | Opr (op, node) -> Opr (op, number node)
-    | Dup (_, node) -> incr fans; Dup (!fans - 1, number node)
+    | Dup (label, node) -> incr fans; Dup ((if relabel then !fans - 1 else label), number node)
     | other -> other in
   let slots = Array.make (2 * !count) Era in
   Array.iteri (fun index value ->

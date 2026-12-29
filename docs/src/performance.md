@@ -106,7 +106,9 @@ stays in the graph. When a mapped value is demanded, SINE enters `transform`,
 which calls `iterate` directly. Each tail call updates `count` and `value`
 and jumps back to the loop test. All 500 iterations run before the result
 returns to the graph. `--report` explains
-the compiler's choices before folding. It doesn't count runtime calls.
+whole-function choices before folding. The build summary counts distinct
+[region kernels](native.md#extracting-a-region-without-losing-sharing) extracted
+after folding. Neither count measures runtime calls.
 Compare the answer and elapsed time, not just interaction counts: an entire
 native loop can run without incrementing SINE's counter for its iterations.
 

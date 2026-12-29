@@ -6,7 +6,12 @@ def lcm (left: int) (right: int): int = Int.lcm left right
 def max (left: int) (right: int): int = Int.max left right
 def min (left: int) (right: int): int = Int.min left right
 
+def shared (n: int): int * int =
+  let value = (n * 3 + 1) % 17
+  (value + 2, value * 5)
+
 def main: int =
+  let (first, second) = shared 7
   let lowest = -576460752303423487 - 1
   if gcd (-54) 24 != 6 then 1
   else if gcd 0 0 != 0 then 2
@@ -21,4 +26,6 @@ def main: int =
   else if lcm lowest 6 != lowest then 11
   else if gcd lowest (-6) != 2 then 12
   else if lcm (-21) (-6) != 42 then 13
+  else if first != 7 then 14
+  else if second != 25 then 15
   else 42

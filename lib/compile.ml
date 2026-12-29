@@ -45,5 +45,6 @@ let client ?(stage = Fold.Full) ?loops ?report imports (source : Ast.program) =
   let program = finish main result in
   Option.iter (fun emit -> emit "main" source.result (Some (if io then "IO entry point" else "entry point"))) report;
   let optimize = Option.map (fun table -> Scalar.extract ?report table imports) loops in
-  assemble ~io ?optimize ~stage ~linked:(Imports.linked imports) ~import:(Imports.name imports)
-    ~export:(Imports.export imports) program)
+  let image = assemble ~io ?optimize ~stage ~linked:(Imports.linked imports) ~import:(Imports.name imports)
+    ~export:(Imports.export imports) program in
+  match loops with None -> image | Some table -> Scalar.regions table image)

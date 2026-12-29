@@ -195,5 +195,8 @@ let build source output loops image =
       match snd (Unix.waitpid [] pid) with
       | Unix.WEXITED 0 ->
           Sys.rename staged output;
-          Printf.eprintf "native: %d scalar function(s)\n" (List.length entries)
+          let regions = Hashtbl.fold (fun name _ count ->
+            if String.starts_with ~prefix:"$region" name then count + 1 else count) loops 0 in
+          Printf.eprintf "native: %d scalar function(s), %d region kernel(s)\n"
+            (List.length entries - regions) regions
       | _ -> raise (Types.Error "native C compilation failed")))
