@@ -288,6 +288,29 @@ let () =
 	assert (run_bytes ~streaming:true "" image = "-224255\n")
 
 let () =
+	let check body expected =
+		let program = surface ({|
+def iterate (count: int) (value: int): int =
+  if count <= 0 then value else iterate (count - 1) (value + 1)
+|} ^ body) in
+		let image = Optimal.Compile.executable program in
+		assert (run_image image = expected);
+		assert (run_bytes ~streaming:true "" image = expected ^ "\n") in
+	check {|
+def subtract (count: int): int =
+  if count <= 0 then 0 else subtract (count - 1) - iterate 128 count
+def phases (n: int): int =
+  if n <= 0 then 42 else if subtract 16 = -2184 then phases (n - 1) else 0
+def main: int = phases 4
+|} "42";
+	check {|
+def pair (n: int): int = iterate 128 n + iterate 128 (n + 1)
+def phases (n: int): int =
+  if n <= 0 then 42 else if pair n = 257 + n * 2 then phases (n - 1) else 0
+def main: int = phases 48
+|} "42"
+
+let () =
 	let open Optimal in
 	let under = surface {|
 def main : int -> int = fun (x:int) => (fun (y:int) => y) x

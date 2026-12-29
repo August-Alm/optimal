@@ -38,7 +38,7 @@ static inline __attribute__((always_inline)) pair demand(u64 root, int parallel)
     port agent = local.depth ? local.waiting[--local.depth] : 0;
     port other = agent ? local.links[agent >> 17].b : local.mem[root];
     while (TAG(other) == VAR) {
-        if (parallel && local.budget > 1 && !local.sample_slot && TAG(agent) == OPR) {
+        if (parallel && local.budget > 1 && TAG(agent) == OPR) {
             offer(agent);
             agent = local.links[agent >> 17].a;
             other = local.links[agent >> 17].b;

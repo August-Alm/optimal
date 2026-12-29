@@ -26,7 +26,8 @@ static _Thread_local struct reducer {
     unsigned attempts[SWI];
     u64 retry_epoch[SWI];
     u64 sample_slot, sample_epoch, stream_code;
-    unsigned stream_base, stream_width;
+    port sample_left, sample_right;
+    unsigned stream_base, stream_width, stream_right;
     struct task *outstanding[MAX_WORKERS];
     u64 instances[4096], crossings[4096][3], class_id[4096], class_epoch[4096];
 } local;

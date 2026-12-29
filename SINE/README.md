@@ -200,13 +200,24 @@ counts; to avoid contention, a handoff can copy up to 1 MiB of shared buffer
 payload. Larger buffers stay shared. The IO stack stays with the caller.
 
 Balanced splits divide the remaining worker budget between the branches.
-For a strict right fold such as `head - fold tail`, the scheduler can instead
-stream independent mapped heads to workers while the caller follows the tail.
-It samples the first head locally when the two closed operands lead to
-different definitions. At 32 or more reference expansions it enables streaming
-for that operator. Otherwise it continues locally. Operand reversal preserves
-the original order even for subtraction. At most N-1 tasks are outstanding
-with N workers; the caller receives the oldest result before reusing its slot.
+Joining an ordinary task returns its budget to the caller and its descriptor
+to a shared pool. Later phases can therefore split again.
+
+For a strict fold such as `head - fold tail` or `fold tail - head`, the
+scheduler can instead stream independent mapped heads to workers while the
+caller follows the tail. When two closed operands lead to different definitions,
+it samples the left one locally. If the same operator and ordered pair of
+definition references recur within the first 32 reference expansions, the
+left operand may be the recursive fold. The scheduler switches once to
+sampling the right operand of that nested operation. This is a cost heuristic,
+not a substitute for the isolation checks. The `FLIP` bit preserves arithmetic
+order when the demand order changes, even for subtraction.
+
+A sample costing at least 32 expansions enables streaming for that operator.
+At most N-1 tasks are outstanding with N workers; the caller receives the
+oldest stream result before reusing its slot. Once the stream drains, the
+caller regains its pre-stream budget. The cumulative `tasks` count can thus
+greatly exceed the number of workers.
 The fold itself still retains its pending operators until it reaches the end.
 
 Try [map_parallel.opt](../examples/map_parallel.opt) from the project root:

@@ -131,7 +131,16 @@ buffers use atomic reference counts.
 
 A balanced tree exposes two branches, but a common producer wired into both
 can prevent a handoff. Conversely, a strict right fold may stream independent
-mapped heads to workers while the caller follows the tail. Failed offers and
+mapped heads to workers while the caller follows the tail. This works for
+both `head - fold tail` and `fold tail - head`. The scheduler starts by
+sampling the left operand. If it quickly encounters the same operator and
+pair of references again, it tries sampling the right operand instead.
+Changing which operand is demanded first never exchanges the arguments of
+the subtraction itself.
+
+An ordinary join returns the worker budget assigned to that branch. A stream
+returns its budget when its last outstanding result is collected. Later
+phases of the same program can therefore use those workers again. Failed offers and
 cheap samples temporarily suppress probing per operator, so a serial setup
 phase need not prevent a later parallel phase. Use `SINE_WORKERS` (1 to 32,
 including the caller) and `SINE_PROFILE` to test this distinction on the
