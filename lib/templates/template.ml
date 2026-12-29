@@ -5,5 +5,5 @@ type t = {
   parameters : bool list;
   dispatch : int list;
   fans : int;
-  graph : Sine.definition;
+  graph : Pine.definition;
 } [@@deriving yojson]

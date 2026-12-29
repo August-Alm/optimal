@@ -21,12 +21,12 @@ flowchart TD
     Link -->|Native build| Scalar[Recognize linked scalar graphs]
     Scalar -->|Wrappers and remaining graphs| Fold
     Scalar --> C[Generated C functions]
-    Fold --> Image[.sine]
+    Fold --> Image[.pine]
     Fold -->|Native build| Regions[Fuse linear integer regions]
     Regions --> C
     Regions --> Host[Host C compiler]
     C --> Host
-    Runtime[SINE runtime] --> Host
+    Runtime[PINE runtime] --> Host
     Host --> Exe[Standalone executable]
 ```
 
@@ -82,5 +82,5 @@ through these OCaml modules to see where each representation changes:
 | `Package` | Assemble checked groups and templates into a library artifact. |
 | `Compile` | Check the client entry point in the environment of the imports. |
 | `Link` | Select reachable instances, specialize callbacks and plan relocations. |
-| `Emit` | Turn relocated instances into a SINE image. |
+| `Emit` | Turn relocated instances into a PINE image. |
 | `Fold` | Reduce and compact the linked graph. |

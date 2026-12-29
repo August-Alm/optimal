@@ -1,4 +1,4 @@
-open Sine
+open Pine
 
 let port_of_literal : Primitive.literal -> port = function
   | Int value | Float value -> Num value

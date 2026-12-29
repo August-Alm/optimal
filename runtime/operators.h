@@ -1,7 +1,7 @@
 #ifndef OPTIMAL_OPERATORS_H
 #define OPTIMAL_OPERATORS_H
 
-#include "../SINE/sine_ops.h"
+#include "../PINE/pine_ops.h"
 #include <math.h>
 #include <string.h>
 
@@ -129,7 +129,7 @@ static inline port string_part(port value, port count, int suffix) {
 static inline port string_take(port value, port count) { return string_part(value, count, 0); }
 static inline port string_drop(port value, port count) { return string_part(value, count, 1); }
 
-#define SINE_OPERATOR_LIST "operators.def"
+#define PINE_OPERATOR_LIST "operators.def"
 
 #include "io.h"
 

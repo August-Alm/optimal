@@ -174,7 +174,7 @@ let () =
 		match fn.body with Let (Call _, _) -> true | _ -> false) entries)
 
 let () =
-	let open Optimal.Sine in
+	let open Optimal.Pine in
 	let shared label = { root = Con 0; redexes = []; slots = [|
 		Opr (Mul, 1); Con 5;
 		Num 3; Opr (Add, 2);
@@ -199,17 +199,23 @@ let () =
 	assert (Optimal.Scalar.regions loops [|split|] = [|split|]);
 	assert (Hashtbl.length loops = 1)
 
-let run_bytes ?failure ?max_slots ?(streaming=false) input image =
-	let file = Filename.temp_file "optimal" ".sine" in
+let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?futures ?shared_width ?recursive_fans ?(promote=false) ?(local_gc=true) ?pipeline input image =
+	let file = Filename.temp_file "optimal" ".pine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
-		Optimal.Sine.save file image;
-		let command = if streaming then
-			"$ENV{SINE_WORKERS}=4; $ENV{SINE_PROFILE}=1; alarm 3; exec @ARGV"
+		Optimal.Pine.save file image;
+				let command = if Option.is_some pipeline then
+					(if local_gc then "$ENV{PINE_LOCAL_GC}=1; " else "$ENV{PINE_LOCAL_GC}=0; ") ^
+					"$ENV{PINE_SHARED}=1; $ENV{PINE_ASYNC}=1; $ENV{PINE_LINEAR}=1; $ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
+					else if promote || Option.is_some shared_width then
+						"$ENV{PINE_SHARED}=1; $ENV{PINE_ASYNC}=1; $ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
+			else if streaming || Option.is_some tasks then
+			(if quadratic then "$ENV{PINE_QUADRATIC}=1; " else "delete $ENV{PINE_QUADRATIC}; ") ^
+			"$ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
 			else if Option.is_some max_slots then
-			"$ENV{SINE_WORKERS}=1; $ENV{SINE_PROFILE}=1; alarm 3; exec @ARGV"
+			"$ENV{PINE_WORKERS}=1; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
 			else "alarm 3; exec @ARGV" in
 		let channels = Unix.open_process_args_full "perl"
-			[| "perl"; "-e"; command; "./sine-runner"; file |] (Unix.environment ()) in
+			[| "perl"; "-e"; command; "./pine-runner"; file |] (Unix.environment ()) in
 		let reader, writer, errors = channels in
 		output_string writer input;
 		close_out writer;
@@ -217,9 +223,49 @@ let run_bytes ?failure ?max_slots ?(streaming=false) input image =
 		let diagnostic = In_channel.input_all errors in
 		let status = Unix.close_process_full channels in
 		(match failure with
-		 | None when streaming ->
+				 | None when Option.is_some pipeline ->
 			assert (status = Unix.WEXITED 0);
-			Scanf.sscanf diagnostic "workers=4 tasks=%d" (fun tasks -> assert (tasks > 32))
+			let check = Option.get pipeline in
+			let lines = String.split_on_char '\n' diagnostic in
+			let profile = List.find_opt (String.starts_with ~prefix:"pipelines=") lines in
+			(match profile with
+			 | None -> check 0 0 0
+			 | Some line -> Scanf.sscanf line "pipelines=%d transfers=%d pipe_collections=%d pipe_fallbacks=%d stages=%d sample_work=%d region_collections=%d region_reclaimed=%d region_traced=%d"
+				(fun count transfers collections fallbacks stages work regional reclaimed traced ->
+					assert (count = 1 && fallbacks = 0 && work >= 4096);
+					assert (if regional = 0 then traced = 0 else traced >= regional);
+					if local_gc then begin
+						assert (collections = 0);
+						if regional > 0 then assert (reclaimed > 0)
+					end else begin
+						assert (regional = 0 && reclaimed = 0 && collections > 0);
+						let counters = String.split_on_char ' ' (List.hd lines)
+							|> List.map (fun field -> Scanf.sscanf field "%[^=]=%d" (fun key value -> key, value)) in
+						let counter key = List.assoc key counters in
+						assert (counter "parallel_sweeps" = collections);
+						assert (counter "batched" > counter "refills")
+					end;
+					check stages transfers (if local_gc then regional else collections)))
+				 | None when promote || Option.is_some shared_width ->
+			assert (status = Unix.WEXITED 0);
+			Scanf.sscanf diagnostic "workers=4 tasks=%d total_slots=%d rounds=%d fan_rounds=%d widest=%d claims=%d waits=%d scalars=%d structures=%d constructors=%d fields=%d deliveries=%d promotions=%d suspensions=%d resumes=%d steals=%d"
+				(fun count _ rounds fans width claims waits scalars structures constructors fields deliveries promotions suspensions resumes _ ->
+					assert (suspensions = resumes && suspensions >= waits);
+					assert (count > 0 && rounds > 0);
+					assert (claims >= scalars + structures);
+					Option.iter (fun (expected_fields, minimum_deliveries) ->
+						assert (count = 1 && constructors = structures && fields = expected_fields);
+						assert (deliveries >= minimum_deliveries && deliveries <= constructors)) recursive_fans;
+										if promote then assert (promotions > 32 && width > 2 && resumes > 0)
+										else assert (fans > 0 && Some (width, scalars, structures) = shared_width))
+								 | None when streaming || Option.is_some tasks ->
+			assert (status = Unix.WEXITED 0);
+												Scanf.sscanf diagnostic "workers=4 tasks=%d total_slots=%d suspensions=%d futures=%d"
+													(fun count _ _ shared ->
+														Option.iter (fun expected -> assert (shared = expected)) futures;
+														match tasks with
+														| Some expected -> assert (count = expected)
+														| None -> assert (count > 32))
 		 | None ->
 			assert (status = Unix.WEXITED 0);
 			(match max_slots with
@@ -253,20 +299,43 @@ def sort_into (xs: list) (acc: list): list =
 	| Nil => acc
 	| Cons x rest => sort_into rest (insert x acc)
 
-def generate (index: int) (acc: list): list =
-	if index < 100 then generate (index + 1) (Cons index acc) else acc
+def generate (limit: int) (index: int) (acc: list): list =
+	if index < limit then generate limit (index + 1) (Cons index acc) else acc
+
+def ascending (count: int) (acc: list): list =
+	if count <= 0 then acc else ascending (count - 1) (Cons (count - 1) acc)
 
 def check (expected: int) (xs: list): int =
 	match xs with
 	| Nil => expected
 	| Cons x rest => if x = expected then check (expected + 1) rest else -1
 
-def main: int = check 0 |} in
+def at (index: int) (xs: list): int =
+	match xs with
+	| Nil => -1
+	| Cons x rest => if index = 0 then x else at (index - 1) rest
+
+def main: int = |} in
+	let checked = source ^ "check 0 " in
 	List.iter (fun (call, max_slots) ->
-		let program = Optimal.Lang.parse (source ^ call) in
+		let program = Optimal.Lang.parse (checked ^ call) in
 		let image = Optimal.Compile.client (Optimal.Imports.create []) program in
 		assert (run_bytes ~max_slots "" image = "100\n"))
-		["(sort (generate 0 Nil))", 80000; "(sort_into (generate 0 Nil) Nil)", 20000]
+		["(sort (generate 100 0 Nil))", 80000; "(sort_into (generate 100 0 Nil) Nil)", 20000];
+	let run ?local_gc expression expected pipeline =
+		let program = Optimal.Lang.parse (source ^ expression) in
+		let image = Optimal.Compile.client (Optimal.Imports.create []) program in
+		assert (run_bytes ?local_gc ~pipeline "" image = expected ^ "\n") in
+	List.iter (fun local_gc ->
+		run ~local_gc "check 0 (sort (generate 384 0 Nil))" "384" (fun stages transfers collections ->
+			assert (stages = 2 && transfers > 128 && collections > 0))) [true; false];
+	run "check 0 (sort (generate 768 0 Nil))" "768" (fun stages transfers collections ->
+		assert (stages = 4 && transfers > 768 && collections > 0));
+	let serial stages _ _ = assert (stages = 0) in
+	run "check 0 (sort (ascending 768 Nil))" "768" serial;
+	run "at 0 (sort (generate 384 0 Nil))" "0" serial;
+	run "at 20 (sort (generate 384 0 Nil))" "20" (fun stages transfers _ ->
+		assert (stages = 2 && transfers > 0 && transfers < 64))
 
 let () =
 	let source = In_channel.with_open_text "../examples/map_parallel.opt" In_channel.input_all in
@@ -280,12 +349,13 @@ let () =
 	assert (Hashtbl.length loops = 2);
 	let used = ref false in
 	let opcode name = used := true; Optimal.Scalar.opcode loops name in
-	let file = Filename.temp_file "hybrid" ".sine" in
+	let file = Filename.temp_file "hybrid" ".pine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
-		Out_channel.with_open_bin file (fun channel -> Optimal.Sine.write ~opcode channel hybrid));
+		Out_channel.with_open_bin file (fun channel -> Optimal.Pine.write ~opcode channel hybrid));
 	assert !used;
 	let image = Optimal.Compile.executable (surface source) in
-	assert (run_bytes ~streaming:true "" image = "-224255\n")
+	assert (run_bytes ~streaming:true "" image = "-224255\n");
+	assert (run_bytes ~promote:true "" image = "-224255\n")
 
 let () =
 	let check body expected =
@@ -312,6 +382,139 @@ def main: int = phases 48
 
 let () =
 	let open Optimal in
+	let image = Compile.executable ~stage:Fold.Off (surface {|
+def spin (n: int) (v: int): int = if n <= 0 then v else spin (n - 1) (v + 1)
+def both (a: int) (b: int): int = if a < 0 then b + 2 else b - 1
+def forward (a: int) (b: int): int = both a b
+def choose (a: int) (b: int): int = if a < 0 then b + 1 else 0
+def loop (n: int): int = loop (n + 1)
+def main: int = if choose 1 (loop 0) = 0 then forward (spin 300 0) (spin 300 1) else 0
+|}) in
+	assert (Array.fold_left (fun acc hint -> acc + Bool.to_int (hint = Pine.Strict_pair))
+		  0 (Pine.demand_hints image) = 2);
+	assert (run_bytes ~tasks:1 "" image = "300\n");
+	let recursive = Compile.executable (surface {|
+def spin (n: int) (v: int): int = if n <= 0 then v else spin (n - 1) (v + 1)
+def both (a: int) (b: int): int =
+  if a < 0 then b + 2 else if b < 0 then both (a + 1) (b + 1) else b - 1
+def main: int = both (spin 300 0) (spin 300 1)
+|}) in
+	assert (run_bytes ~tasks:1 "" recursive = "300\n");
+	let partial = Compile.executable ~stage:Fold.Off (surface {|
+def both (a: int) (b: int): int = a + b
+def loop (n: int): int = loop (n + 1)
+def ignore (f: int -> int): int = 42
+def main: int = ignore (both (loop 0))
+|}) in
+	assert (run_bytes ~tasks:0 "" partial = "42\n");
+	let nested = Compile.executable (surface {|
+def spin (n: int) (v: int): int = if n <= 0 then v else spin (n - 1) (v + 1)
+def subtract (n: int): int = if n <= 0 then 0 else subtract (n - 1) - spin 128 n
+def phases (n: int): int = if n <= 0 then 42 else if subtract 16 = -2184 then phases (n - 1) else 0
+def main: int = phases 17 + phases 19
+|}) in
+	List.iter (fun quadratic -> assert (run_bytes ~streaming:true ~quadratic "" nested = "84\n")) [false; true]
+
+let () =
+	let open Optimal in
+	let image = Compile.executable ~stage:Fold.Off (surface {|
+type chain =
+	| End: chain
+	| Next: int -> chain -> chain
+def make (n: int): chain = if n <= 0 then End else Next n (make (n - 1))
+def sum (xs: chain): int =
+  match xs with
+  | End => 0
+  | Next x rest => x + sum rest
+def size (xs: chain): int =
+  match xs with
+  | End => 0
+  | Next _ rest => 1 + size rest
+def spin (n: int): int = if n <= 0 then 0 else 1 + spin (n - 1)
+def left (xs: chain): int = spin 10000 + sum xs
+def right (xs: chain): int = spin 9700 + size xs
+def main: int =
+  let xs = make 300
+  left xs - right xs
+|}) in
+	assert (run_image image = "45150");
+				assert (run_bytes ~shared_width:(2, 0, 301) ~recursive_fans:(300, 0) "" image = "45150\n");
+				let lazy_fields = Compile.executable ~stage:Fold.Off (surface {|
+type chain =
+	| End: chain
+	| Next: int -> chain -> chain
+def loop (n: int): int = loop (n + 1)
+def make (n: int): chain = if n <= 0 then End else Next (loop 0) (make (n - 1))
+def size (xs: chain): int =
+	match xs with
+	| End => 0
+	| Next _ rest => 1 + size rest
+def main: int =
+	let xs = make 16
+	size xs + size xs
+|}) in
+				assert (run_bytes ~shared_width:(2, 0, 17) ~recursive_fans:(32, 17) "" lazy_fields = "32\n")
+
+let () =
+	let open Optimal in
+	let check ?published tasks source expected =
+		let image = Compile.executable ~stage:Fold.Off (surface source) in
+		assert (run_image image = expected);
+		Option.iter (fun values ->
+			assert (run_bytes ~shared_width:(2, values, 0) "" image = expected ^ "\n")) published;
+		assert (run_bytes ~tasks ~futures:tasks "" image = expected ^ "\n") in
+	check ~published:1 1 {|
+def spin (n: int): int = if n <= 0 then 0 else 1 + spin (n - 1)
+def first (x: int): int = spin 2000 + x
+def second (x: int): int = x + spin 1000
+def main: int =
+  let shared = spin 3000
+  first shared - second shared
+|} "1000";
+	check ~published:0 0 {|
+def loop (n: int): int = loop (n + 1)
+def skip (n: int): int = if 1 < 2 then 21 else n + 1
+def main: int =
+  let shared = loop 0
+  skip shared + skip shared
+|} "42";
+	check ~published:1 1 {|
+def produce (s: string): string = s ++ "!"
+def main: string =
+  let shared = produce "x"
+  (produce "a" ++ shared) ++ (produce "b" ++ shared)
+|} "\"a!x!b!x!\"";
+				check 1 {|
+def produce (s: string): string = s ++ "!"
+def skip (s: string): string = if 1 < 2 then "b" else s
+def main: string =
+	let shared = produce "a"
+	shared ++ skip shared
+|} "\"a!b\"";
+				check 48 {|
+def produce (n: int): int = n + 1
+def use (n: int): int = n * 2
+def rounds (n: int): int =
+	if n <= 0 then 42 else
+		let shared = produce 3
+		if shared + use shared = 12 then rounds (n - 1) else 0
+def main: int = rounds 48
+|} "42";
+				check 32 {|
+def spin (n: int): int = if n <= 0 then 0 else 1 + spin (n - 1)
+def consume (n: int): int = n + 1
+def nested (incoming: int): int =
+	let shared = spin 50
+	(incoming + shared) - consume shared
+def rounds (n: int): int =
+	if n <= 0 then 42 else
+		let shared = spin 100
+		if (spin 30 + shared) - nested shared = 31 then rounds (n - 1) else 0
+def main: int = rounds 16
+|} "42"
+
+let () =
+	let open Optimal in
 	let under = surface {|
 def main : int -> int = fun (x:int) => (fun (y:int) => y) x
 |} in
@@ -324,7 +527,7 @@ def main : int = if (3 * 7) = 21 then (100 / 0) + 42 else loop
 |} in
 	let folded = Compile.executable ~stage:Fold.Local erased in
 	assert (Array.length folded = 1);
-	assert (folded.(0).slots = [|Sine.Era; Sine.Num 42|]);
+	assert (folded.(0).slots = [|Pine.Era; Pine.Num 42|]);
 	let shared = surface {|
 def main : int =
   let f : int -> int = fun (x:int) => x + 1
@@ -345,7 +548,7 @@ def main : int = sum 6
 	assert (Array.length (Compile.executable ~stage:Fold.Fans count) = 2);
 	let folded = Compile.executable ~stage:Fold.Unfold count in
 	assert (Array.length folded = 1);
-	assert (folded.(0).slots = [|Sine.Era; Sine.Num 21|]);
+	assert (folded.(0).slots = [|Pine.Era; Pine.Num 21|]);
 	let dynamic = surface {|
 def repeat : (int -> int) -> int -> int = fun (f:int -> int) => fun (n:int) =>
   if n = 0 then 1 else f (repeat f (n - 1))
@@ -392,6 +595,23 @@ def main: int =
 	if Keys.size keys = 63 then sum 128 else 0
 |} in
 		assert (run_bytes ~streaming:true "" after_setup = "24640\n");
+		let adapted = collection {|
+module Keys = Set(Int)
+def iterate (count: int) (value: int): int =
+	if count <= 0 then value else iterate (count - 1) (value + 1)
+def transform (key: int): int = iterate 1000 key
+def plus (left: int) (right: int): int = left + right
+def main: int = Keys.fold_map transform plus 0 (Keys.from_list (List.initialize 31 (fun index => index)))
+|} in
+		assert (run_bytes ~max_slots:150000 "" adapted = "31465\n");
+		assert (run_image (collection {|
+def loop (n: int): int = loop (n + 1)
+def apply (mapper: int -> int -> int) (count: int): int =
+	if count <= 0 then mapper 42 0 else apply mapper (count - 1)
+def main: int =
+	let fallback = loop 0
+	apply (fun key _ => if key < 0 then fallback else key) 2
+|}) = "42");
 		List.iter (fun stage -> assert (run_image (collection ~stage {|
 module Keys = Set(Int)
 module Scores = Dict(Int)
@@ -1316,9 +1536,9 @@ open Vectors
 def main : int = Api.Read.first<int> (Cons<int> 42 Nil<int>)
 |}) = "42");
 				let bytes image =
-					let file = Filename.temp_file "optimal" ".sine" in
+					let file = Filename.temp_file "optimal" ".pine" in
 					Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
-						Sine.save file image; In_channel.with_open_bin file In_channel.input_all) in
+						Pine.save file image; In_channel.with_open_bin file In_channel.input_all) in
 				let vector = vectors ^ "\ndef main : vec<int>(Succ(Zero)) = map<int,int>{Succ(Zero)} (fun (x:int) => x + 1) (Cons<int> 41 Nil<int>)" in
 				let list = {|
 type list<'a> =
@@ -1338,7 +1558,7 @@ def main : list<int> = map<int,int> (fun (x:int) => x + 1) (Cons<int> 41 Nil<int
 	assert (Array.length (link ~stage:Fold.Local [small] calls) = 2);
 	let inlined = link ~stage:Fold.Inline [small] calls in
 	assert (Array.length inlined = 1);
-	assert (inlined.(0).slots = [|Sine.Era; Sine.Num 42|]);
+	assert (inlined.(0).slots = [|Pine.Era; Pine.Num 42|]);
 				let lists = build "lists" [] ~signature:{|
 type list =
   | Nil : list

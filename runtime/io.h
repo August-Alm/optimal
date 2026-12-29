@@ -1,7 +1,7 @@
 #ifndef OPTIMAL_IO_H
 #define OPTIMAL_IO_H
 
-#include "../SINE/sine_ops.h"
+#include "../PINE/pine_ops.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
@@ -12,7 +12,7 @@ typedef struct { i64 id; int fd, mode; } io_handle;
 static io_handle handles[IO_SLOTS];
 
 static inline port io_result(int code, port value) {
-    return sine_pair(NUMP(-code), value);
+    return pine_pair(NUMP(-code), value);
 }
 
 static inline void reset_handles(void) {
@@ -150,7 +150,7 @@ static inline port error_info(port *args) {
     const char *message = code == IO_EOF ? "End of file" : strerror(code);
     buf *text = bnew(strlen(message));
     memcpy(text->d, message, text->len);
-    return sine_pair(NUMP(kind), (port)text | BUF);
+    return pine_pair(NUMP(kind), (port)text | BUF);
 }
 
 static inline port unhandled_error(port *args) {
@@ -161,8 +161,8 @@ static inline port unhandled_error(port *args) {
     exit(1);
 }
 
-#define SINE_FFI_RESET reset_handles
-#define SINE_FFI_ENTRIES [5] = handle_open, handle_close, handle_flush, handle_read, \
+#define PINE_FFI_RESET reset_handles
+#define PINE_FFI_ENTRIES [5] = handle_open, handle_close, handle_flush, handle_read, \
     handle_write, handle_collect, error_info, unhandled_error,
 
 #endif

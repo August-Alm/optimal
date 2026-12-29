@@ -1,7 +1,7 @@
 (rule
- (target sine-runner)
- (deps ../SINE/main.c ../SINE/sine.c ../SINE/sine.h ../SINE/sine_ops.h ../SINE/scheduler.h ../SINE/parallel.h ../runtime/operators.h ../runtime/operators.def ../runtime/io.h)
- (action (run cc -std=gnu11 -pthread -I../runtime "-DSINE_EXTENSIONS=\"operators.h\"" -o %{target} ../SINE/main.c ../SINE/sine.c -lm)))
+ (target pine-runner)
+ (deps ../PINE/main.c ../PINE/pine.c ../PINE/pine.h ../PINE/pine_ops.h ../PINE/scheduler.h ../PINE/parallel.h ../PINE/shared.h ../runtime/operators.h ../runtime/operators.def ../runtime/io.h)
+ (action (run cc -std=gnu11 -pthread -I../runtime "-DPINE_EXTENSIONS=\"operators.h\"" -o %{target} ../PINE/main.c ../PINE/pine.c -lm)))
 
 (test
  (name test_optimal)
@@ -11,20 +11,20 @@
 	../stdlib/int.opt ../stdlib/int.opti ../stdlib/bool.opt ../stdlib/bool.opti
 		 ../stdlib/string.opt ../stdlib/string.opti ../stdlib/io.opt ../stdlib/io.opti
 		../stdlib/result.opt ../stdlib/result.opti ../stdlib/binary_tree.opt
-				 demand.opt native.opt sine-runner)
+				 demand.opt native.opt pine-runner)
  (libraries optimal unix))
 
 (rule
  (alias runtest)
- (deps native.opt sine-runner)
+ (deps native.opt pine-runner)
  (action
   (progn
-	(run %{exe:../bin/main.exe} native.opt graph.sine)
+	(run %{exe:../bin/main.exe} native.opt graph.pine)
 	(with-stderr-to native.report
 	 (run %{exe:../bin/main.exe} --native --report native.opt "native test"))
 	(run perl -e "local $/; my $report = <>; die if $report =~ /unreachable/; my ($native, $graph) = split /Graph:/, $report; die unless $native =~ /fib\\s+int -> int/ && $native =~ /repeat\\[twice\\]\\s+int -> int -> int/ && $graph =~ /main\\s+entry point/" native.report)
 	(with-stdout-to graph.result
-	(run perl -e "alarm 5; exec {$ARGV[0]} @ARGV or die $!" ./sine-runner graph.sine))
+	(run perl -e "alarm 5; exec {$ARGV[0]} @ARGV or die $!" ./pine-runner graph.pine))
 	(with-stdout-to native.result
 	(run perl -e "alarm 5; exec {$ARGV[0]} @ARGV or die $!" "./native test"))
 	(diff graph.result native.result)
@@ -32,15 +32,15 @@
 
 (rule
  (alias runtest)
- (deps native_int.opt sine-runner (glob_files ../stdlib/compiled/*.olib))
+ (deps native_int.opt pine-runner (glob_files ../stdlib/compiled/*.olib))
  (action
   (progn
-	(run %{exe:../bin/main.exe} --fold off -l ../stdlib/compiled/stdlib.olib native_int.opt int.sine)
+	(run %{exe:../bin/main.exe} --fold off -l ../stdlib/compiled/stdlib.olib native_int.opt int.pine)
 	(with-stderr-to int.report
 	 (run %{exe:../bin/main.exe} --native --report --fold off -l ../stdlib/compiled/stdlib.olib native_int.opt int.exe))
 	(run perl -e "local $/; my ($native) = split /Graph:/, <>; die unless $native =~ /1 region kernel/; for (qw(gcd lcm max min Int.gcd Int.lcm Int.max Int.min)) { die $_ unless $native =~ /^ +\\Q$_\\E\\s+int -> int -> int$/m }" int.report)
 	(with-stdout-to int.graph.result
-	 (run perl -e "alarm 5; exec @ARGV" ./sine-runner int.sine))
+	 (run perl -e "alarm 5; exec @ARGV" ./pine-runner int.pine))
 	(with-stdout-to int.native.result
 	 (run perl -e "alarm 5; exec @ARGV" ./int.exe))
 	(diff int.graph.result int.native.result)
@@ -48,17 +48,17 @@
 
 (rule
  (alias runtest)
- (deps native_float.opt sine-runner ../stdlib/option.opt ../stdlib/option.opti ../stdlib/float.opt ../stdlib/float.opti)
+ (deps native_float.opt pine-runner ../stdlib/option.opt ../stdlib/option.opti ../stdlib/float.opt ../stdlib/float.opti)
  (action
   (progn
 	(run %{exe:../bin/main.exe} ../stdlib/option.opt option.olib)
 	(run %{exe:../bin/main.exe} -l option.olib ../stdlib/float.opt float.olib)
-	(run %{exe:../bin/main.exe} --fold off -l float.olib native_float.opt float.sine)
+	(run %{exe:../bin/main.exe} --fold off -l float.olib native_float.opt float.pine)
 	(with-stderr-to float.report
 	 (run %{exe:../bin/main.exe} --native --report --fold off -l float.olib native_float.opt float.exe))
 	(run perl -e "local $/; my ($native, $graph) = split /Graph:/, scalar <>; for (qw(hypotenuse accumulate sum precise unordered convert)) { die $_ unless $native =~ /^ +$_ +/m } die unless $graph =~ /choose +not all arguments/" float.report)
 	(with-stdout-to float.graph.result
-	 (run perl -e "alarm 5; exec @ARGV" ./sine-runner float.sine))
+	 (run perl -e "alarm 5; exec @ARGV" ./pine-runner float.pine))
 	(with-stdout-to float.native.result
 	 (run perl -e "alarm 5; exec @ARGV" ./float.exe))
 	(diff float.graph.result float.native.result)

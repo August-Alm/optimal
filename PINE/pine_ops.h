@@ -1,16 +1,20 @@
-#ifndef SINE_OPS_H
-#define SINE_OPS_H
+#ifndef PINE_OPS_H
+#define PINE_OPS_H
 
-#include "sine.h"
+#include "pine.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 
 typedef uint64_t u64;
 typedef int64_t i64;
 
-#define TAG(p)   ((p) & 15)
+#define RAW(p)   ((p) & 15)
+static inline u64 TAG(port value) {
+    u64 tag = RAW(value);
+    return tag <= OPR ? tag : tag == SUP ? DUP : CON;
+}
 #define INT(p)   ((i64)(p) >> 4)
-#define NUMP(v)  SINE_NUM(v)
+#define NUMP(v)  PINE_NUM(v)
 #define BUFP(p)  ((buf *)((p) & ~15ull))
 
 static inline buf *bnew(u64 size) {

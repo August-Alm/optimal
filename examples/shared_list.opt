@@ -1,0 +1,18 @@
+type chain =
+  | End: chain
+  | Next: int -> chain -> chain
+
+def make (n: int): chain =
+  if n <= 0 then End else Next n (make (n - 1))
+
+def spin (n: int) (value: int): int =
+  if n <= 0 then value else spin (n - 1) ((value * 3 + 1) % 100003)
+
+def checksum (seed: int) (xs: chain): int =
+  match xs with
+  | End => 0
+  | Next x rest => spin 3000 (seed + x) + checksum seed rest
+
+def main: int =
+  let xs = make 64
+  checksum 1 xs - checksum 2 xs

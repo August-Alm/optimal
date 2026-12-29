@@ -1,5 +1,5 @@
 type t = {
-  graph : Sine.definition;
+  graph : Pine.definition;
   references : int array;
   fan_base : int;
   arity : int;

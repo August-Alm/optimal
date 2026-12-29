@@ -1,7 +1,7 @@
 (rule
  (target embedded.ml)
- (deps (:sources ../SINE/sine.c ../SINE/sine.h ../SINE/sine_ops.h
-				 ../SINE/scheduler.h ../SINE/parallel.h
+ (deps (:sources ../PINE/pine.c ../PINE/pine.h ../PINE/pine_ops.h
+								 ../PINE/scheduler.h ../PINE/parallel.h ../PINE/shared.h
 				 ../runtime/operators.h ../runtime/operators.def ../runtime/io.h))
  (action (with-stdout-to %{target} (run ocaml %{dep:embed.ml} %{sources}))))
 

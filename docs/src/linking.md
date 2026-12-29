@@ -42,7 +42,7 @@ change can affect an artifact's fingerprint.
 
 The checksum detects accidental changes, not the origin of an artifact.
 Use only trusted libraries and images. Rebuild libraries and their
-dependents when the format changes, and use a matching SINE runtime.
+dependents when the format changes, and use a matching PINE runtime.
 Ordinary function bodies cross the boundary as graph templates, not
 source terms. Verified equations for total functions are retained for
 index checking. Each imported use gets fresh rank variables and layout
@@ -65,6 +65,6 @@ template-local numbers don't accidentally coincide. Definition zero is the
 entry point. The resulting image contains buffers, node slots, roots and
 active pairs, with no runtime lookup of `.olib` files.
 
-Relocation distinguishes sites in the static image. SINE still needs fresh
+Relocation distinguishes sites in the static image. PINE still needs fresh
 fan identities when expanding the same definition repeatedly. Confusing
 those two moments would let independent recursive invocations interfere.

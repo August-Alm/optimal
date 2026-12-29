@@ -37,13 +37,13 @@ let scalar_operator (op : Operators.t) = match op.left, op.right, op.result with
   | Int, Ignored, Float -> true
   | _ -> false
 
-let integer_op : Sine.operator -> Primitive.op option = function
+let integer_op : Pine.operator -> Primitive.op option = function
   | Add -> Some Add | Sub -> Some Sub | Mul -> Some Mul | Div -> Some Div
   | Rem -> Some Rem | Eq -> Some Eq | Lt -> Some Lt
   | _ -> None
 
-let read_graph ~resolve ~arity (graph : Sine.definition) =
-  let open Sine in
+let read_graph ~resolve ~arity (graph : Pine.definition) =
+  let open Pine in
   let slots = graph.slots in
   let nodes = Array.length slots / 2 in
   let principal = Array.make nodes (Era, Era) in
@@ -121,7 +121,7 @@ let read_graph ~resolve ~arity (graph : Sine.definition) =
 let first_code = List.fold_left (fun next (op : Operators.t) -> max next (op.code + 1)) 64 Operators.all
 
 let wrapper name arity =
-  let open Sine in
+  let open Pine in
   let net = Net.create ~fresh_label:(fun () -> assert false) in
   let root, input, output = Net.con net in
   Net.wire net input Era;
@@ -221,7 +221,7 @@ let extract ?report table imports origins (instances : Instance.t array) =
     Option.iter (fun emit -> List.iter (describe emit outcome) keys) report)
 
 let regions table image =
-  let open Sine in
+  let open Pine in
   let kernels = Hashtbl.create 8 in
   let intern body = match Hashtbl.find_opt kernels body with
     | Some symbol -> Some symbol

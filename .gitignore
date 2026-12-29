@@ -28,7 +28,7 @@ _opam/
 # Generated files
 *.ml-gen
 *.mli-gen
-*.sine
+*.pine
 *.olib
 
 # Merlin
@@ -43,8 +43,8 @@ _opam/
 *~
 
 # C build output
-/SINE/sine
-/SINE/test
+/PINE/pine
+/PINE/test
 *.o
 *.a
 *.dSYM/

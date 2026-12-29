@@ -8,7 +8,7 @@ remaining arguments have this shape:
 optimal [--native [--report] | --library NAME] [--fold MODE] [-l FILE]... SOURCE [OUTPUT]
 ```
 
-The default output is a `.sine` image. An `.olib` output selects library
+The default output is a `.pine` image. An `.olib` output selects library
 compilation; `--library NAME` sets an explicit module name. `--native`
 produces a standalone executable, by default `SOURCE.exe` in place of
 `SOURCE.opt`. `-l` supplies an artifact, while the source `import` selects

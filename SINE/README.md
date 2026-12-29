@@ -184,7 +184,8 @@ operators can run inside a worker and must be thread-safe.
 Each handoff relocates the component into a queue entry **once** and frees
 the source nodes. A worker steals the entry, restores its wires and fan
 identities in its own arena, and returns a number or buffer at the join.
-Shared producers that still connect the two operands prevent the handoff.
+An ordinary handoff cannot cross a shared producer. The default scheduler
+also supports the single scalar fan boundary described below.
 Failed searches back off separately for each strict builtin. After 32 attempts
 without a handoff, the reducer probes that builtin at most once per 256 reference
 expansions. A cheap streaming sample also pauses probing for 256 expansions.
@@ -193,11 +194,41 @@ handoff or expensive sample restores the normal search rate.
 This requires well-formed nets whose demanded strict operands produce scalar
 values. The scheduler does not distribute arbitrary active pairs.
 
-Each worker owns its slots, free list, demand stack and collector. `sine_cap`
-is per worker. There are no cross-heap wires or global collection pauses.
+When writing an image, OptML also infers whether a unary argument or both
+arguments of a binary definition are demanded as scalars. It follows strict arithmetic and
+comparisons, intersects the demands of switch arms, and propagates proven
+demands through direct calls to a fixed point. The definition wrapper's
+erased input carries `ERA | 16` for binary or `ERA | 32` for unary demand;
+older images need no hint.
+On a saturated call with two independent, pure, reference-bearing arguments,
+the scheduler can send the second argument to a worker before expanding the
+callee. The wrapper temporarily demands the first argument, then resumes
+the ordinary application with both results. Partial calls stay lazy.
+
+Each task owns its slots, free list, demand stack and collector. `sine_cap`
+is per arena. There are no cross-heap wires or global collection pauses.
+If a worker reaches an unfinished join or a full stream window, it saves
+the demand and returns to the pool. Completion queues the continuation,
+which can resume on a different thread. The caller still waits at its own
+joins. `SINE_PROFILE=1` reports worker `suspensions` separately from handoffs.
 Definitions and literals are immutable. Dynamic buffers use atomic reference
 counts; to avoid contention, a handoff can copy up to 1 MiB of shared buffer
 payload. Larger buffers stay shared. The IO stack stays with the caller.
+
+**Shared scalar demand.** If ordinary isolation fails, a bounded search
+follows the local operand through strict builtins and proven unary calls.
+When this path reaches a fan, the other operand may move if it is pure,
+contains a reference and has no remaining connection besides the join and
+the opposite fan output. The owner replaces the fan with a publication
+operator. The remote graph gets a task-local future handle (runtime tag 7),
+not an address into the owner's heap. A handle cannot be transferred again.
+
+The owner already needs the scalar, so no extra producer is started. If the
+consumer arrives first, it suspends until publication. The task descriptor
+holds the result until the join, including a buffer reference even if the
+consumer discards its input. The profile counts these handoffs as `futures`,
+a subset of `tasks`. A future need not cause a suspension. Unproven demand,
+multiple crossing wires and shared constructor graphs still fall back.
 
 Balanced splits divide the remaining worker budget between the branches.
 Joining an ordinary task returns its budget to the caller and its descriptor
@@ -219,6 +250,15 @@ oldest stream result before reusing its slot. Once the stream drains, the
 caller regains its pre-stream budget. The cumulative `tasks` count can thus
 greatly exceed the number of workers.
 The fold itself still retains its pending operators until it reaches the end.
+
+`SINE_QUADRATIC=1` selects an experimental alternative inspired by
+[motor-retium](https://github.com/etiamz/motor-retium#parallel-reduction).
+It replaces streaming and strict-call forks with deferred builtin operands.
+Evaluating a deferred operand inline adds the remaining queue length to a
+counter. On insertion with `n` candidates, if the counter reaches `n*n`,
+the oldest candidate is tried and the counter resets. The normal ownership
+and purity checks still apply. A long fold can descend without accumulating
+enough bypasses, so this policy is not the default.
 
 Try [map_parallel.opt](../examples/map_parallel.opt) from the project root:
 

@@ -108,15 +108,18 @@ between an arithmetic operator and a switch therefore matters to the scheduler.
 
 For a demanded strict operator, both operands are needed. While following
 one, the caller may offer the other to an idle worker. The candidate must
-contain a reference, fit within the 128-node search bound and have only one
-connection back to the caller. References that can reach token operations
+contain a reference and fit within the 128-node search bound. Normally its
+only connection to the caller is the result. References that can reach token operations
 are excluded transitively. A conditional does not license evaluation of
 both alternatives.
 
 ```mermaid
 flowchart TD
     Demand[Demanded strict operator] --> Check{Independent component?}
-    Check -->|No| Local[Continue locally]
+    Check -->|No| Fan{One eligible shared scalar fan?}
+    Fan -->|No| Local[Continue locally]
+    Fan -->|Yes| Future[Replace remote input with a future]
+    Future --> Queue
     Check -->|Yes| Queue[Relocate into queue]
     Queue --> Worker[Worker reduces in own arena]
     Queue --> Caller[Caller follows first operand]
@@ -124,10 +127,39 @@ flowchart TD
     Caller --> Join
 ```
 
-The source nodes are freed on transfer. Each worker owns its heap, free
+The source nodes are freed on transfer. Each task owns its heap, free
 list, waiting stack and collector. There are no cross-heap wires. A worker
 can return a number or buffer without merging two heaps. Shared dynamic
 buffers use atomic reference counts.
+
+The compiler can sometimes expose parallelism before a function body is
+entered. Consider `if a < 0 then b + 2 else b - 1`. The test demands `a`,
+and **both** branches demand `b`. The compiler records this fact on the
+linked definition, so a saturated call can evaluate independent arguments
+concurrently. Replacing the last branch by `0` invalidates the inference:
+evaluating `b` might now turn a terminating call into a divergent one.
+The analysis propagates unary and binary demand summaries through direct calls.
+It does not assume a constructor needs its fields or a lambda its captures.
+
+When a worker needs a result that is not ready, it suspends its task. The
+heap and demand path stay with that task, leaving the thread free to take
+another job. Completion makes the waiting task runnable again, possibly
+on a different thread. The caller, which handles effects, still waits for
+its own results. The profile's `suspensions` count depends on timing.
+
+Consider `f x - g x`, where `x` is a shared computation. Suppose `f` needs
+`x` as a number, but `g` can do some work before it needs `x`. Must the
+two calls run in sequence? The fan connecting them provides a place to
+synchronize. The caller keeps the producer of `x` and the worker running
+`g` gets a **future**, a promise of a scalar result. When the caller reaches
+the fan, it computes `x` once and publishes the value. The worker waits
+only if it asks for `x` before publication. It can even discard the input.
+
+Unlike a general shared heap, this arrangement requires the caller to
+prove that it needs the value. SINE follows strict builtins and calls with
+a unary demand hint to find that proof. If both functions might ignore
+`x`, forcing it could introduce divergence. The scheduler declines that
+split. `SINE_PROFILE=1` reports successful fan handoffs as `futures`.
 
 A balanced tree exposes two branches, but a common producer wired into both
 can prevent a handoff. Conversely, a strict right fold may stream independent

@@ -13,13 +13,13 @@ sub build {
 }
 
 build('dune', 'build', 'bin/main.exe');
-build('make', '-C', 'SINE', 'sine');
+build('make', '-C', 'PINE', 'pine');
 for my $lib (qw(string result)) {
     build($compiler, "stdlib/$lib.opt", "$work/$lib.olib");
 }
 build($compiler, '-l', "$work/result.olib", 'stdlib/io.opt', "$work/io.olib");
 my @source = ('-l', "$work/string.olib", '-l', "$work/io.olib", 'examples/percent.opt');
-build($compiler, @source, "$work/percent.sine");
+build($compiler, @source, "$work/percent.pine");
 build($compiler, '--native', @source, "$work/native");
 build('ocamlopt', '-O3', '-c', 'examples/percent.ml', '-o', "$work/percent.cmx");
 build('ocamlopt', '-O3', "$work/percent.cmx", '-o', "$work/percent");
@@ -37,7 +37,7 @@ sub measure {
 }
 
 chdir $work or die $!;
-my @commands = (["$root/SINE/sine", 'percent.sine'], ['./native'], ['./percent']);
+my @commands = (["$root/PINE/pine", 'percent.pine'], ['./native'], ['./percent']);
 my $block = pack('C*', 0 .. 255);
 my $encoded = $block;
 $encoded =~ s/([^A-Za-z0-9._~-])/sprintf('%%%02X', ord($1))/ge;

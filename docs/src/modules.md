@@ -38,8 +38,8 @@ def main: int = Math.twice 21
 
 ```sh
 opam exec -- dune exec optimal -- math.opt math.olib
-opam exec -- dune exec optimal -- -l math.olib client.opt client.sine
-./SINE/sine client.sine
+opam exec -- dune exec optimal -- -l math.olib client.opt client.pine
+./PINE/pine client.pine
 ```
 
 ## Finding and exporting names

@@ -40,6 +40,11 @@ static inline __attribute__((always_inline)) pair demand(u64 root, int parallel)
     while (TAG(other) == VAR) {
         if (parallel && local.budget > 1 && TAG(agent) == OPR) {
             offer(agent);
+            if (local.blocked) {
+                if (local.depth == sine_cap / 2) die("demand: path overflow");
+                local.waiting[local.depth++] = agent;
+                return (pair){0, 0};
+            }
             agent = local.links[agent >> 17].a;
             other = local.links[agent >> 17].b;
             if (TAG(other) != VAR) break;

@@ -11,7 +11,8 @@ let build ~specialize ~resolve main =
   let selected = Hashtbl.create 16 in
   let choose key actual =
     let args = List.filter_map (fun param -> match actual param.Specialize.position with
-      | Some arg when (fetch arg).Template.parameters <> [] -> Some (param, arg)
+        | Some (arg, adapter) when (fetch arg).Template.parameters <> [] ->
+          Some ({ param with Specialize.adapter }, arg)
       | _ -> None) (parameters key) in
     if args = [] || Hashtbl.mem selected (key, args) then args
     else if Hashtbl.length selected >= 64 then []
@@ -32,7 +33,7 @@ let build ~specialize ~resolve main =
     let fan_base = !next_fan in
     if fans < 0 || fans > 4096 - fan_base then begin
       if specialize then raise Fan_budget;
-      raise (Types.Error "SINE image exceeds 4096 duplication sites")
+      raise (Types.Error "PINE image exceeds 4096 duplication sites")
     end;
     next_fan := fan_base + fans;
     (owner, args), Instance.{ graph; references = Array.map intern dependencies; fan_base;

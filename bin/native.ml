@@ -83,8 +83,8 @@ let emit_wrapper channel (code, fn) =
   emit "return NUMP(group%d(%d, args));\n}\n" fn.group code
 
 let operators = {|#include "runtime/operators.h"
-#undef SINE_OPERATOR_LIST
-#define SINE_OPERATOR_LIST "loops.def"
+#undef PINE_OPERATOR_LIST
+#define PINE_OPERATOR_LIST "loops.def"
 static inline port scalar_pack(port left, port right) {
   i64 first = INT(left), last = INT(right);
   u64 size = TAG(left) == BUF ? BUFP(left)->len : sizeof first;
@@ -123,18 +123,18 @@ static inline i64 scalar_FTOI(i64 left, i64 ignored) { (void)ignored; return INT
 
 let driver = {|};
 int main(int argc, char **argv) {
-    sine_load(image);
+    pine_load(image);
     struct timespec start, finish;
     clock_gettime(CLOCK_MONOTONIC, &start);
-    port result = sine_run();
+    port result = pine_run();
     clock_gettime(CLOCK_MONOTONIC, &finish);
     if (result != TOK) {
-        sine_show(stdout, result);
+        pine_show(stdout, result);
         putchar('\n');
     }
     if (argc > 1 && !strcmp(argv[1], "-s")) {
         double elapsed = finish.tv_sec - start.tv_sec + (finish.tv_nsec - start.tv_nsec) / 1e9;
-        fprintf(stderr, "%llu interactions, %.6f s\n", (unsigned long long)sine_itrs, elapsed);
+        fprintf(stderr, "%llu interactions, %.6f s\n", (unsigned long long)pine_itrs, elapsed);
     }
     return 0;
 }
@@ -156,10 +156,10 @@ let build source output loops image =
       Sys.rmdir file
     end else Sys.remove file in
   Fun.protect ~finally:(fun () -> remove dir) (fun () ->
-    List.iter (fun folder -> Sys.mkdir (path folder) 0o700) ["SINE"; "runtime"];
+    List.iter (fun folder -> Sys.mkdir (path folder) 0o700) ["PINE"; "runtime"];
     List.iter (fun (file, contents) -> write file (fun channel -> output_string channel contents))
       Embedded.sources;
-    write "program.sine" (fun channel -> Sine.write ~opcode:(Scalar.opcode loops) channel image);
+    write "program.pine" (fun channel -> Pine.write ~opcode:(Scalar.opcode loops) channel image);
     let entries = Hashtbl.to_seq_values loops |> List.of_seq |> List.sort compare in
     write "loops.h" (fun channel ->
       output_string channel operators;
@@ -180,8 +180,8 @@ let build source output loops image =
           code code (if loop.arity > 2 then "String" else "Int")
           (if loop.arity > 1 then "Int" else "Ignored") code) entries);
     write "program.c" (fun channel ->
-      output_string channel "#include <time.h>\n#define SINE_EXTENSIONS \"loops.h\"\n#include \"SINE/sine.c\"\nstatic const port image[] = {\n";
-      In_channel.with_open_bin (path "program.sine") (fun input ->
+      output_string channel "#include <time.h>\n#define PINE_EXTENSIONS \"loops.h\"\n#include \"PINE/pine.c\"\nstatic const port image[] = {\n";
+      In_channel.with_open_bin (path "program.pine") (fun input ->
         let bytes = Bytes.create 8 in
         for _ = 1 to in_channel_length input / 8 do
           really_input input bytes 0 8;

@@ -143,8 +143,8 @@ def main: int = Vector.head pair + Vector.head (Vector.tail pair)
 
 ```sh
 opam exec -- dune build @stdlib
-opam exec -- dune exec optimal -- -l _build/default/stdlib/compiled/stdlib.olib pair.opt _build/pair.sine
-./SINE/sine _build/pair.sine
+opam exec -- dune exec optimal -- -l _build/default/stdlib/compiled/stdlib.olib pair.opt _build/pair.pine
+./PINE/pine _build/pair.pine
 ```
 
 The checker reduces `Nat.add (Succ Zero) (Succ Zero)` to `Succ (Succ Zero)`.

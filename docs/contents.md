@@ -25,4 +25,5 @@
 - [Optimizing interaction nets](optimization.md)
 - [Native scalar compilation](native.md)
 - [The C interface](ffi.md)
-- [SINE: reduction and parallelism](sine.md)
+- [Polarized interaction combinators](polarity.md)
+- [PINE: reduction and parallelism](pine.md)

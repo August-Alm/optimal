@@ -37,13 +37,13 @@ First disable static folding so that work done by the compiler does not
 obscure what happens at runtime:
 
 ```sh
-opam exec -- dune exec optimal -- --fold off examples/sharing.opt _build/unfolded.sine
-SINE_PROFILE=1 ./SINE/sine _build/unfolded.sine -s
+opam exec -- dune exec optimal -- --fold off examples/sharing.opt _build/unfolded.pine
+PINE_PROFILE=1 ./PINE/pine _build/unfolded.pine -s
 ```
 
 The answer is `510050`. `-s` reports interactions, elapsed time and
 throughput. Interactions include graph bookkeeping, so they are not a
-count of source-level calls. `SINE_PROFILE=1` also reports how often SINE
+count of source-level calls. `PINE_PROFILE=1` also reports how often PINE
 expands each numbered definition. In this build the counts are:
 
 | Definition | Expansions | Why |
@@ -58,8 +58,8 @@ shrinks, but the final sweep and its shared sum require the same work.
 Then restore the original program and compare with default folding:
 
 ```sh
-opam exec -- dune exec optimal -- examples/sharing.opt _build/sharing.sine
-SINE_PROFILE=1 ./SINE/sine _build/sharing.sine -s
+opam exec -- dune exec optimal -- examples/sharing.opt _build/sharing.pine
+PINE_PROFILE=1 ./PINE/pine _build/sharing.pine -s
 ```
 
 Folding can move work to compile time or change the graph that gets copied.
@@ -68,7 +68,7 @@ Keep the folding mode fixed when comparing execution strategies.
 ## Native integer loops
 
 By default the compiler emits a graph image. With `--native` it compiles
-eligible scalar functions to C and links them with the graph and SINE into
+eligible scalar functions to C and links them with the graph and PINE into
 a standalone executable. Ask the compiler which functions it selected:
 
 ```sh
@@ -77,7 +77,7 @@ _build/sharing-native -s
 ```
 
 Here only `triangular` becomes native. `sweep` takes a function argument,
-and `again` builds a call to `sweep` that may never be needed. SINE still
+and `again` builds a call to `sweep` that may never be needed. PINE still
 decides when the shared sum is demanded. Once demanded, the native code
 computes it without returning to the graph for each addition. Since the
 addition follows the recursive call, `triangular` uses an explicit stack
@@ -95,14 +95,14 @@ def transform (value: int): int = iterate 500 value
 ```
 
 ```sh
-opam exec -- dune exec optimal -- examples/map_parallel.opt _build/map.sine
+opam exec -- dune exec optimal -- examples/map_parallel.opt _build/map.pine
 opam exec -- dune exec optimal -- --native --report examples/map_parallel.opt _build/map-native
-./SINE/sine _build/map.sine -s
+./PINE/pine _build/map.pine -s
 _build/map-native -s
 ```
 
 `iterate` and `transform` run as native code while polymorphic `map`
-stays in the graph. When a mapped value is demanded, SINE enters `transform`,
+stays in the graph. When a mapped value is demanded, PINE enters `transform`,
 which calls `iterate` directly. Each tail call updates `count` and `value`
 and jumps back to the loop test. All 500 iterations run before the result
 returns to the graph. `--report` explains
@@ -110,7 +110,7 @@ whole-function choices before folding. The build summary counts distinct
 [region kernels](native.md#extracting-a-region-without-losing-sharing) extracted
 after folding. Neither count measures runtime calls.
 Compare the answer and elapsed time, not just interaction counts: an entire
-native loop can run without incrementing SINE's counter for its iterations.
+native loop can run without incrementing PINE's counter for its iterations.
 
 ## Make the hot path visible
 
@@ -125,8 +125,8 @@ which imported functions and specialized instances were selected.
 ## Measure the graph separately
 
 ```sh
-SINE_PROFILE=1 ./SINE/sine _build/map.sine -s
-SINE_WORKERS=8 SINE_PROFILE=1 ./SINE/sine _build/map.sine -s
+PINE_PROFILE=1 ./PINE/pine _build/map.pine -s
+PINE_WORKERS=8 PINE_PROFILE=1 ./PINE/pine _build/map.pine -s
 ```
 
 Look for actual handoffs. Two expensive operands may still share a producer
@@ -141,15 +141,15 @@ specialization even with folding disabled.
 
 ## Reproducing the benchmarks
 
-The default is one worker. Set `SINE_WORKERS` at execution time without
-recompiling. `SINE_PROFILE=1` includes fan commutations by compilation site.
+The default is one worker. Set `PINE_WORKERS` at execution time without
+recompiling. `PINE_PROFILE=1` includes fan commutations by compilation site.
 The repository includes three comparisons to run from its root:
 
 - `opam exec -- perl examples/bench_iterate.pl` compares the graph, a
   handwritten C operator, automatic native extraction and OCaml.
 - `opam exec -- perl examples/bench_percent.pl` compares graph, native and
   OCaml execution on binary input. Byte classification can run in native
-  code even though string operations still use SINE operators.
+  code even though string operations still use PINE operators.
 - `opam exec -- perl examples/bench_fold_map.pl` compares `foldr` with
   `fold_map` using one and eight workers. Timings include construction;
   the script checks answers and profiles worker tasks separately.

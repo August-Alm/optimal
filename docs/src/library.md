@@ -2,7 +2,7 @@
 
 ```sh
 opam exec -- dune build @stdlib
-opam exec -- dune exec optimal -- -l _build/default/stdlib/compiled/stdlib.olib client.opt client.sine
+opam exec -- dune exec optimal -- -l _build/default/stdlib/compiled/stdlib.olib client.opt client.pine
 ```
 
 Use `import Stdlib` for qualified access (`Stdlib.List.map`) or add
@@ -98,7 +98,7 @@ def main: int =
 `fold_map` reduces the two subtrees independently in comparison order.
 The combining operation must be associative with a two-sided identity,
 but need not commute. Independence of the reductions does not guarantee
-that SINE can transfer either subtree to another worker.
+that PINE can transfer either subtree to another worker.
 
 Updates preserve the old collection. Inserting an equal key replaces its
 representative; in `from_list` the last equal key wins. Set union and

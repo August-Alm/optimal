@@ -21,6 +21,13 @@ Specializations with the same callee, positions and targets
 can be reused across erased type arguments. The linker caps variants at
 64 per image and can retry without specialization if static labels run out.
 
+The linker also follows a callback through a wrapper with one reference, either
+directly or through `fun key _ => mapper key`. When `mapper` resolves to a
+named function, the linker rebuilds that small adapter at the recursive
+function's direct uses. This avoids pushing a fan through the mapper's body
+on every iteration. An adapter capturing an arbitrary computation keeps its
+original sharing. This changes the image, not the engine's reduction rules.
+
 ## Partially evaluate the linked graph
 
 `--fold` selects a cumulative stopping point. Library builds retain templates

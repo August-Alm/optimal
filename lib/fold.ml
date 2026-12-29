@@ -1,4 +1,4 @@
-open Sine
+open Pine
 
 type stage = Off | Local | Inline | Fans | Unfold | Full
 

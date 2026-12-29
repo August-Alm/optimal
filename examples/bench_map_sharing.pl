@@ -5,15 +5,15 @@ use File::Temp qw(tempdir);
 my $work = tempdir(CLEANUP => 1);
 my $compiler = '_build/default/bin/main.exe';
 my $bench = 'bench_map_sharing';
-$ENV{SINE_WORKERS} = 8;
-delete $ENV{SINE_PROFILE};
+$ENV{PINE_WORKERS} = 8;
+delete $ENV{PINE_PROFILE};
 
 sub build {
     system(@_) == 0 or die "Failed: @_\n";
 }
 
 build('dune', 'build', 'bin/main.exe');
-build('make', '-C', 'SINE', 'sine');
+build('make', '-C', 'PINE', 'pine');
 build('ocamlopt', '-O3', '-I', '+unix', '-c', "examples/$bench.ml", '-o', "$work/$bench.cmx");
 build('ocamlopt', '-O3', '-I', '+unix', 'unix.cmxa', "$work/$bench.cmx", '-o', "$work/$bench");
 
@@ -34,7 +34,7 @@ sub measure {
     my $stats = <$log>;
     die "Failed: @command (status $exit) $stats\n" if $exit;
     die "Incorrect output: @command\n" unless <$out> eq "$want\n";
-    if ($ENV{SINE_PROFILE}) {
+    if ($ENV{PINE_PROFILE}) {
         my ($tasks) = $stats =~ /tasks=(\d+)/;
         my ($steps) = $stats =~ /(\d+) interactions/;
         print "  $tasks tasks, $steps interactions\n";
@@ -52,8 +52,8 @@ for my $case (['map', 'mk_days', 500_000], ['sharing', 'again', 100_000]) {
     open my $scaled, '>', "$work/$name.opt" or die $!;
     print {$scaled} $source;
     close $scaled or die $!;
-    build($compiler, "$work/$name.opt", "$work/$name.sine");
-    my @commands = (['./SINE/sine', "$work/$name.sine", '-s'], ["$work/$bench", $name, $count]);
+    build($compiler, "$work/$name.opt", "$work/$name.pine");
+    my @commands = (['./PINE/pine', "$work/$name.pine", '-s'], ["$work/$bench", $name, $count]);
     my @times = ([], []);
     for my $round (0 .. 7) {
         for my $index ($round % 2, 1 - $round % 2) {
@@ -64,6 +64,6 @@ for my $case (['map', 'mk_days', 500_000], ['sharing', 'again', 100_000]) {
     my ($optimal, $ocaml) = map { (sort { $a <=> $b } @$_)[3] } @times;
     printf "%s (%d), result %d: Optimal %.3f ms, OCaml %.3f ms, Optimal/OCaml %.3fx\n",
         $name, $count, $want, $optimal, $ocaml, $optimal / $ocaml;
-    local $ENV{SINE_PROFILE} = 1;
+    local $ENV{PINE_PROFILE} = 1;
     measure($want, @{$commands[0]});
 }

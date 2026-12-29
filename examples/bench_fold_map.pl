@@ -5,21 +5,21 @@ use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
 my $work = tempdir(CLEANUP => 1);
 system('dune', 'build', '@stdlib') == 0 or die "stdlib build failed\n";
-system('make', '-C', 'SINE', 'sine') == 0 or die "SINE build failed\n";
+system('make', '-C', 'PINE', 'pine') == 0 or die "PINE build failed\n";
 my $count = 127;
 
 sub measure {
     my ($image, $workers, $expected, $profile) = @_;
-    local $ENV{SINE_WORKERS} = $workers;
-    local $ENV{SINE_PROFILE};
-    if ($profile) { $ENV{SINE_PROFILE} = 1 } else { delete $ENV{SINE_PROFILE} }
+    local $ENV{PINE_WORKERS} = $workers;
+    local $ENV{PINE_PROFILE};
+    if ($profile) { $ENV{PINE_PROFILE} = 1 } else { delete $ENV{PINE_PROFILE} }
     my $start = clock_gettime(CLOCK_MONOTONIC);
     my $pid = open my $output, '-|' // die $!;
     die $! unless defined $pid;
     if (!$pid) {
         open STDERR, '>&', STDOUT or die $!;
         alarm 5;
-        exec './SINE/sine', $image or die $!;
+        exec './PINE/pine', $image or die $!;
     }
     local $/;
     my $text = <$output>;
@@ -61,7 +61,7 @@ def main: int =
   Items.$reduce (Items.from_list entries)
 PROGRAM
             close $source or die $!;
-            my $image = "$work/$fold.sine";
+            my $image = "$work/$fold.pine";
             system('_build/default/bin/main.exe', '-l', '_build/default/stdlib/compiled/stdlib.olib',
                 "$work/fold.opt", $image) == 0 or die "Failed to compile $kind.$fold\n";
             push @cases, { fold => $fold, image => $image, workers => $_, times => [] } for (1, 8);

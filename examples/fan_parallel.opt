@@ -1,0 +1,9 @@
+def spin (n: int) (v: int): int =
+  if n <= 0 then v else spin (n - 1) ((v * 3 + 1) % 100003)
+
+def first (x: int): int = if x < 0 then 0 else spin 120000 (x + 1)
+def second (x: int): int = if x < 0 then 0 else spin 120000 (x + 2)
+
+def main: int =
+  let shared = spin 20000 42
+  first shared - second shared

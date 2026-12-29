@@ -1,4 +1,4 @@
-open Sine
+open Pine
 
 type term = port -> unit
 

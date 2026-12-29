@@ -7,7 +7,7 @@ use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 my $root = getcwd();
 my $work = tempdir(TMPDIR => 1, CLEANUP => 1);
 my $compiler = "$root/_build/default/bin/main.exe";
-delete $ENV{SINE_PROFILE};
+delete $ENV{PINE_PROFILE};
 
 sub build { system(@_) == 0 or die "Failed: @_\n" }
 sub read_all {
@@ -86,10 +86,10 @@ $body =~ s/^/  /mg;
 $both =~ s/then encode \(String.get text start\)/then\n    let byte = String.get text start\n$body/ or die 'Missing leaf';
 variant('inline_both', $both);
 
-# Private operators reuse SINE's BYTE and CAT, including allocation and reference counts.
+# Private operators reuse PINE's BYTE and CAT, including allocation and reference counts.
 build('cp', '-R', 'bin', 'lib', 'runtime', 'dune-project', $work);
-mkdir "$work/SINE" or die $!;
-build('cp', 'SINE/sine.c', glob('SINE/*.h'), "$work/SINE");
+mkdir "$work/PINE" or die $!;
+build('cp', 'PINE/pine.c', glob('PINE/*.h'), "$work/PINE");
 write_all("$work/runtime/operators.def", read_all('runtime/operators.def') . "\n" . <<'DEF');
 CUSTOM(BENCH_HEX, 67, Int, Ignored, String, bench_hex)
 CUSTOM(BENCH_ENCODE, 68, Int, String, String, bench_encode)
@@ -145,7 +145,7 @@ sub measure {
     return ($ms, $steps);
 }
 for my $workers (1, 8) {
-    local $ENV{SINE_WORKERS} = $workers;
+    local $ENV{PINE_WORKERS} = $workers;
     my (%times, %steps);
     for my $round (0 .. 7) {
         for my $offset (0 .. $#cases) {

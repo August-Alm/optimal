@@ -76,7 +76,7 @@ definition ties a knot: the list being produced is also its own input.
 OptML shares uses of a binding. For example, in `let x = expensive 42`
 followed by `x + x`, both operands refer to the same computation. But the
 two recursive references to `fibs` in this example are references to a
-**definition**, not two wires to a single, cached list. OptML:s SINE runtime expands a
+**definition**, not two wires to a single, cached list. OptML:s PINE runtime expands a
 reference on demand, and separate expansions can repeat work.
 
 For instance, computing the element at index `10` needs indices `9` and
@@ -116,7 +116,7 @@ that argument just as they do in the `let` version.
 
 ### How much work does this save?
 
-These are SINE interaction counts from single-worker runs with default
+These are PINE interaction counts from single-worker runs with default
 compiler optimizations. Only the definition and the index vary.
 
 | Definition | Index 20 | Index 100 |
@@ -179,7 +179,7 @@ matters is that `b` is shared between the next head and the addition.
 Each step introduces one new cell and one pending sum, without traversing
 an earlier list. The work to look up index `n` is therefore linear in `n`.
 
-With the same settings as before, SINE measured these interaction counts:
+With the same settings as before, PINE measured these interaction counts:
 
 | Index | `unroll` interactions |
 | ---: | ---: |
@@ -197,6 +197,6 @@ additions, not their cost as Haskell's `Integer` values grow.
 
 To compare the definitions, start at index `10` or `20` and use the
 [same commands as before](first-program.md#compile-and-run) with a copy of
-`examples/fibonacci.opt`. Run `SINE_PROFILE=1 ./SINE/sine _build/first.sine -s`
+`examples/fibonacci.opt`. Run `PINE_PROFILE=1 ./PINE/pine _build/first.pine -s`
 to see both definition expansions and interaction counts. See
 [Performance](performance.md) for how to read the profile.

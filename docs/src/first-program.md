@@ -22,12 +22,12 @@ switch, opam, Make and a C compiler:
 
 ```sh
 opam install . --deps-only
-make -C SINE sine
+make -C PINE pine
 opam exec -- dune build @stdlib
 ```
 
 The first command installs the compiler's dependencies. The second builds
-SINE, the runtime that executes OptML programs. The third compiles the
+PINE, the runtime that executes OptML programs. The third compiles the
 standard library, including the `stdlib.olib` file we need below.
 
 ## Compile and run
@@ -35,7 +35,7 @@ standard library, including the `stdlib.olib` file we need below.
 ```sh
 opam exec -- dune exec optimal -- \
 	-l _build/default/stdlib/compiled/stdlib.olib \
-	examples/first.opt _build/first.sine
+	examples/first.opt _build/first.pine
 ```
 
 `dune exec optimal` builds and runs the OptML compiler. Everything after
@@ -43,11 +43,11 @@ the second `--` is passed to `optimal`. The `-l` option supplies the compiled
 library for `import Stdlib`. The two remaining arguments name the source
 file and the output graph image.
 
-Run the image with SINE:
+Run the image with PINE:
 
 ```sh
-./SINE/sine _build/first.sine
+./PINE/pine _build/first.pine
 ```
 
-SINE evaluates `main` and prints `42`. Try changing `32` to `7` in
+PINE evaluates `main` and prints `42`. Try changing `32` to `7` in
 `examples/first.opt`. Repeat just the compile and run commands to get `17`.

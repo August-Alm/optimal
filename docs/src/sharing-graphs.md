@@ -32,7 +32,7 @@ against the abstraction's principal port:
 
 Read the left diagram from the bottom. The caller wants the result of the
 application. Its argument is `42` and its function is the constructor above
-it. When the two constructors meet, SINE joins corresponding auxiliary
+it. When the two constructors meet, PINE joins corresponding auxiliary
 ports: argument to binder, body to caller. Follow the loop and the result
 is the wire on the right. This local rewrite implements beta reduction.
 The same two connections work however large the body is.
@@ -116,7 +116,7 @@ needed twice within a branch still gets the ordinary sharing treatment.
 
 ## Data and definitions
 
-An OptML data constructor is not simply a SINE `CON`. `Lower.construct`
+An OptML data constructor is not simply a PINE `CON`. `Lower.construct`
 builds a function accepting one handler per constructor, in declaration
 order. For a list, `Nil` selects the first handler; `Cons x xs` selects the
 second and applies it to `x` and `xs`. A `match` supplies those handlers
@@ -128,4 +128,4 @@ than embedding another copy of the callee's body. This keeps the graph of
 a recursive definition finite. [Graph templates and linking](linking.md)
 explains how those references are resolved. For the rewrite rules, including
 what happens when two fans meet, see
-[SINE: reduction and parallelism](sine.md).
+[PINE: reduction and parallelism](pine.md).

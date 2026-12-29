@@ -46,4 +46,4 @@ The two parts of this book follow those perspectives. **Programming in OptML**
 assumes familiarity with ADTs, polymorphism and higher-order functions. It
 starts with [running your first program](first-program.md). **Compiler
 architecture** follows [the compilation pipeline](architecture.md) from
-source declarations through linking and optimization to reduction in SINE.
+source declarations through linking and optimization to reduction in PINE.

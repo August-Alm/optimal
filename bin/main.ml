@@ -25,7 +25,7 @@ let arguments () =
 		| [source; output] -> source, output
 		| [source] ->
 				let base = if Filename.check_suffix source ".opt" then Filename.chop_suffix source ".opt" else source in
-				source, base ^ (if !native then ".exe" else if Option.is_some !name then ".olib" else ".sine")
+				source, base ^ (if !native then ".exe" else if Option.is_some !name then ".olib" else ".pine")
 		| _ -> prerr_endline usage; exit 2
 	in
 	let name = match !name with
@@ -86,7 +86,7 @@ let () =
 				let image = Compile.client ~stage ~loops ?report imports program in
 				Native.build source output loops image;
 				if show_report then print_report (List.rev !rows)
-			end else Sine.save output (Compile.client ~stage imports program)
+			end else Pine.save output (Compile.client ~stage imports program)
 	in
 	try match Source.check source compile with
 	| Ok () -> ()

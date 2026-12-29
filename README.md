@@ -2,7 +2,7 @@
 
 OptML (pronounced "optimal") is an experimental functional language that
 uses static rank analysis to explore optimal reduction. The OCaml compiler,
-`optimal`, targets the SINE interaction-net runtime.
+`optimal`, targets PINE (Polarized Interaction Net Engine).
 
 [The OptML Book](docs/src/index.md) covers [programming in OptML](docs/src/first-program.md),
 the [standard library](docs/src/library.md) and the
@@ -13,7 +13,7 @@ the [standard library](docs/src/library.md) and the
 - **Compiler and language server:** opam 2 and OCaml 5. The documentation
   workflow uses OCaml 5.4.1. The opam command below installs Dune 3.25 or
   later, Menhir and `menhirLib`, Sedlex, `yojson` and `ppx_deriving_yojson`.
-- **SINE and native builds:** a POSIX environment with Make, a GNU C11
+- **PINE and native builds:** a POSIX environment with Make, a GNU C11
   compiler available as `cc` (Clang or GCC), pthreads and the math library.
 - **Tests:** Perl for the compiler integration tests. The VS Code client
   and LSP protocol tests use Node.js 22 or later and npm. The standalone
@@ -37,7 +37,7 @@ library and runtime:
 ```sh
 opam install . --deps-only
 opam exec -- dune build bin/main.exe bin/lsp.exe @stdlib
-make -C SINE sine
+make -C PINE pine
 ```
 
 Compile and run [the first example](examples/first.opt). It prints `42`:
@@ -45,8 +45,8 @@ Compile and run [the first example](examples/first.opt). It prints `42`:
 ```sh
 opam exec -- dune exec optimal -- \
   -l _build/default/stdlib/compiled/stdlib.olib \
-  examples/first.opt _build/first.sine
-./SINE/sine _build/first.sine
+  examples/first.opt _build/first.pine
+./PINE/pine _build/first.pine
 ```
 
 Run the compiler tests with `opam exec -- dune runtest`. After a library
@@ -75,9 +75,9 @@ Other editors can run `opam exec -- dune exec optml-lsp` over stdio. See
 | --- | --- |
 | [bin](bin/) | Compiler CLI, native C generation, language server and book reference generator |
 | [lib](lib/) | OCaml compiler passes, including the [dependent Core](lib/core/spec.md) and [erased language](lib/erased/spec.md) |
-| [SINE](SINE/) | C interaction-net reducer, scheduler and standalone runner |
+| [PINE](PINE/) | C interaction-net reducer, scheduler and standalone runner |
 | [formalization](formalization/) | Lean proofs of shared readback and demand-driven completeness for erased Core. Run `lake build` from this directory. |
-| [runtime](runtime/) | OptML-specific primitive operators and I/O handlers for SINE |
+| [runtime](runtime/) | OptML-specific primitive operators and I/O handlers for PINE |
 | [stdlib](stdlib/) | Standard library implementations (`.opt`) and public interfaces (`.opti`) |
 | [examples](examples/) | Example programs, libraries and benchmark scripts |
 | [test](test/) | Compiler, native code and runtime integration tests |

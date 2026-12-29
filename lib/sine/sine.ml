@@ -33,6 +33,74 @@ type definition =
 
 type image = definition array
 
+type demand_hint = Unknown | Strict_one | Strict_pair
+
+let demand_hints (image : image) =
+  let proven = Array.make (Array.length image) Unknown in
+  let analyze graph =
+    let slots = graph.slots in
+    let first node = slots.(2 * node) and second node = slots.(2 * node + 1) in
+    match graph.root with
+    | Con root when first root = Era ->
+        (match second root with
+        | Con left ->
+              let principal = Array.make (Array.length slots / 2) (Era, Era) in
+              let index port peer = match port with
+                | Con node | Opr (_, node) -> principal.(node) <- port, peer
+                | _ -> () in
+              Array.iteri (fun slot port -> index port (Slot slot)) slots;
+              List.iter (fun (a, b) -> index a b; index b a) graph.redexes;
+              let inputs = Array.make (Array.length slots) 0 in
+              let rec bind mask slot = match slots.(slot) with
+                | Dup (_, node) when inputs.(slot) = 0 ->
+                    inputs.(slot) <- mask;
+                    bind mask (2 * node); bind mask (2 * node + 1)
+                | _ -> inputs.(slot) <- mask in
+              bind 1 (2 * left);
+              let seen = Array.make (Array.length principal) false in
+              let rec demand scalar = function
+                | Slot slot when inputs.(slot) <> 0 -> if scalar then inputs.(slot) else 0
+                | Slot slot when slot mod 2 = 1 && not seen.(slot / 2) ->
+                    let node = slot / 2 in
+                    seen.(node) <- true;
+                    (match principal.(node) with
+                    | Opr ((Add | Sub | Mul | Div | Rem | Eq | Lt), _), arg ->
+                        demand true arg lor demand true (first node)
+                    | Opr (Swi, _), test ->
+                        let branches = match first node with
+                          | Con pair -> demand scalar (first pair) land demand scalar (second pair)
+                          | _ -> 0 in
+                        demand true test lor branches
+                    | Con _, Slot inner when inner mod 2 = 1 ->
+                        (match principal.(inner / 2) with
+                        | Con _, Ref key when first (inner / 2) = Era && proven.(key) = Strict_one ->
+                          demand true (first node)
+                        | Con _, Slot wrapper when wrapper mod 2 = 1 ->
+                            (match principal.(wrapper / 2) with
+                          | Con _, Ref key when first (wrapper / 2) = Era && proven.(key) = Strict_pair ->
+                                demand true (first (inner / 2)) lor demand true (first node)
+                            | _ -> 0)
+                        | _ -> 0)
+                    | _ -> 0)
+                | _ -> 0 in
+                (match second left with
+                | Con right ->
+                  bind 2 (2 * right);
+                  if demand false (second right) = 3 then Strict_pair else Unknown
+                | body -> if demand false body = 1 then Strict_one else Unknown)
+            | _ -> Unknown)
+          | _ -> Unknown in
+  let changed = ref true in
+  while !changed do
+    changed := false;
+    Array.iteri (fun key graph ->
+      if key <> 0 && proven.(key) = Unknown then begin
+        let hint = analyze graph in
+        if hint <> Unknown then (proven.(key) <- hint; changed := true)
+      end) image
+  done;
+  proven
+
 let encode ?(opcode = fun name -> (Operators.find name).code) buffers port =
   let pack value shift tag =
     Int64.(logor (shift_left (of_int value) shift) tag)
@@ -79,11 +147,16 @@ let write ?opcode channel (image : image) =
     count size;
     output_string channel bytes;
     output_string channel (String.make ((-size) land 7) '\000')) ordered;
-  Array.iter (fun definition ->
+  let strict = demand_hints image in
+  Array.iteri (fun key definition ->
     count (Array.length definition.slots / 2);
     count (List.length definition.redexes);
     port definition.root;
-    Array.iter port definition.slots;
+    (match definition.root with
+    | Con root when strict.(key) <> Unknown ->
+      let hint = if strict.(key) = Strict_pair then 17L else 33L in
+      Array.iteri (fun slot value -> if slot = 2 * root then word hint else port value) definition.slots
+    | _ -> Array.iter port definition.slots);
     List.iter (fun (left, right) ->
       port left; port right
     ) definition.redexes

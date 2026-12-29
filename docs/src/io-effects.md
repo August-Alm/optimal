@@ -13,7 +13,7 @@ share the result of performing it.
 {{#include ../../examples/hello.opt}}
 ```
 
-**Once execution starts, `Io.bind` guarantees order.** SINE runs
+**Once execution starts, `Io.bind` guarantees order.** PINE runs
 `main: Io.t<unit>` by supplying a single, private *world token*. Each
 operation needs that token and passes it on when it finishes. The read
 therefore completes before the write starts. Even if the write used a
@@ -35,8 +35,8 @@ transitions. To try the example, build `@stdlib` first. It builds `Result`
 before `Io` and places the two artifacts together:
 
 ```sh
-opam exec -- dune exec optimal -- -l _build/default/stdlib/compiled/io.olib examples/hello.opt _build/hello.sine
-printf hello | ./SINE/sine _build/hello.sine
+opam exec -- dune exec optimal -- -l _build/default/stdlib/compiled/io.olib examples/hello.opt _build/hello.pine
+printf hello | ./PINE/pine _build/hello.pine
 ```
 
 `Io.write` and `Io.write_error` return byte counts. `Io.put_str` and

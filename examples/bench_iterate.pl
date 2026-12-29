@@ -4,7 +4,7 @@ use File::Temp qw(tempdir);
 
 my $work = tempdir(TMPDIR => 1, CLEANUP => 1);
 my $compiler = "$work/_build/default/bin/main.exe";
-delete $ENV{SINE_PROFILE};
+delete $ENV{PINE_PROFILE};
 
 sub build {
     system(@_) == 0 or die "Failed: @_\n";
@@ -25,34 +25,34 @@ sub generate {
 }
 
 build('cp', '-R', 'bin', 'lib', 'dune-project', $work);
-mkdir "$work/SINE" or die $!;
-build('cp', 'SINE/sine.c', glob('SINE/*.h'), "$work/SINE");
+mkdir "$work/PINE" or die $!;
+build('cp', 'PINE/pine.c', glob('PINE/*.h'), "$work/PINE");
 mkdir "$work/runtime" or die $!;
 build('cp', 'runtime/operators.ml.in', glob('runtime/*.h'), "$work/runtime");
 generate('runtime/operators.def', read_all('runtime/operators.def') .
     "\nCUSTOM(ITERATE, 67, Int, Int, Int, native_iterate)\n");
 build('dune', 'build', '--root', $work, 'bin/main.exe');
-my $driver = read_all('SINE/main.c');
+my $driver = read_all('PINE/main.c');
 $driver =~ s/%\.3f s/%.6f s/;
 generate('main.c', $driver);
-build('cc', '-O3', '-std=gnu11', '-pthread', '-ISINE', '-Iexamples', "-I$work/runtime",
-    '-DSINE_EXTENSIONS="iterate.h"', "$work/main.c", 'SINE/sine.c', '-o', "$work/graph-runner", '-lm');
+build('cc', '-O3', '-std=gnu11', '-pthread', '-IPINE', '-Iexamples', "-I$work/runtime",
+    '-DPINE_EXTENSIONS="iterate.h"', "$work/main.c", 'PINE/pine.c', '-o', "$work/graph-runner", '-lm');
 
 my $source = read_all('examples/map_parallel.opt');
 $source =~ s/def iterate\b.*?(?=def transform\b)/external iterate : int -> int -> int = "ITERATE"\n\n/s
     or die "Missing iterate definition\n";
 generate('hybrid.opt', $source);
-build($compiler, 'examples/map_parallel.opt', "$work/graph.sine");
-build($compiler, "$work/hybrid.opt", "$work/hybrid.sine");
+build($compiler, 'examples/map_parallel.opt', "$work/graph.pine");
+build($compiler, "$work/hybrid.opt", "$work/hybrid.pine");
 build('dune', 'exec', 'optimal', '--', '--native', 'examples/map_parallel.opt', "$work/native");
 build('ocamlopt', '-O3', '-I', '+unix', '-c', 'examples/map_parallel.ml', '-o', "$work/map_parallel.cmx");
 build('ocamlopt', '-O3', '-I', '+unix', 'unix.cmxa', "$work/map_parallel.cmx", '-o', "$work/ocaml");
 
 sub measure {
     my ($name, $workers) = @_;
-    local $ENV{SINE_WORKERS} = $workers;
+    local $ENV{PINE_WORKERS} = $workers;
     my @command = $name eq 'native' ? ("$work/native", '-s') :
-        $workers ? ("$work/graph-runner", "$work/$name.sine", '-s') : ("$work/ocaml");
+        $workers ? ("$work/graph-runner", "$work/$name.pine", '-s') : ("$work/ocaml");
     my $pid = fork() // die $!;
     if (!$pid) {
         open STDOUT, '>', "$work/result" or die $!;
@@ -65,7 +65,7 @@ sub measure {
     my $stats = read_all("$work/stats");
     die "$name/$workers failed ($exit): $stats" if $exit;
     die "Incorrect result: $name/$workers\n" unless read_all("$work/result") eq "-224255\n";
-    if ($ENV{SINE_PROFILE}) {
+    if ($ENV{PINE_PROFILE}) {
         my ($tasks) = $stats =~ /tasks=(\d+)/;
         my ($steps) = $stats =~ /(\d+) interactions/;
         printf "  %d handoffs, %d interactions\n", $tasks // 0, $steps;
@@ -89,6 +89,6 @@ for my $index (0 .. $#cases) {
     my @sorted = sort { $a <=> $b } @{$times[$index]};
     printf "%s: %.3f ms median (%.3f..%.3f)\n", $workers ? "$name/$workers" : $name,
         $sorted[3], $sorted[0], $sorted[-1];
-    local $ENV{SINE_PROFILE} = 1;
+    local $ENV{PINE_PROFILE} = 1;
     measure($name, $workers) if $workers;
 }

@@ -15,13 +15,14 @@ static port **defs, arg[16];
 static buf **literals;
 static u64 literal_count;
 static u64 na, max_nodes;
-enum { CUT_LIMIT = 128, MAX_WORKERS = 32 };
-static _Thread_local struct reducer {
+enum { CUT_LIMIT = 128, MAX_WORKERS = 32, FUTURE = 7 };
+struct reducer {
     port *mem, *waiting;
     pair *links;
     u64 *loc, *identity, *expansions;
     u64 top, fl, allocated, threshold, collections, reclaimed, interactions;
     u64 depth, labels, epoch;
+    u64 *deferred, capacity, first, last, bypasses;
     unsigned budget, pending, worker_id;
     unsigned attempts[SWI];
     u64 retry_epoch[SWI];
@@ -29,8 +30,12 @@ static _Thread_local struct reducer {
     port sample_left, sample_right;
     unsigned stream_base, stream_width, stream_right;
     struct task *outstanding[MAX_WORKERS];
+    struct task *blocked;
+    int remote;
     u64 instances[4096], crossings[4096][3], class_id[4096], class_epoch[4096];
-} local;
+};
+static _Thread_local struct reducer primary, *current;
+#define local (*current)
 
 static void die(const char *s) { fprintf(stderr, "sine: %s\n", s); exit(1); }
 
@@ -44,17 +49,23 @@ static inline u64 mk(void) {
 static inline void rm(u64 n) { local.allocated--; local.mem[n] = local.fl; local.fl = n; }
 
 static __attribute__((noinline)) void offer(port agent);
-static void join_operand(u64 slot);
+static int join_operand(u64 slot);
 #include "scheduler.h"
 
 static unsigned char *impure;
 typedef struct {
     u64 source[CUT_LIMIT], count;
     u64 copy_left;
-    port first_ref;
+    port first_ref, remote;
+    int reached;
 } cut;
 
 static int include_peer(cut *part, port peer, port boundary) {
+    if (TAG(peer) == FUTURE) return 0;
+    if (part->remote && peer == part->remote) {
+        part->reached = 1;
+        return 1;
+    }
     if (TAG(peer) == REF) {
         if (!part->first_ref) part->first_ref = peer;
         return !impure[peer >> 4];
@@ -74,7 +85,9 @@ static int include_peer(cut *part, port peer, port boundary) {
     return 1;
 }
 
-static int isolate(cut *part, port start, port boundary) {
+static int isolate_until(cut *part, port start, port boundary, port remote) {
+    part->remote = remote;
+    part->reached = 0;
     part->count = 0;
     part->first_ref = 0;
     if (!include_peer(part, start, boundary)) return 0;
@@ -85,6 +98,10 @@ static int isolate(cut *part, port start, port boundary) {
             !include_peer(part, local.mem[2 * node + 1], boundary)) return 0;
     }
     return part->count != 0;
+}
+
+static int isolate(cut *part, port start, port boundary) {
+    return isolate_until(part, start, boundary, 0);
 }
 
 
@@ -304,17 +321,41 @@ static void run(u64 root);
 // Each slot is read just before it is linked: an earlier link may have changed it.
 static inline __attribute__((always_inline)) void reduce(u64 root, int parallel) {
     u64 it = 0;
-    for (; local.depth || TAG(local.mem[root]) == VAR || TAG(local.mem[root]) == REF; it++) {
+        for (; local.depth || TAG(local.mem[root]) == VAR || TAG(local.mem[root]) == REF ||
+            (parallel && TAG(local.mem[root]) == FUTURE); it++) {
         if (local.allocated >= local.threshold) sweep(1);
         pair next = demand(root, parallel);
         port a = next.a, b = next.b;
         if (!b) break;
+        if (parallel && TAG(b) == FUTURE) {
+            if (TAG(a) != VAR) local.waiting[local.depth++] = a;
+            if (!resolve_future(a, b)) break;
+            continue;
+        }
         if (TAG(b) == REF) {
+            if (parallel && local.budget > 1 && strict_call(a, b)) continue;
             if (profiling) local.expansions[b >> 4]++;
             call(defs[b >> 4], a);
             continue;
         }
-        if (parallel && (local.pending || local.sample_slot) && TAG(a) == OPR) join_operand(a >> 16);
+        if (parallel && KIND(a) == (OPR | (STRICT_PAIR << 4))) {
+            u64 wrapper = a >> 16, left = local.mem[wrapper + 1] >> 16;
+            if (!join_operand(local.mem[left + 1] >> 16)) {
+                local.waiting[local.depth++] = a;
+                break;
+            }
+            port ref = local.mem[wrapper];
+            local.mem[wrapper] = ERA;
+            local.mem[left] = b;
+            if (profiling) local.expansions[ref >> 4]++;
+            call(defs[ref >> 4], CON | (wrapper << 16));
+            continue;
+        }
+        if (parallel && (local.pending || local.sample_slot || local.last) && TAG(a) == OPR &&
+            !join_operand(a >> 16)) {
+            local.waiting[local.depth++] = a;
+            break;
+        }
         if (TAG(a) < TAG(b)) { port t = a; a = b; b = t; }
         u64 x = a >> 16, y = b >> 16;
         if (TAG(a) < CON) drop(a), drop(b);
@@ -341,7 +382,11 @@ static inline __attribute__((always_inline)) void reduce(u64 root, int parallel)
         } else if (TAG(a) == OPR && ISVAL(b)) {
             u64 o = a >> 4 & 0x7FF;
             port c = local.mem[x];
-            if (o == SWI) {
+            if (parallel && o == PUBLISH) {
+                publish(c, b);
+                wire(b, local.mem[x + 1]);
+                rm(x);
+            } else if (o == SWI) {
                 u64 k = b >> 4 != 0, u = mk();
                 local.mem[u + !k] = ERA;
                 wire((u + k) << 16, local.mem[x + 1]);
@@ -362,9 +407,11 @@ static inline __attribute__((always_inline)) void reduce(u64 root, int parallel)
 }
 
 static void run(u64 root) {
-    if (local.budget > 1) reduce(root, 1);
+    if (local.budget > 1 || local.pending || local.remote) reduce(root, 1);
     else reduce(root, 0);
-    while (local.pending) join_operand(local.outstanding[local.pending - 1]->slot);
+    if (local.blocked) return;
+    while (local.pending) if (!join_operand(local.outstanding[local.pending - 1]->slot)) return;
+    if (local.worker_id) return;
     if (TAG(local.mem[root]) >= CON) {
         u64 node = local.mem[root] >> 16;
         local.links[node >> 1].a = 0;
@@ -374,6 +421,7 @@ static void run(u64 root) {
 }
 
 void sine_load(const port *im) {
+    current = &primary;
 #ifdef SINE_FFI_RESET
     SINE_FFI_RESET();
 #endif

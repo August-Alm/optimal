@@ -18,7 +18,7 @@ flowchart TD
     Regions --> Host[Host C compiler]
     Regions --> Code
     Code --> Host
-    SINE[Embedded SINE] --> Host
+    PINE[Embedded PINE] --> Host
     Host --> Binary[Standalone executable]
 ```
 
@@ -50,7 +50,7 @@ have replaced a callback with a known function. For example, `repeat[twice]`
 in a native report denotes a specialized instance with `twice` fixed; its
 signature lists only the remaining parameters. Folding has not yet rewritten
 the binder and fan structures the reader relies on. All selection and C
-compilation happen ahead of time, before SINE starts.
+compilation happen ahead of time, before PINE starts.
 
 ## Demand is part of correctness
 
@@ -83,8 +83,8 @@ a temporary buffer; direct native calls avoid this packing.
 `bin/native.ml` emits tail transfers within a group as jumps with simultaneous
 argument updates. Non-tail calls save continuations on a growable heap stack.
 Integer results wrap to 60 bits and each floating result loses the low four
-bits, matching SINE rather than retaining extra precision across a loop.
-The host compiler links this code, the image and SINE. No installed OptML
+bits, matching PINE rather than retaining extra precision across a loop.
+The host compiler links this code, the image and PINE. No installed OptML
 runtime is needed to run the resulting executable.
 
 ## Extracting a region without losing sharing
@@ -134,4 +134,4 @@ def main: float = hypotenuse 3.0 4.0
 Pass `-l _build/default/stdlib/compiled/float.olib` and `--native --report`
 to see the selection. Both execution modes print a floating result in
 decimal. Native compilation uses the host `cc` with GNU C11 and pthreads.
-`--fold`, `SINE_WORKERS` and `SINE_PROFILE` still apply to the graph.
+`--fold`, `PINE_WORKERS` and `PINE_PROFILE` still apply to the graph.

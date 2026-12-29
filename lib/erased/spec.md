@@ -123,9 +123,9 @@ Write `f (-2)` for a negative argument. Arithmetic and ordering (`<`, `<=`,
 
 Integers are signed 60-bit values. Literals must fit; arithmetic wraps.
 Division truncates toward zero, remainder has the dividend's sign, and
-division and remainder by zero both return zero. SINE represents primitive
+division and remainder by zero both return zero. PINE represents primitive
 booleans as numbers, zero for false and one for true. The `unit` literal
-`()` is a distinct scalar in the evaluator and lowers to zero in SINE.
+`()` is a distinct scalar in the evaluator and lowers to zero in PINE.
 
 String values lower to immutable `BUF` ports. Templates store bytes as hex
 in JSON. The image writer interns equal bytes across reachable definitions.
