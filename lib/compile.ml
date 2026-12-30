@@ -1,6 +1,6 @@
 let target owner group = match group with None -> owner | Some offset -> owner + 1 + offset
 
-let assemble ?(io = false) ?optimize ~stage ~linked ~import ~export (program : Desugar.program) =
+let assemble ?(io = false) ?native ~stage ~linked ~import ~export (program : Desugar.program) =
   let program = Let_elimination.program ~linked program in
   ignore (Terms.admit ~linked program.decls program.library program.main program.result);
   let decls = Array.of_list program.decls in
@@ -17,8 +17,15 @@ let assemble ?(io = false) ?optimize ~stage ~linked ~import ~export (program : D
     | Export name -> export name
   in
   let float_result = program.result = Types.Float in
-  Link.instances ?optimize ~resolve:fetch (Lower.template ~io ~float_result decls (resolve (-1)) program.main)
-  |> Fold.image stage
+  let main = Lower.template ~io ~float_result decls (resolve (-1)) program.main in
+  let origins, instances = Link.instances ~resolve:fetch main in
+  let image = Emit.image instances in
+  Option.iter (fun (table, imports, report) ->
+    Scalar.extract ?report table imports origins instances image) native;
+  let image = Fold.image stage instances image in
+  match native with
+  | None -> image
+  | Some (table, _, _) -> Scalar.regions table image
 
 let executable ?(stage = Fold.Full) program =
   let missing _ = raise (Types.Error "unknown import") in
@@ -44,7 +51,6 @@ let client ?(stage = Fold.Full) ?loops ?report imports (source : Ast.program) =
   let main = Checking.expression core globals [] main result in
   let program = finish main result in
   Option.iter (fun emit -> emit "main" source.result (Some (if io then "IO entry point" else "entry point"))) report;
-  let optimize = Option.map (fun table -> Scalar.extract ?report table imports) loops in
-  let image = assemble ~io ?optimize ~stage ~linked:(Imports.linked imports) ~import:(Imports.name imports)
-    ~export:(Imports.export imports) program in
-  match loops with None -> image | Some table -> Scalar.regions table image)
+  let native = Option.map (fun table -> table, imports, report) loops in
+  assemble ~io ?native ~stage ~linked:(Imports.linked imports) ~import:(Imports.name imports)
+    ~export:(Imports.export imports) program)

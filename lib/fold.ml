@@ -102,8 +102,7 @@ let unfold image =
     if !budget <= 0 then original else result in
   Array.map fold image
 
-let image stage instances =
-  let input = Emit.image instances in
+let image stage (instances : Instance.t array) (input : Pine.image) =
   match stage with
   | Off -> input
   | Local | Inline | Fans | Unfold | Full ->

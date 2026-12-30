@@ -157,7 +157,7 @@ let components (instances : Instance.t array) process =
     end in
   visit 0
 
-let extract ?report table imports origins (instances : Instance.t array) =
+let extract ?report table imports origins (instances : Instance.t array) (image : Pine.image) =
   let member key = match fst origins.(key) with
     | Some (Template.Export name) -> Imports.member imports name
     | _ -> reject "local graph" in
@@ -201,19 +201,17 @@ let extract ?report table imports origins (instances : Instance.t array) =
       if base + List.length keys > 2048 then reject "native operator limit reached";
       List.iteri (fun offset key -> check key; codes.(key) <- Some (base + offset)) keys;
       let functions = List.mapi (fun offset key ->
-        let instance = instances.(key) in
-        let resolve index =
-          let target = instance.references.(index) in
+        let arity = instances.(key).arity in
+        let resolve target =
           match codes.(target) with
           | Some code -> code, instances.(target).arity
           | None -> reject ("call to graph function " ^ name target) in
-        let body = read_graph ~resolve ~arity:instance.arity instance.graph in
-        key, base + offset, { group = base; arity = instance.arity; body }) keys in
+        let body = read_graph ~resolve ~arity image.(key) in
+        key, base + offset, { group = base; arity; body }) keys in
       List.iter (fun (key, code, fn) ->
         let symbol = Printf.sprintf "$scalar%d" code in
         Hashtbl.add table symbol (code, fn);
-        let graph = wrapper symbol fn.arity in
-        instances.(key) <- { instances.(key) with graph; references = [||] }) functions;
+        image.(key) <- wrapper symbol fn.arity) functions;
       None
     with Unsupported reason ->
       List.iter (fun key -> codes.(key) <- None) keys;

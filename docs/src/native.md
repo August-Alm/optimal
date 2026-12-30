@@ -7,7 +7,8 @@ The delicate question is when evaluating the operands eagerly is sound.
 
 ```mermaid
 flowchart TD
-    Link[Link and specialize] --> Group[Recursive components of linked graphs]
+    Link[Link and specialize] --> Emit[Emit polarized PINE image]
+    Emit --> Group[Recursive components of linked graphs]
     Group --> Test{Scalar and demanded?}
     Test -->|No| Graph[Original graphs]
     Test -->|Yes| Wrapper[Graph wrappers]
@@ -15,7 +16,8 @@ flowchart TD
     Graph --> Image[Fold residual image]
     Wrapper --> Image
     Image --> Regions[Fuse linear integer regions]
-    Regions --> Host[Host C compiler]
+    Regions --> Final[Final PINE image]
+    Final --> Host[Host C compiler]
     Regions --> Code
     Code --> Host
     PINE[Embedded PINE] --> Host

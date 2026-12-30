@@ -17,18 +17,33 @@ flowchart TD
     Lower -->|Library| Artifact[.olib]
     Lower -->|Client| Link[Link and specialize]
     Artifact -->|Templates| Link
-    Link -->|Graph build| Fold[Emit and optimize image]
-    Link -->|Native build| Scalar[Recognize linked scalar graphs]
-    Scalar -->|Wrappers and remaining graphs| Fold
-    Scalar --> C[Generated C functions]
-    Fold --> Image[.pine]
-    Fold -->|Native build| Regions[Fuse linear integer regions]
-    Regions --> C
-    Regions --> Host[Host C compiler]
+    Link --> Emit[Emit polarized PINE image]
+    Emit --> Scalar[Extract scalar functions · native only]
+    Scalar --> Fold[Optimize residual graph]
+    Fold --> Regions[Fuse arithmetic kernels · native only]
+    Regions --> Image[Final PINE image]
+    Image -->|Graph build| File[.pine file]
+    Image -->|Native build| Host[Host C compiler]
+    Scalar -.-> C[Generated C functions and kernels]
+    Regions -.-> C
     C --> Host
     Runtime[PINE runtime] --> Host
     Host --> Exe[Standalone executable]
 ```
+
+Both builds follow the same image through the compiler. **Emit** means
+assembling an in-memory graph, not writing a file. `Emit.image` replaces
+template-local references with definition numbers and relocates fan labels.
+An ordinary build skips the two native-only steps and writes the optimized
+image to a `.pine` file.
+
+With `--native`, the dashed arrows show what the compiler also translates
+to C. **Before folding**, `Scalar.extract` can still recognize whole
+functions from their binders and calls. It replaces eligible definitions
+with graph wrappers. **After folding**, `Scalar.regions` finds arithmetic
+chains left in the graph, so constant folding gets the first opportunity
+to simplify them. The host compiler combines the final image, generated C
+and PINE into one executable. See [Native scalar compilation](native.md).
 
 ## From text to definition groups
 
@@ -77,10 +92,11 @@ through these OCaml modules to see where each representation changes:
 | `Checking` | Check dependent types, refine indices and establish branch coverage. |
 | `Desugar` | Erase static arguments and resolve relative references. |
 | `Analyze` | Check erased terms, eliminate local lets and infer rank schemes. |
-| `Scalar` | Select eligible native groups and generate graph wrappers. |
 | `Lower` | Turn erased expressions into [polarized graph templates](polarity.md) with local fan labels. |
 | `Package` | Assemble checked groups and templates into a library artifact. |
 | `Compile` | Check the client entry point in the environment of the imports. |
 | `Link` | Select reachable instances, specialize callbacks and plan relocations. |
-| `Emit` | Turn relocated instances into a PINE image. |
-| `Fold` | Reduce and compact the linked graph. |
+| `Emit` | Relocate references and fan labels to build the PINE image. |
+| `Scalar.extract` | In native builds, replace eligible function groups with graph wrappers. |
+| `Fold` | Reduce and compact the residual graph. |
+| `Scalar.regions` | In native builds, fuse remaining linear integer operations into kernels. |

@@ -47,9 +47,7 @@ let build ~specialize ~resolve main =
   done;
   Array.of_list (List.rev !definitions)
 
-let instances ?optimize ~resolve main =
+let instances ~resolve main =
   let linked = try build ~specialize:true ~resolve main with
     | Fan_budget -> build ~specialize:false ~resolve main in
-  let origins, instances = Array.split linked in
-  Option.iter (fun run -> run origins instances) optimize;
-  instances
+  Array.split linked
