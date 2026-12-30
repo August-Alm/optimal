@@ -226,7 +226,7 @@ enum { SPINE_LIMIT = 16 };
 static int isolated_field(u64 slot) {
     for (unsigned pass = 0; pass < SPINE_LIMIT; pass++) {
         port value = local.mem[slot];
-        if (TAG(value) == NUM || TAG(value) == BUF) return 1;
+        if (TAG(value) == NUM || TAG(value) == BUF || value == ERA) return 1;
         if (TAG(value) == REF) return !impure[value >> 4];
         cut part = {0};
         if (isolate(&part, value, slot << 16)) return 1;
@@ -254,18 +254,25 @@ static int publish_constructor(port agent, port value, fan_sync *fan) {
         binders[count++] = slot;
         body = local.mem[slot + 1];
     }
-    if (selected == SPINE_LIMIT) return 0;
-    port handler = local.mem[binders[selected]];
-    while (RAW(handler) == APP && arity < SPINE_LIMIT) {
-        args[arity++] = handler >> 16;
-        handler = local.mem[(handler >> 16) + 1];
+    int product = RAW(value) == PAIR;
+    if (product) {
+        args[arity++] = value >> 16;
+        args[arity++] = (value >> 16) + 1;
+    } else {
+        if (selected == SPINE_LIMIT) return 0;
+        port handler = local.mem[binders[selected]];
+        while (RAW(handler) == APP && arity < SPINE_LIMIT) {
+            args[arity++] = handler >> 16;
+            handler = local.mem[(handler >> 16) + 1];
+        }
+        if (handler != (binders[count - 1] + 1) << 16) return 0;
     }
-    if (handler != (binders[count - 1] + 1) << 16 || local.credit < count + 2 * arity) return 0;
+    if (local.credit < count + 2 * arity) return 0;
     unsigned needed = 0;
     for (unsigned index = 0; index < arity; index++) {
         if (!isolated_field(args[index])) return 0;
         port input = local.mem[args[index]];
-        if (TAG(input) != NUM && TAG(input) != BUF) needed++;
+        if (TAG(input) != NUM && TAG(input) != BUF && input != ERA) needed++;
     }
 
     pthread_mutex_lock(&lock);
@@ -276,6 +283,11 @@ static int publish_constructor(port agent, port value, fan_sync *fan) {
         return -1;
     }
     port target = 0, binder = 0;
+    if (product) {
+        u64 slot = mk();
+        fan->value = KIND(value) | slot << 16;
+        local.links[slot / 2] = (pair){0, 0};
+    }
     for (unsigned index = 0; index < count; index++) {
         u64 slot = mk();
         if (!index) {
@@ -287,11 +299,13 @@ static int publish_constructor(port agent, port value, fan_sync *fan) {
         target = (slot + 1) << 16;
     }
     for (unsigned index = 0; index < arity; index++) {
-        u64 slot = mk(), original = args[index];
-        wire(binder, APP | slot << 16);
-        binder = (slot + 1) << 16;
+        u64 slot = product ? (fan->value >> 16) + index : mk(), original = args[index];
+        if (!product) {
+            wire(binder, APP | slot << 16);
+            binder = (slot + 1) << 16;
+        }
         port input = local.mem[original];
-        if (TAG(input) == NUM || TAG(input) == BUF) {
+        if (TAG(input) == NUM || TAG(input) == BUF || input == ERA) {
             if (TAG(input) == BUF) retain(BUFP(input));
             local.mem[slot] = input;
         } else {
@@ -304,7 +318,7 @@ static int publish_constructor(port agent, port value, fan_sync *fan) {
             fans[next++] = (fan_sync){.status = AVAILABLE};
         }
     }
-    wire(binder, target);
+    if (!product) wire(binder, target);
     fields += needed;
     constructors++;
     atomic_store_explicit(&barrier_count, next, memory_order_release);
@@ -318,7 +332,7 @@ static int expose_fan(port agent, port value) {
     fan_sync *fan = &fans[local.claim - 1];
     u64 output = fan->output;
     int scalar = TAG(value) == NUM || TAG(value) == BUF;
-    int constructor = RAW(value) == LAM ? publish_constructor(agent, value, fan) : 0;
+    int constructor = RAW(value) == LAM || RAW(value) == PAIR ? publish_constructor(agent, value, fan) : 0;
     if (constructor < 0) return -1;
     if (scalar) {
         if (TAG(value) == BUF) retain(BUFP(value));
@@ -527,6 +541,20 @@ static lane *take_lane(unsigned worker) {
 }
 
 static int list_cell(port value, pair *cell) {
+    if (RAW(value) == PAIR) {
+        u64 slot = value >> 16;
+        port head = local.mem[slot];
+        if (KIND(value) == (PAIR | 1 << 4) && head == ERA && local.mem[slot + 1] == ERA) {
+            *cell = (pair){value, 0};
+            return 1;
+        }
+        if (KIND(value) != (PAIR | 2 << 4) || local.mem[slot + 1] == ERA) return 0;
+        cut part;
+        if (TAG(head) != NUM && TAG(head) != BUF && TAG(head) != REF &&
+            !isolate(&part, head, slot << 16)) return 0;
+        *cell = (pair){value, slot + 1};
+        return 1;
+    }
     if (RAW(value) != LAM) return 0;
     u64 outer = value >> 16;
     port next = local.mem[outer + 1];
@@ -747,6 +775,9 @@ static void shared_stop(void) {
     for (unsigned index = 0; index < capacity; index++) {
         struct reducer *state = &lanes[index].state;
         if (profiling) {
+            local.direct_calls += state->direct_calls;
+            local.skipped_binders += state->skipped_binders;
+            local.tail_reuses += state->tail_reuses;
             for (u64 key = 0; key < definitions; key++) local.expansions[key] += state->expansions[key];
             for (unsigned site = 0; site < 4096; site++) {
                 local.instances[site] += state->instances[site];
@@ -900,10 +931,14 @@ static int pipeline(u64 root, u64 work) {
     while (prefix < local.depth && RAW(local.waiting[prefix]) == OPR) prefix++;
     port *chain = local.waiting + prefix;
     u64 length = 0;
-    while (prefix + length < local.depth && RAW(chain[length]) == APP) length++;
+    int tagged = prefix < local.depth && RAW(chain[0]) == CASE;
+    u64 kind = tagged ? (CASE | 2 << 4) : APP;
+    while (prefix + length < local.depth && KIND(chain[length]) == kind) length++;
     unsigned width = workers;
-    if (width > 1 + work / 4096) width = 1 + work / 4096;
-    if (width > length / 256) width = length / 256;
+    u64 stage_work = tagged ? 3584 : 4096;
+    if (width > 1 + work / stage_work) width = 1 + work / stage_work;
+    u64 span = tagged ? 128 : 256;
+    if (width > length / span) width = length / span;
     if (width < 2 || local.allocated + width * (max_nodes + 262) >= pine_cap / 2) return 0;
     u64 stride = (length / width) & ~1ull;
     unsigned char *seen = calloc(local.top / 2, 1);
@@ -1049,6 +1084,7 @@ static void shared_offer(port agent) {
         remaining = active;
         for (unsigned index = 0; index < active; index++) {
             lanes[index].draining = 0;
+            lanes[index].state.round_full = 0;
             schedule(index, index);
         }
         work_loop(0);
@@ -1061,7 +1097,7 @@ static void shared_offer(port agent) {
             struct reducer *state = &lanes[index].state;
             release_credit(state);
             if (state->interactions >= 2048) substantial++;
-            if (state->interactions == 65536) unfinished++;
+            if (index < active && state->round_full) unfinished++;
             else lanes[index].parked = 1;
         }
         if (rounds == started + 1 && substantial < 2)

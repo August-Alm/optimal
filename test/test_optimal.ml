@@ -208,10 +208,12 @@ let () =
 	let tags = List.map (fun port -> Int64.to_int (encode (Hashtbl.create 0) port) land 15)
 		[Lam 0; App 0; Dup (7, 0); Sup (8, 0); Pair 0; Select 0] in
 	assert (tags = [8; 11; 9; 12; 13; 14]);
+	assert (encode (Hashtbl.create 0) (Tagged (3, 2)) = 0x4003dL);
+	assert (encode (Hashtbl.create 0) (Case (5, 2)) = 0x4005fL);
 	assert (Array.fold_left (fun count -> function Dup (7, _) -> count + 1 | _ -> count) 0 square.slots = 2);
 	assert (Array.fold_left (fun count -> function Sup (8, _) -> count + 1 | _ -> count) 0 square.slots = 2)
 
-let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?futures ?shared_width ?recursive_fans ?(promote=false) ?(local_gc=true) ?pipeline ?auto ?(min_slices=0) ?(workers=4) ?(min_tasks=0) ?subtrees input image =
+let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?futures ?shared_width ?recursive_fans ?(promote=false) ?(local_gc=true) ?pipeline ?auto ?(min_slices=0) ?(workers=4) ?(min_tasks=0) ?subtrees ?min_direct ?reuses input image =
 	let file = Filename.temp_file "optimal" ".pine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
 		Optimal.Pine.save file image;
@@ -238,19 +240,34 @@ let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?
 		let status = Unix.close_process_full channels in
 		(match failure with
 		 | None when Option.is_some auto ->
-			assert (status = Unix.WEXITED 0);
+			(match status with
+			 | Unix.WEXITED 0 -> ()
+			 | Unix.WEXITED code -> failwith (Printf.sprintf "PINE exit %d: %s" code diagnostic)
+			 | Unix.WSIGNALED signal | Unix.WSTOPPED signal ->
+				failwith (Printf.sprintf "PINE signal %d: %s" signal diagnostic));
 			let header = List.hd (String.split_on_char '\n' diagnostic) in
 			let counters = String.split_on_char ' ' header
 				|> List.map (fun field -> Scanf.sscanf field "%[^=]=%d" (fun key value -> key, value)) in
-			assert (List.assoc "scheduler" counters = Option.get auto);
+			if List.assoc "scheduler" counters <> Option.get auto then failwith header;
 			assert (List.assoc "tasks" counters >= min_tasks);
 			Option.iter (fun expected ->
 				let branches = List.assoc "subtrees" counters in
 				let calls = List.assoc "subtree_calls" counters in
 				let splits = List.assoc "subtree_splits" counters in
 				assert (if expected && workers >= 8 then splits > 0 else splits = 0);
-				if expected then assert (branches > 1 && calls >= 2 * branches)
+				if expected then begin
+					assert (branches > 1 && calls >= 2 * branches);
+					assert (List.assoc "peak_workers" counters >= 2);
+					assert (List.assoc "tasks" counters + calls / 2 >= 96)
+				end
 				else assert (branches = 0 && calls = 0)) subtrees;
+			if Option.is_some min_direct || Option.is_some reuses then begin
+				let line = String.split_on_char '\n' diagnostic
+					|> List.find (String.starts_with ~prefix:"direct_calls=") in
+				Scanf.sscanf line "direct_calls=%d skipped_binders=%d tail_reuses=%d" (fun calls binders tails ->
+					assert (calls >= Option.value min_direct ~default:0 && binders >= 2 * calls);
+					Option.iter (fun expected -> if tails <> expected then failwith line) reuses)
+			end;
 			assert (List.assoc "serial_slices" counters >= min_slices)
 				 | None when Option.is_some pipeline ->
 			assert (status = Unix.WEXITED 0);
@@ -304,6 +321,39 @@ let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?
 		output)
 
 let run_image image = String.trim (run_bytes "" image)
+
+let () =
+	let open Optimal in
+	let program = Lang.parse {|
+type choice =
+	| Empty: choice
+	| Single: int -> choice
+	| Two: int -> int -> choice
+	| Three: int -> int -> int -> choice
+	| Wide: int -> int -> int -> int -> int -> choice
+def loop (n: int): int = loop (n + 1)
+def read (v: choice): int =
+	match v with
+	| Empty => 1
+	| Single x => x
+	| Two x y => x - y
+	| Three x y z => x + y - z
+	| Wide a b c d _ => a - b + c - d
+def main: int =
+	let (a, b, c, d, e) = (Empty, Single 2, Two 9 6, Three 3 4 3, Wide 40 7 1 2 (loop 0))
+	read a + read b + read c + read d + read e
+|} in
+	List.iter (fun stage ->
+		let image = Compile.client ~stage (Imports.create []) program in
+		assert (run_image image = "42")) [Fold.Off; Fold.Local; Fold.Full];
+	let strict = Lang.parse {|
+def make (n: int): int * int = if n <= 0 then (1, 2) else make (n - 1)
+def main: int = match make 1000 with
+	| (_, _) => 42
+|} in
+	List.iter (fun stage ->
+		let image = Compile.client ~stage (Imports.create []) strict in
+		assert (run_bytes ~auto:0 ~min_slices:1 "" image = "42\n")) [Fold.Off; Fold.Full]
 
 let native core = run_image (Optimal.Compile.executable core)
 
@@ -385,8 +435,47 @@ let () =
 	assert !used;
 	let image = Optimal.Compile.executable (surface source) in
 	assert (run_bytes ~streaming:true "" image = "-224255\n");
-	assert (run_bytes ~auto:1 "" image = "-224255\n");
+	assert (run_bytes ~auto:1 ~min_direct:1_000_000 "" image = "-224255\n");
 	assert (run_bytes ~promote:true "" image = "-224255\n")
+
+let () =
+	let program = Optimal.Lang.parse {|
+def subtract (left: int) (right: int): int = left - right
+def main: int =
+  let partial = subtract 49
+  partial 7 + partial 4
+|} in
+	let image = Optimal.Compile.client ~stage:Optimal.Fold.Off (Optimal.Imports.create []) program in
+	assert (run_bytes "" image = "87\n")
+
+let () =
+	let check reuses expected source =
+		let image = Optimal.Compile.client ~stage:Optimal.Fold.Off (Optimal.Imports.create []) (Optimal.Lang.parse source) in
+		assert (run_bytes ~auto:0 ~reuses "" image = expected ^ "\n") in
+	check 4 "42" {|
+def iterate (n: int) (acc: int): int =
+	if n <= 3 then acc else iterate (n - 2) (acc + 10)
+def main: int = iterate 10 2
+|};
+	check 3 "21" {|
+type list =
+	| Nil: list
+	| Cons: int -> list -> list
+def diverge (n: int): list = diverge (n + 1)
+def build (n: int) (xs: list): list =
+	if n <= 0 then xs else build (n - 1) (Cons 7 xs)
+def take_sum (n: int) (xs: list): int =
+	if n <= 0 then 0 else
+		match xs with
+		| Nil => 0
+		| Cons x rest => x + take_sum (n - 1) rest
+def main: int = take_sum 3 (build 3 (diverge 0))
+|};
+	check 0 "45" {|
+def sum (n: int) (acc: int): int =
+	if n <= 0 then acc else 1 + sum (n - 1) (acc + 10)
+def main: int = sum 4 1
+|}
 
 let () =
 	let check body expected =
@@ -660,7 +749,7 @@ def main: int = Items.fold_map transform combine 0 (Items.from_list (List.initia
 		let check image =
 			let expected = run_bytes ~max_slots:1000000 "" image in
 			List.iter (fun workers ->
-				assert (run_bytes ~auto:1 ~workers ~min_tasks:64 ~subtrees:true "" image = expected)) [4; 8] in
+				assert (run_bytes ~auto:1 ~workers ~subtrees:true "" image = expected)) [4; 8] in
 		check (keys "+" 1000);
 		check (keys "-" 1000);
 		check (traversal "Dict" "(key: int) (value: int)" "(index, index + 1)" "key + value" "+" 1000);

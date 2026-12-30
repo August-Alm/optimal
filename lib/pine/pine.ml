@@ -24,6 +24,7 @@ let data_of_yojson = function
 type port =
     Slot of int
   | Era | Lam of int | App of int | Pair of int | Select of int
+  | Tagged of int * int | Case of int * int
   | Dup of int * int | Sup of int * int
   | Num of int | Buf of data | Ref of int | Opr of operator * int
 [@@deriving yojson]
@@ -124,6 +125,8 @@ let encode ?(opcode = fun name -> (Operators.find name).code) buffers port =
   | App node -> pack node 17 11L
   | Pair node -> pack node 17 13L
   | Select node -> pack node 17 14L
+  | Tagged (tag, node) -> pack node 17 (Int64.of_int ((tag lsl 4) lor 13))
+  | Case (count, node) -> pack node 17 (Int64.of_int ((count lsl 4) lor 15))
   | Dup (label, node) -> pack node 17 (Int64.of_int ((label lsl 4) lor 9))
   | Sup (label, node) -> pack node 17 (Int64.of_int ((label lsl 4) lor 12))
 

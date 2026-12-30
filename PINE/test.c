@@ -23,6 +23,15 @@ static port arith[] = { 1, 0,       // λw. (2 + 3) * 7
     ERA, V(2, 1),  I(3), O(MUL, 2),  I(7), V(0, 1),
     I(2), O(ADD, 1) };
 
+static port saturated[] = { 2, 0,
+    4, 1, C(0), ERA, V(3, 1), ERA, A(2), I(49), A(3), I(7), V(0, 1), R(1), A(1),
+    4, 0, C(1), V(3, 0), V(3, 1), ERA, C(2), O(SUB, 3), C(0), V(0, 0), V(0, 1) };
+
+static port matching[] = { 1, 0,
+    6, 1, C(0), ERA, V(1, 1), P(2), V(0, 1), ERA, C(3),
+    PINE_NOD(SELECT, 0, 4), V(4, 1), ERA, V(3, 1), I(7), I(42),
+    PINE_NOD(CASE, 2, 1), PINE_NOD(PAIR, 2, 5) };
+
 static port copy[] = { 1, 0,        // λw. let f = λx. x in (f 1, f 2)
     6, 1, C(0),
     ERA, P(5),  V(1, 1), V(1, 0),  A(3), A(4),
@@ -104,7 +113,10 @@ static int check(const char *name, const port *im, const char *want) {
 int main(void) {
     pine_cap = 128;
     pine_ffi[63] = make_nested;
-    int failed = check("gc", nested, "(! (42 (\"x\" 7)))");
+    int failed = check("case", matching, "42");
+    failed += check("entry", saturated, "42");
+    if (pine_itrs != 7) failed++;
+    failed += check("gc", nested, "(! (42 (\"x\" 7)))");
     if (shared->rc != 1) {
         fprintf(stderr, "gc: expected one surviving buffer reference\n");
         failed++;

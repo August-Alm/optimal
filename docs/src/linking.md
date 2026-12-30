@@ -3,7 +3,8 @@
 ## What crosses the library boundary?
 
 `Artifact.save` writes a versioned JSON array containing the format tag,
-payload and a checksum. In `optimal-library-v2` the payload serves several
+payload and a checksum. Rebuild older libraries: their Scott-encoded values
+cannot be mixed with tagged products. In `optimal-library-v3` the payload serves several
 consumers:
 
 | Consumer | Information retained |

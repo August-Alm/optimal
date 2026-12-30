@@ -12,6 +12,7 @@ static void prepare_demand(u64 count) {
     local.expansions = calloc(count, sizeof *local.expansions);
     if (!local.links || !local.identity || !local.waiting || !local.expansions) die("demand allocation failed");
     local.depth = local.labels = 0;
+    local.direct_calls = local.skipped_binders = local.tail_reuses = 0;
     local.epoch = 0;
     memset(local.class_epoch, 0, sizeof local.class_epoch);
     memset(local.instances, 0, sizeof local.instances);
@@ -32,7 +33,7 @@ static inline void push(port left, port right) {
 static inline int positive_aux(port agent, int second) {
     switch (RAW(agent)) {
     case LAM: return !second;
-    case APP: case OPR: return second;
+    case APP: case OPR: case CASE: return second;
     case DUP: case SELECT: return 1;
     default: return 0;
     }
@@ -108,6 +109,9 @@ static void report_demand(void) {
     fprintf(stderr, "slots=%llu fresh=%llu\n", (unsigned long long)local.top, (unsigned long long)fresh);
     fprintf(stderr, "collections=%llu reclaimed=%llu nodes\n",
             (unsigned long long)local.collections, (unsigned long long)local.reclaimed);
+            fprintf(stderr, "direct_calls=%llu skipped_binders=%llu tail_reuses=%llu\n",
+                (unsigned long long)local.direct_calls, (unsigned long long)local.skipped_binders,
+                (unsigned long long)local.tail_reuses);
     for (u64 key = 0; key < definitions; key++)
         fprintf(stderr, "def %u: %llu expansions\n", (unsigned)key, (unsigned long long)local.expansions[key]);
     for (unsigned site = 0; site < 4096; site++) {

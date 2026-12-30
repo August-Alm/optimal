@@ -20,10 +20,31 @@ let rec abstract net count env body =
   if count = 0 then body env
   else lambda net (fun v -> abstract net (count - 1) (v :: env) body)
 
-let construct net count tag fields =
-  abstract net count [] (fun handlers ->
-    let selected = List.nth handlers (count - tag - 1) in
-    List.fold_left (apply net) selected fields)
+let layout count =
+  if count > 4095 then raise (Types.Error "PINE supports at most 4095 constructors per type")
+
+let tree net tag fields target =
+  let fields = Array.of_list fields in
+  let rec build tag start count target =
+    if count = 1 then fields.(start) target else
+    let node, left, right = Net.node net in
+    Net.wire net (if tag = 0 then Pair node else Tagged (tag, node)) target;
+    let half = count / 2 in
+    build 0 start half left;
+    build 0 (start + half) (count - half) right in
+  build tag 0 (Array.length fields) target
+
+let unpack net count payload body =
+  let rec split count source =
+    if count = 1 then [source] else
+    let principal, left, right = Net.select net in
+    Net.wire net principal source;
+    split (count / 2) left @ split (count - count / 2) right in
+  let ports = split (max 2 count) payload in
+  let uses = List.map (fun _ -> ref []) ports in
+  let variables = List.map (fun targets port -> targets := port :: !targets) uses in
+  body (List.rev (List.take count variables));
+  List.iter2 (fun port targets -> Net.distribute net port (List.rev !targets)) ports uses
 
 let operator net op left right target =
   let index, operand, output = Net.node net in
@@ -36,12 +57,7 @@ let world_operator name =
   let index, inputs, payload = List.assoc name Ast.world_operators in
   let body = abstract net (List.length inputs) [] (fun args -> lambda net (fun token ->
     let args = List.fold_left (operator net Push) token (List.rev args) in
-    let pair, updated, result = Net.select net in
-    operator net Call args (Net.wire net (Num index)) pair;
-    let response, status, value = Net.select net in
-    Net.wire net result response;
-    let tuple = construct net 1 0 [Net.wire net status; Net.wire net value] in
-    construct net 1 0 [Net.wire net updated; tuple])) in
+    operator net Call args (Net.wire net (Num index)))) in
   let world = Core.Data ("Io.world", []) in
   let domains = inputs @ [world] in
   let ty = List.fold_right (fun dom cod -> Core.Arr (dom, cod)) domains
@@ -127,18 +143,28 @@ let definition ~io ~float_result net decls resolve expression =
     | Bind (ty, value, body) -> apply net (bind env [ty] body) (emit value) target
     | Con (family, _, tag, fields) ->
         let count = List.length decls.(family).Types.constructors in
-        let ctor = abstract net (List.length fields) [] (fun args ->
-          construct net count tag (List.rev args)) in
-        List.fold_left (apply net) ctor (List.map emit fields) target
+        layout count;
+        let empty = Net.wire net Era in
+        let fields = match List.map emit fields with
+          | [] -> [empty; empty] | [field] -> [field; empty] | fields -> fields in
+        tree net (if count = 1 then 0 else tag + 1) fields target
     | CasesOnData (scrutinee, _, branches, family) ->
         let rows = decls.(family).Types.constructors in
         let alternatives = List.map2 (fun fields body -> List.length fields, body) rows branches in
         let candidates = if List.length rows > 1 then bound else [] in
         select env candidates scrutinee alternatives (fun arm ->
-          let handler fields branch =
-            abstract net (List.length fields) [] (fun args ->
-              arm (fun locs -> lower ~bound:(List.rev fields) (args @ locs) branch)) in
-          List.fold_left (apply net) (emit scrutinee) (List.map2 handler rows branches)) target
+          let handler fields branch target =
+            let principal, payload, result = Net.lam net in
+            Net.wire net principal target;
+            unpack net (List.length fields) payload (fun args ->
+              arm (fun locs -> lower ~bound:(List.rev fields) (args @ locs) branch) result) in
+          fun result ->
+            let count = List.length rows in
+            layout count;
+            let node, handlers, output = Net.node net in
+            emit scrutinee (Case (count, node));
+            tree net 0 (List.map2 handler rows branches) handlers;
+            Net.wire net output result) target
   and bind env fields body =
     abstract net (List.length fields) env (fun locs -> lower ~bound:fields locs body)
   in

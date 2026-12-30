@@ -30,13 +30,72 @@ From either slot, integer division by two finds the agent and its peer.
 Slot zero holds the root. A separate `identity` table lets a fan keep a
 full dynamic identity without enlarging every port.
 
-When demand reaches a `REF`, `call` allocates a batch of nodes, taking
+When demand reaches a `REF`, `instantiate` allocates a batch of nodes, taking
 recycled slots first. A relocation table maps the template's node numbers
 to this instance's addresses. PINE relocates the two slots of each node
 together and records principal connections. A per-expansion stamp lets
 all occurrences of a label share one fresh identity without clearing a
 table of every possible label on each call. Recursion therefore allocates
 the next instance only when needed.
+
+### Direct function entry
+
+Consider `subtract 49 7`. In addition to the two arguments, a compiled
+reference normally has an erased wrapper argument. Ordinary expansion
+would allocate three leading `LAM` nodes only to annihilate each against
+an `APP` already on the demand path.
+
+At load time PINE prepares a second, compact template for eligible
+definitions. It removes the leading lambdas, renumbers the remaining
+nodes and saves the destination of each argument. At run time `enter`
+checks that every required application is both on the demand stack and
+connected to the preceding application. Only then does it instantiate
+the body, wire the arguments in order, and connect the result to the
+outermost caller. This does not force any argument. The body still gets
+fresh fan identities, just as in ordinary expansion.
+
+For `let partial = subtract 49`, a missing application means a lambda
+must survive. PINE keeps the original definition for this case, for
+interrupted paths such as a duplicator, and for bodies that return a
+binder directly. The extra template costs memory per eligible definition,
+not per invocation. The serialized image stays the same.
+
+`PINE_PROFILE=1` reports `direct_calls` and `skipped_binders`. The latter
+counts avoided lambda allocations and annihilations. Logical interaction
+totals still include those annihilations, so the same graph's sequential
+work can be compared across engines.
+
+### Reusing a tail-call frame
+
+Consider a function that builds a list without inspecting its initial tail:
+
+```optml
+def build (n: int) (xs: list): list =
+    if n <= 0 then xs else build (n - 1) (Cons 7 xs)
+```
+
+Direct entry already avoids allocating the three leading lambdas. But the
+recursive branch would still construct three applications for the next
+call, test the counter, and return the next result unchanged. For a
+recognized countdown loop PINE keeps those application nodes instead.
+
+The loader checks the actual wires: the comparison must select a saturated
+self-call, the updated counter must feed its first argument, and the call's
+result must go straight to the selected branch. It prepares a smaller
+template for the remaining work. Here that includes building `Cons 7 xs`.
+The runtime can reuse the demanded application chain because it owns the
+three frames, not because it owns `xs`. The previous list remains live.
+
+On a recursive step with a ready numeric counter, PINE connects the old
+accumulator to the new fragment, replaces the two arguments in place,
+and puts the same application back on the demand stack. The result wire
+stays connected to the original caller. Each step returns to the reducer,
+so collection and scheduling can still interrupt a long loop. The exit
+branch and any unrecognized or suspended control use ordinary entry.
+
+`PINE_PROFILE=1` reports these steps as `tail_reuses`. The optimization
+does not require native compilation or make a lazy accumulator strict.
+Its graph can still grow with the number of iterations.
 
 ## Following demand
 
@@ -126,8 +185,8 @@ worker needs to stop for that publication.
 
 Now consider a list. In `examples/shared_list.opt`, two checksums traverse
 the same 64 elements with different seeds. The first worker to expose
-`Next x rest` sees a Scott constructor: a sequence of lambdas whose body
-applies one selected handler to `x` and `rest`. PINE copies this wiring,
+`Next x rest` sees a tagged `PAIR` with `x` and `rest` in its two slots.
+PINE copies the pair and preserves its constructor tag,
 not the computation that produces the rest of the list.
 
 If `x` is already a number, both handlers receive it directly. A suspended
@@ -138,7 +197,7 @@ The faster worker need not wait for the slower one at every element, and
 neither needs to evaluate a field that both handlers ignore.
 
 The shortcut requires the fields to be separable. If they still depend on
-each other, or the lambda is not a recognized constructor, PINE keeps the
+each other, or the value is not a recognized constructor, PINE keeps the
 second output on a temporary wire until the caller can reconnect it safely.
 
 ### Suspending a reduction

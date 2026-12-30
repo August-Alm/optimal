@@ -269,6 +269,38 @@ static int split_scalar(port agent, port input, u64 output) {
     return 1;
 }
 
+static void expose_product(u64 input) {
+    if (local.allocated + 2 * CUT_LIMIT + max_nodes + 4 >= pine_cap / 2) return;
+    for (unsigned step = 0; step < CUT_LIMIT; step++) {
+        port cursor = local.mem[input];
+        if (RAW(cursor) != VAR || RAW(local.links[cursor >> 17].a) != SELECT) return;
+        pair link = {0};
+        for (unsigned depth = 0; depth < CUT_LIMIT && RAW(cursor) == VAR; depth++) {
+            link = local.links[cursor >> 17];
+            if (RAW(link.a) != SELECT && RAW(link.a) != DUP) return;
+            cursor = link.b;
+        }
+        if (KIND(cursor) != PAIR) return;
+        u64 source = cursor >> 16, dest = link.a >> 16;
+        if (RAW(link.a) == SELECT) {
+            unpack_fields(source, dest, 0);
+        } else {
+            u64 first = mk(), second = mk();
+            for (unsigned side = 0; side < 2; side++) {
+                u64 fan = mk();
+                wire(relocate_agent(link.a, fan, 0), local.mem[source + side]);
+                wire(fan << 16, (first + side) << 16);
+                wire((fan + 1) << 16, (second + side) << 16);
+            }
+            wire(PAIR | first << 16, local.mem[dest]);
+            wire(PAIR | second << 16, local.mem[dest + 1]);
+            rm(source);
+            rm(dest);
+        }
+        local.interactions++;
+    }
+}
+
 static void separate_argument(port edge) {
     u64 chain[2 * CUT_LIMIT];
     unsigned count = 0;
@@ -332,7 +364,17 @@ static port projected_value(port value) {
 
 static port copy_data(cut *copy, port value, unsigned *constructors, unsigned limit) {
     value = projected_value(value);
-    if (RAW(value) == NUM) return value;
+    if (RAW(value) == NUM || value == ERA) return value;
+    if (RAW(value) == PAIR && copy->count < limit) {
+        u64 source = value >> 16, slot = branch_node(copy);
+        if (KIND(value) != PAIR && local.mem[source] != ERA) (*constructors)++;
+        for (unsigned side = 0; side < 2; side++) {
+            port field = copy_data(copy, local.mem[source + side], constructors, limit);
+            if (!field) return 0;
+            wire((slot + side) << 16, field);
+        }
+        return KIND(value) | slot << 16;
+    }
     if (RAW(value) != LAM || copy->count + 2 > limit) return 0;
     u64 first = value >> 16;
     port inner = local.mem[first + 1];
@@ -372,6 +414,7 @@ static port branch_cut(cut *part, port right, u64 parent) {
         callee = link.b;
     }
     if (RAW(callee) != REF || impure[callee >> 4]) return 0;
+    expose_product(input);
     port old = local.mem[input];
     cut copy = {0};
     unsigned constructors = 0;
@@ -403,6 +446,7 @@ static int stream_nested(port agent, u64 parent) {
     for (unsigned depth = 0; depth < 16 && TAG(edge) == VAR && (edge >> 16 & 1); depth++) {
         pair link = local.links[edge >> 17];
         if (RAW(link.a) != APP) break;
+        expose_product(link.a >> 16);
         separate_argument(local.mem[link.a >> 16]);
         edge = link.b;
     }
@@ -657,6 +701,9 @@ static void finish_task(struct reducer *state) {
     current = state;
     coordinator->interactions += local.interactions;
     if (profiling && local.mem) {
+        coordinator->direct_calls += local.direct_calls;
+        coordinator->skipped_binders += local.skipped_binders;
+        coordinator->tail_reuses += local.tail_reuses;
         coordinator->collections += local.collections;
         coordinator->reclaimed += local.reclaimed;
         for (u64 key = 0; key < definitions; key++) coordinator->expansions[key] += local.expansions[key];

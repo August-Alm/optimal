@@ -129,9 +129,9 @@ propagates to both auxiliaries, independently of the label. Against another
 eraser it vanishes. This local rule does not require the evaluator to
 traverse an entire unused argument just to discard it.
 
-## Scott encoding
+## Products and pattern matching
 
-OptML data constructors use the same lambda fragment. **Scott encoding**
+To understand the semantics, start with **Scott encoding**. It
 represents a value as a function accepting one handler per constructor, in
 declaration order. For lists, the following equations describe the wiring:
 
@@ -141,10 +141,38 @@ Cons x xs             = fun nil cons => cons x xs
 match xs with ...     = xs nil_handler (fun x rest => cons_body)
 ```
 
-`Lower.construct` applies the chosen handler to the fields themselves.
-In particular, the `Cons` handler gets the original tail, not the result
-of a recursive fold. A match can inspect the head without demanding the
-tail. No list-specific interaction rule is needed.
+The `Cons` handler gets the original tail, not the result of a recursive
+fold. PINE preserves this behavior without building a chain of lambdas and
+applications for each value.
+
+`Lower.tree` splits the ordered fields at half their length, rounding down
+on the left. For example, a five-tuple becomes
+`PAIR(PAIR(a,b), PAIR(c,PAIR(d,e)))`. A tuple, record or other single
+constructor needs no tag. For a sum, the outer `PAIR` carries the constructor
+number, starting at one. Missing fields are padded with `ERA`, so `Nil` is
+`PAIR₁(ERA,ERA)` and `Cons x xs` is `PAIR₂(x,xs)`.
+
+```text
+		 x        xs                 PAIR(nil_handler, cons_handler)
+			\      /                               |
+			 PAIR₂ ============== CASE₂ ----------+
+															|
+														result
+```
+
+The principal ports meet on the double line. The subscript on `CASE` counts
+alternatives. The tag on `PAIR` chooses a leaf of the balanced handler tree.
+The reducer erases the unused siblings, removes the tag and applies the
+selected handler to the payload. A matching tree of `SELECT` nodes connects
+its fields to their uses. When these nodes are visible, PINE performs the
+whole sequence in one reduction step. A fan can hide part of the tree;
+in that case ordinary graph interactions finish the work.
+
+Why keep `CASE` for a tuple with only one possible handler? In
+`match p with | (_, _) => 42`, the result must wait for the outer pair
+even though neither field is demanded. `SELECT` has only two field wires.
+`CASE` has a separate result wire, so returning the constant still depends
+on exposing `p`. A known pair can be matched at compile time.
 
 ## Values, operators and references
 
@@ -153,13 +181,14 @@ tail. No list-specific interaction rule is needed.
 | `NUM`, `BUF` | Positive leaves for 60-bit payloads and immutable bytes. `DUP` supplies both uses, retaining a buffer reference when needed. |
 | `REF` | A positive reference to a definition. Demand expands a fresh instance, keeping recursive templates finite. |
 | `OPR` | Like `APP` in polarity: left operand at the principal, right at the first auxiliary, result at the second. Arithmetic requires both operands. |
-| `PAIR`, `SELECT` | Unlabelled duals with signs `+ - -` and `- + +`. They annihilate by joining corresponding auxiliaries. |
+| `PAIR`, `SELECT` | Structural duals with signs `+ - -` and `- + +`. They annihilate by joining corresponding auxiliaries. |
+| `CASE` | Signs `- - +`: scrutinee, handler tree, result. Selects a handler without forcing the fields. |
 | `TOK` | A positive world token threads the order of [foreign calls](ffi.md) through `PUSH` and `CALL`. |
 
 A switch (`SWI`) is an operator that demands only its test. Its first
 auxiliary receives a `PAIR` of branches: `else` for zero, `then` for nonzero.
 A `SELECT` routes the chosen branch to the result and erases the other.
-This internal pair is distinct from a Scott-encoded source value.
+The switch uses the same untagged product as a two-tuple.
 
 For example, consider one insertion-sort step:
 

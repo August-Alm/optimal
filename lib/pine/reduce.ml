@@ -18,6 +18,8 @@ let relocate number = function
   | App node -> App (number node)
   | Pair node -> Pair (number node)
   | Select node -> Select (number node)
+  | Tagged (tag, node) -> Tagged (tag, number node)
+  | Case (count, node) -> Case (count, number node)
   | Opr (op, node) -> Opr (op, number node)
   | Dup (label, node) -> Dup (label, number node)
   | Sup (label, node) -> Sup (label, number node)
@@ -27,6 +29,7 @@ let connected root slots removed pairs =
   let node = function
     | Slot index -> Some (index / 2)
     | Lam index | App index | Pair index | Select index
+    | Tagged (_, index) | Case (_, index)
     | Opr (_, index) | Dup (_, index) | Sup (_, index) -> Some index
     | _ -> None in
   let edges = Array.make (Dynarray.length removed) [] in
@@ -106,6 +109,7 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
     decr fuel;
     let index = function
       | Lam node | App node | Pair node | Select node | Opr (_, node)
+      | Tagged (_, node) | Case (_, node)
       | Dup (_, node) | Sup (_, node) -> node | _ -> assert false in
     let row = index left and column = index right in
     let base = Dynarray.length removed in
@@ -115,8 +119,8 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
     let copy = base + 1 in
     let fans label = function
       | Lam _ -> Sup (label, base + 2), Dup (label, base + 3)
-      | App _ | Opr _ -> Dup (label, base + 2), Sup (label, base + 3)
-      | Pair _ | Sup _ -> Dup (label, base + 2), Dup (label, base + 3)
+      | App _ | Opr _ | Case _ -> Dup (label, base + 2), Sup (label, base + 3)
+      | Pair _ | Tagged _ | Sup _ -> Dup (label, base + 2), Dup (label, base + 3)
       | Select _ | Dup _ -> Sup (label, base + 2), Sup (label, base + 3)
       | _ -> assert false in
     let first_fan, second_fan = match left with
@@ -128,6 +132,16 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
     wire second_fan (second column);
     remove row; remove column in
   let residual = ref [] and blocked = ref [] in
+  let rec choose count tag port =
+    if count = 1 then Some port else match port with
+    | Pair node ->
+        let left = count / 2 in
+        let selected, unused = if tag < left then
+          choose left tag (first node), second
+        else choose (count - left) (tag - left) (second node), first in
+        Option.iter (fun _ -> wire (unused node) Era; remove node) selected;
+        selected
+    | _ -> None in
   let rec drain () =
     let changed = ref false in
     while not (Queue.is_empty pending) do
@@ -140,13 +154,27 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
         | Some body -> wire (copy body) (App node); changed := true)
       | Lam left, App right | App right, Lam left
       | Pair left, Select right | Select right, Pair left -> annihilate left right; changed := true
+      | (Case (count, node), ((Pair _ | Tagged _) as value)
+        | ((Pair _ | Tagged _) as value), Case (count, node)) ->
+          let tag, payload = match value with
+            | Pair index -> 0, index
+            | Tagged (tag, index) -> tag - 1, index
+            | _ -> assert false in
+          (match choose count tag (first node) with
+           | None -> blocked := pair :: !blocked
+           | Some handler ->
+               on_switch ();
+               wire (Slot (2 * node)) (Pair payload);
+               wire (App node) handler;
+               changed := true)
       | (Dup (label, left), Sup (other, right) | Sup (other, right), Dup (label, left)) when label = other ->
           annihilate left right; changed := true
-      | (Dup _ as fan), ((Lam _ | Pair _ | Sup _) as agent)
-      | ((Lam _ | Pair _ | Sup _) as agent), (Dup _ as fan)
-      | (Sup _ as fan), ((App _ | Select _ | Opr _) as agent)
-      | ((App _ | Select _ | Opr _) as agent), (Sup _ as fan) when !fuel > 0 ->
+      | (Dup _ as fan), ((Lam _ | Pair _ | Tagged _ | Sup _) as agent)
+      | ((Lam _ | Pair _ | Tagged _ | Sup _) as agent), (Dup _ as fan)
+      | (Sup _ as fan), ((App _ | Case _ | Select _ | Opr _) as agent)
+      | ((App _ | Case _ | Select _ | Opr _) as agent), (Sup _ as fan) when !fuel > 0 ->
           commute fan agent; changed := true
+      | (Tagged (_, node) | Case (_, node)), Era | Era, (Tagged (_, node) | Case (_, node))
       | (Lam node | App node | Pair node | Select node | Dup (_, node) | Sup (_, node) | Opr (_, node)), Era
       | Era, (Lam node | App node | Pair node | Select node | Dup (_, node) | Sup (_, node) | Opr (_, node)) -> distribute node Era; changed := true
       | Dup (_, node), ((Num _ | Buf _) as value) | ((Num _ | Buf _) as value), Dup (_, node) ->

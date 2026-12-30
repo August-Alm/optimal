@@ -164,10 +164,13 @@ Run the comparisons from the repository root:
   branch. These are included in `tasks`. For speedup, compare
   medians against the same fold with one worker.
 
-The engine comparison compiles each of seven programs once, then removes
-polarity tags and demand hints for SINE. This keeps compiler optimizations
-identical, including callback specialization in the set fold. It checks every
-answer and requires equal sequential interaction counts. Times are medians
+The comparison needs the Scott compiler at `80da213` as well as SINE.
+It builds each workload twice. `SINE1`, `SINE4`, `Scott1` and optional
+previous runtimes use the Scott image, with polarity tags and hints removed
+only for SINE. The other PINE columns use the current compiler's tagged
+data. SINE cannot interpret `CASE`. The script checks every answer and
+requires equal sequential interaction counts only for matched Scott images.
+Times are medians
 of five runs in rotating order, excluding compilation, graph loading and
 printing. The two sharing examples use `--fold off`.
 

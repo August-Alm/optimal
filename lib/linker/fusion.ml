@@ -18,11 +18,14 @@ let branches graph inputs fields =
         let pair = match slots.(finish - 1) with Pair node -> 2 * node | _ -> raise Unsupported in
         [pair; pair + 1]
     | _ ->
-        let last, bodies = List.fold_left (fun (index, bodies) count ->
-          let handler = 2 * application slots.(index) in
-          handler + 1, descend binder slots handler count :: bodies) (result - 1, []) fields in
-        if last <> finish then raise Unsupported;
-        List.rev bodies in
+        let count = List.length fields in
+        if finish mod 2 <> 1 || slots.(result - 1) <> Case (count, finish / 2) then raise Unsupported;
+        let rec bodies index count =
+          if count = 1 then [2 * binder slots.(index) + 1] else
+          match slots.(index) with
+          | Pair node -> bodies (2 * node) (count / 2) @ bodies (2 * node + 1) (count - count / 2)
+          | _ -> raise Unsupported in
+        bodies (finish - 1) count in
   result, finish, branches
 
 let compose producer inputs fields arity =

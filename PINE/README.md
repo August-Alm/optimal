@@ -95,7 +95,8 @@ The runtime distinguishes the two orientations of each structural family.
 | Agent | Arity | Meaning |
 | :--- | :---: | :--- |
 | `LAM`, `APP` | 2 | binder and application |
-| `PAIR`, `SELECT` | 2 | switch alternatives and IO responses, and their destructors |
+| `PAIR`, `SELECT` | 2 | products, tagged constructors, branch trees and field decomposition |
+| `CASE` | 2 | strict outer match, with a handler tree and a result wire |
 | `DUP` *l*, `SUP` *l* | 2 | negative and positive fans with a 12-bit site *l* and fresh dynamic identity |
 | `ERA` | 0 | ε |
 | `REF` *d* | 0 | a reference to definition *d*, a closed net with one free port |
@@ -154,11 +155,15 @@ Files: [pine.h](pine.h) (formats, API), [pine.c](pine.c) (engine), [main.c](main
 ### 3.1 Memory layout
 
 * **Port:** 64 bits, `val:48 | ext:12 | tag:4`.
-* **Tags:** `VAR` (an auxiliary slot); nullary `ERA`, `NUM`, `BUF`, `TOK`, `REF` (payload in the upper 60 bits); binary `LAM`, `APP`, `DUP`, `SUP`, `PAIR`, `SELECT`, `OPR` (`val` = even slot address, `ext` = fan label or operator).
+* **Tags:** `VAR` (an auxiliary slot); nullary `ERA`, `NUM`, `BUF`, `TOK`, `REF` (payload in the upper 60 bits); binary `LAM`, `APP`, `DUP`, `SUP`, `PAIR`, `SELECT`, `CASE`, `OPR` (`val` = even slot address).
+* **Extension:** fan label, operator, or data layout. `PAIR` (13) uses zero for products and 1 through 4095 for constructors. `CASE` (15) stores the alternative count. Both field and handler trees split at `count / 2`, with the remainder on the right. The root of a zero- or one-field payload is padded to two slots with `ERA`.
+* **Dispatch:** `CASE` demands a pair at its principal port. Slot 0 supplies the alternatives; slot 1 receives the result. The selected lambda takes an untagged payload. Visible `PAIR`/`SELECT` subtrees are unpacked directly; suspended handlers use ordinary `APP` and `SELECT` wiring.
 * **Memory:** one array of slots. A node is two adjacent slots, its auxiliary ports. Freed nodes form a LIFO free list. Slot 0 is the root.
 * **Principal ports:** a side table records each binary agent and its peer for traversal from an auxiliary port.
 * **Wires:** two auxiliary slots wired together hold each other's `VAR`.
 * **Sizes:** `pine_cap` slots (default 2^28, touched lazily), plus a principal pair, a fan identity and a waiting stack entry per node. A single rewrite must fit in the available space, including all nodes allocated by a reference expansion or FFI call.
+* **Direct entry:** For non-main definitions with two or more leading lambdas and no directly returned binder, the loader also builds a compact template: binder count, ordinary definition with those lambdas removed, then their input destinations in order. `enter` checks the complete `APP` chain against the waiting stack before consuming any frame. A partial or interrupted chain uses ordinary expansion. `PINE_PROFILE=1` reports `direct_calls` and `skipped_binders`. The avoided annihilations still count toward logical interactions and pipeline work, but require no separate reducer steps.
+* **Tail reuse:** `tail_loop` recognizes two-argument `if n <= limit then base else self (n - delta) update` graphs with literal limit and delta, exactly the comparison and self-call redexes, and either a duplicated or exclusively routed accumulator. For a ready numeric counter on the recursive branch, `enter` keeps the wrapper, argument applications and caller result wire. Only the residual graph is instantiated, with fresh fan identities. `tail_reuses` counts these steps. Besides the three binders, logical work includes the counter DUP, two LT steps, EQ, SWI, PAIR/SELECT and SUB, plus one APP/LAM for exclusive routing. The ordinary entry handles the base case and all unsupported shapes.
 * **Collection:** between rewrites, a non-moving mark-and-sweep collector follows auxiliary and principal connections from slot 0 and the waiting stack. This preserves the entire result during nested readback. It returns disconnected nodes to the free list and drops their buffer references without evaluating unused branches. Connected but undemanded nodes remain live.
 * **Threshold:** the first collection normally occurs at 16,384 allocated nodes. Subsequent collections allow twice the surviving node count plus 16,384 nodes, switching to half the remaining headroom near the heap limit. Reusing slots bounds arena growth but does not return touched pages to the OS.
 
@@ -191,7 +196,7 @@ The pool stays fixed for the rest of the run. `PINE_PROFILE=1` reports
 
 While the choice is still open, 64 consecutive expansions of the same
 definition can trigger a stretch of sequential reduction. PINE skips
-scheduler probes for at most 32,768 interactions or until a different
+scheduler probes until a slice reaches 32,768 logical interactions or a different
 reference is demanded, whichever comes first. Collection continues normally.
 An active fold sample, a streaming reservation or a deep potential pipeline
 keeps the scheduler watching. `serial_slices` counts these stretches, even
@@ -223,8 +228,7 @@ it needs that output, then suspends until publication or a paused claim. A numbe
 or buffer is published directly. The two consumers own distinct references
 to a dynamic buffer.
 
-For a Scott constructor, the owner recognizes up to 16 handler lambdas and
-16 field applications. It copies the handler wiring, retains ready buffers,
+For a tagged constructor the owner copies the pair, retains ready buffers,
 and registers a child DUP with the original fan identity for each suspended
 field. Either consumer can claim a child on demand. The 128-entry registry
 is compacted at coordinated stops. If the fields cannot be isolated or the
@@ -234,7 +238,7 @@ If too many unresolved fans remain, the caller resumes the connected graph.
 `pine_cap` bounds the entire graph. Heap pressure requests a coordinated stop
 for collection. Interrupted claims can be retried on the partially reduced
 graph. `PINE_ASYNC=0` restores the comparison policy: freeze all boundary
-fans and stop each lane after at most 65,536 interactions per round.
+fans and stop each lane after at most 65,536 reducer steps per round.
 `PINE_PROFILE=1` reports `rounds`, `fan_rounds` (rounds with boundaries),
 `widest` (peak reserved lanes capped at worker count, not CPU utilization),
 `claims`, `waits`, `scalars` (including buffers)
@@ -265,11 +269,11 @@ and `parallel_sweeps` counts collections using the worker pool.
 
 In asynchronous shared mode, PINE samples demand as a deep stack unwinds.
 The first sample never starts a pipeline. Another sample requires the stack
-to grow by at least 128 entries from a low point, reach at least 256 entries,
-then retreat by more than 32 entries to an application meeting a lambda.
-PINE counts interactions between samples. It allows one extra stage per
-4,096 interactions, capped by the worker count and one stage per 256
-consecutive applications. Leading operators stay on the consumer side.
+to grow by at least 64 entries from a low point, reach at least 128 entries,
+then retreat by more than 16 entries to a two-way match meeting a pair.
+After at least 4,096 interactions between samples, PINE allows one extra
+stage per 3,584 interactions, capped by the worker count and one stage per
+128 consecutive two-way matches. Leading operators stay on the consumer side.
 Fewer than two stages means ordinary reduction. The width stays fixed for
 the lifetime of a pipeline, including across collections.
 
@@ -279,7 +283,7 @@ pure entries and images whose operators are integer addition, subtraction,
 multiplication, equality, less-than and switches. Set `PINE_LINEAR=0` to
 disable it without disabling fan publication or recursive promotion.
 
-Each channel holds at most 16 Scott list cells. On publication the producer
+Each channel holds at most 16 list cells. On publication the producer
 keeps the tail and removes the constructor and its isolated head from its
 region. The queue owns them until the consumer adopts them. Full and empty
 queues suspend lanes. An early result
@@ -413,8 +417,8 @@ ordinary 128-node isolation check still applies before each transfer.
 
 **Recursive branch jobs.** Before sending just `map key`, the scheduler
 tries to send the entire inner operation `map key - right`. The pure call
-on the right must accept a small tree as its last argument. PINE copies at
-normally at most 32 nodes of exposed two-handler Scott constructors and numbers,
+on the right must accept a small tree as its last argument. PINE normally
+copies at most 32 nodes of exposed products, tagged constructors and numbers,
 requiring at least two constructors with fields. It follows duplicator
 outputs to closed data. For numeric arithmetic over a superposition it
 projects only along matching dynamic fan identities. It never expands a

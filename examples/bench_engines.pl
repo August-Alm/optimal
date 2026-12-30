@@ -6,7 +6,11 @@ use File::Temp qw(tempdir);
 my $root = getcwd();
 my $work = tempdir(CLEANUP => 1);
 my $revision = 'ac525baa51094e0f305280f052757b0fcfdb2216';
+my $scott = '80da213e9573e2789627c4ac99c8d082fd9f29e5';
+my $same = @ARGV && $ARGV[0] eq '--same-image';
+shift if $same;
 my $previous = @ARGV ? abs_path(shift) : undef;
+die "Usage: perl examples/bench_engines.pl [--same-image] previous-pine\n" if $same && (!$previous || !-x $previous);
 delete @ENV{grep { /^(PINE|SINE)_/ } keys %ENV};
 $| = 1;
 
@@ -37,6 +41,7 @@ sub sine_image {
         die "Invalid graph length" if $end > @words;
         for ($pos += 2; $pos < $end; $pos++) {
             my $tag = $words[$pos] & 15;
+            die "Cannot translate tagged data to SINE" if $tag == 15 || ($tag == 13 && ($words[$pos] & 0xfff0));
             $words[$pos] = 1 if $tag == 1;
             $words[$pos] += $tags{$tag} - $tag if exists $tags{$tag};
         }
@@ -45,18 +50,26 @@ sub sine_image {
     return pack 'Q*', @words;
 }
 
-build('git', 'archive', "--output=$work/sine.tar", $revision, 'SINE', 'runtime');
-build('tar', '-xf', "$work/sine.tar", '-C', $work);
-build('make', '-C', "$work/SINE", 'sine');
+unless ($same) {
+    build('git', 'archive', "--output=$work/sine.tar", $revision, 'SINE', 'runtime');
+    build('tar', '-xf', "$work/sine.tar", '-C', $work);
+    build('make', '-C', "$work/SINE", 'sine');
+    mkdir "$work/scott" or die $!;
+    build('git', 'archive', "--output=$work/scott.tar", $scott, 'bin', 'lib', 'PINE', 'runtime', 'stdlib', 'dune-project', 'optimal.opam');
+    build('tar', '-xf', "$work/scott.tar", '-C', "$work/scott");
+    build('dune', 'build', '--root', "$work/scott", 'bin/main.exe', '@stdlib');
+}
 build('make', '-C', 'PINE', 'pine');
 build('dune', 'build', 'bin/main.exe', '@stdlib');
 my $libs = "$root/_build/default/stdlib/compiled";
+my $control = "$work/scott/_build/default";
 my $pine = "$root/PINE/pine";
 my $sine = "$work/SINE/sine";
-my @modes = (['SINE1', $sine, 1], ['PINE1', $pine, 1],
+my @modes = (['SINE1', $sine, 1], ['Scott1', $pine, 1], ['PINE1', $pine, 1],
              ['SINE4', $sine, 4], ['auto4', $pine, 4],
              ['private4', $pine, 4, 0], ['shared4', $pine, 4, 1]);
 push @modes, ['prev1', $previous, 1], ['prev4', $previous, 4], ['prevSh4', $previous, 4, 1] if $previous;
+@modes = (['base1', $previous, 1], ['PINE1', $pine, 1], ['base4', $previous, 4], ['auto4', $pine, 4]) if $same;
 chdir $work or die $!;
 write_file('spin.opt', <<'OPT');
 def spin (n: int) (v: int): int = if n <= 0 then v else spin (n - 1) ((v * 3 + 1) % 100003)
@@ -85,7 +98,7 @@ sub measure {
     local $ENV{SINE_WORKERS} = $workers;
     local $ENV{PINE_WORKERS} = $workers;
     local $ENV{PINE_SHARED} = $shared if defined $shared;
-    my $image = $engine eq $sine ? 'graph.sine' : 'graph.pine';
+    my $image = $engine eq $sine ? 'graph.sine' : $label =~ /^(Scott|prev)/ ? 'scott.pine' : 'graph.pine';
     unlink 'output.txt' or die $! if !defined($expected) && -e 'output.txt';
     my $pid = open my $out, '-|';
     die $! unless defined $pid;
@@ -113,13 +126,17 @@ for my $case (['spin', $spin], ['map_parallel', -224255], ['fan_parallel', 40779
     my ($name, $expected, @flags) = @$case;
     my $source = -f "$name.opt" ? "$name.opt" : "$root/examples/$name.opt";
     build("$root/_build/default/bin/main.exe", @flags, $source, 'graph.pine');
-    write_file('graph.sine', sine_image(read_file('graph.pine')));
+    unless ($same) {
+        s{^\Q$libs\E/}{$control/stdlib/compiled/} for @flags;
+        build("$control/bin/main.exe", @flags, $source, 'scott.pine');
+        write_file('graph.sine', sine_image(read_file('scott.pine')));
+    }
     my (@times, $interactions);
     for my $pass (0 .. 4) {
         for my $offset (0 .. $#modes) {
             my $index = ($offset + $pass) % @modes;
             my ($count, $ms) = measure($modes[$index], $name, $expected);
-            if ($modes[$index][2] == 1) {
+            if ($modes[$index][2] == 1 && ($same || $modes[$index][0] ne 'PINE1')) {
                 $interactions //= $count;
                 die "$name differs in sequential work" if $interactions != $count;
             }

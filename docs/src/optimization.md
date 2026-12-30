@@ -70,7 +70,7 @@ after local reduction. Later stages have the following limits in `Fold`:
 ## Fusing traversals
 
 Consider `last_or z (map f (map g xs))` after callback specialization.
-The producer feeds the last argument of a Scott-encoded consumer. Fusion
+The producer feeds the last argument of a consumer that matches with `CASE`. Fusion
 pushes the consumer into each producer branch, leaving other arguments
 dynamic. When the same pair recurs, the linker redirects it to a shared
 residual loop. Repeating the rewrite can fuse the chain. A fan between

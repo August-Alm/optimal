@@ -12,6 +12,12 @@ typedef struct { port a, b; } pair;
 
 u64 pine_cap = 1ull << 28, pine_itrs;
 static port **defs, arg[16];
+static port **entries;
+static struct loop {
+    port limit, delta;
+    u64 work;
+    port body[];
+} **loops;
 static buf **literals;
 static u64 literal_count;
 static u64 na, max_nodes;
@@ -23,6 +29,8 @@ struct reducer {
     pair *links;
     u64 *loc, *identity, *expansions;
     u64 top, fl, allocated, threshold, collections, reclaimed, interactions;
+    u64 direct_calls, skipped_binders, tail_reuses;
+    int round_full;
     u64 depth, labels, epoch;
     u64 credit, tail;
     int lane;
@@ -375,7 +383,124 @@ static inline void allocate_nodes(u64 count) {
     }
 }
 
-static void call(port *d, port a) {
+static void remap_slots(port *start, port *end, const u64 *index) {
+    for (port *edge = start; edge < end; edge++) {
+        if (RAW(*edge) && RAW(*edge) < LAM) continue;
+        u64 target = index[*edge >> 17];
+        *edge = target == UINT64_MAX ? ERA : (target << 17) | (*edge & 0x1ffff);
+    }
+}
+
+static port *direct_entry(const port *def) {
+    u64 nodes = def[0], pairs = def[1], count = 0;
+    port body = def[2];
+    while (RAW(body) == LAM && count < nodes) {
+        body = def[4 + (body >> 16)];
+        count++;
+    }
+    if (count < 2) return NULL;
+    u64 *index = calloc(nodes, sizeof *index);
+    if (!index) die("entry allocation failed");
+    port binder = def[2];
+    for (u64 pos = 0; pos < count; pos++) {
+        index[binder >> 17] = UINT64_MAX;
+        binder = def[4 + (binder >> 16)];
+    }
+    if (RAW(body) == VAR && index[body >> 17] == UINT64_MAX) {
+        free(index);
+        return NULL;
+    }
+    u64 kept = 0;
+    for (u64 node = 0; node < nodes; node++)
+        if (index[node] != UINT64_MAX) index[node] = kept++;
+    port *entry = malloc((4 + 2 * (kept + pairs) + count) * sizeof *entry);
+    if (!entry) die("entry allocation failed");
+    entry[0] = count;
+    entry[1] = kept;
+    entry[2] = pairs;
+    entry[3] = body;
+    port *next = entry + 4;
+    for (u64 node = 0; node < nodes; node++) {
+        if (index[node] == UINT64_MAX) continue;
+        *next++ = def[3 + 2 * node];
+        *next++ = def[4 + 2 * node];
+    }
+    for (u64 pos = 0; pos < 2 * pairs; pos++) *next++ = def[3 + 2 * nodes + pos];
+    binder = def[2];
+    for (u64 pos = 0; pos < count; pos++) {
+        *next++ = def[3 + (binder >> 16)];
+        binder = def[4 + (binder >> 16)];
+    }
+    remap_slots(entry + 3, next, index);
+    free(index);
+    return entry;
+}
+
+static struct loop *tail_loop(port *entry, u64 key) {
+    if (!entry || entry[0] != 3 || entry[2] != 2) return NULL;
+    u64 nodes = entry[1];
+    const port *slots = entry + 4, *pairs = slots + 2 * nodes, *inputs = pairs + 4;
+    if (RAW(inputs[0]) != ERA || RAW(inputs[1]) != DUP) return NULL;
+    const port *call = pairs[0] == PINE_REF(key) ? pairs : pairs + 2;
+    const port *test = call == pairs ? pairs + 2 : pairs;
+    if (call[0] != PINE_REF(key) || RAW(call[1]) != APP || RAW(test[0]) != NUM ||
+        KIND(test[1]) != (OPR | LT << 4)) return NULL;
+    u64 wrapper = call[1] >> 16, compare = test[1] >> 16, counter = inputs[1] >> 16;
+    if (slots[wrapper] != ERA || RAW(slots[wrapper + 1]) != APP) return NULL;
+    u64 left = slots[wrapper + 1] >> 16;
+    if (RAW(slots[left + 1]) != APP) return NULL;
+    u64 right = slots[left + 1] >> 16;
+    unsigned side = slots[counter] == (compare << 16);
+    port step = slots[counter + side];
+    if (slots[counter + !side] != (compare << 16) || KIND(step) != (OPR | SUB << 4)) return NULL;
+    u64 update = step >> 16;
+    if (RAW(slots[update]) != NUM || slots[update + 1] != (left << 16) ||
+        KIND(slots[compare + 1]) != (OPR | EQ << 4)) return NULL;
+    u64 negate = slots[compare + 1] >> 16;
+    if (slots[negate] != PINE_NUM(0) || KIND(slots[negate + 1]) != (OPR | SWI << 4)) return NULL;
+    u64 branch = slots[negate + 1] >> 16;
+    if (KIND(slots[branch]) != PAIR) return NULL;
+    u64 arms = slots[branch] >> 16;
+    port result = entry[3], recursive = slots[arms], destination = inputs[2];
+    int routed = RAW(slots[branch + 1]) == APP;
+    u64 apply = slots[branch + 1] >> 16, handler = recursive >> 16;
+    if (routed) {
+        if (RAW(recursive) != LAM || destination != (apply << 16) || result != ((apply + 1) << 16)) return NULL;
+        destination = slots[handler];
+        recursive = slots[handler + 1];
+        if (destination == (right << 16)) return NULL;
+    } else if (result != ((branch + 1) << 16) || RAW(destination) != DUP) return NULL;
+    if (recursive != ((right + 1) << 16)) return NULL;
+    u64 *index = calloc(nodes, sizeof *index);
+    if (!index) die("loop index allocation failed");
+    u64 control[] = { wrapper, left, right, counter, update, compare, negate, branch, arms };
+    for (unsigned pos = 0; pos < sizeof control / sizeof *control; pos++)
+        index[control[pos] / 2] = UINT64_MAX;
+    if (routed) index[apply / 2] = index[handler / 2] = UINT64_MAX;
+    struct loop *loop = malloc(sizeof *loop + (5 + 2 * nodes) * sizeof(port));
+    if (!loop) die("loop allocation failed");
+    loop->limit = test[0];
+    loop->delta = slots[update];
+    loop->work = 7 + routed;
+    port *body = loop->body, *next = body + 3;
+    u64 kept = 0;
+    for (u64 node = 0; node < nodes; node++) {
+        if (index[node]) continue;
+        index[node] = kept++;
+        *next++ = slots[2 * node];
+        *next++ = slots[2 * node + 1];
+    }
+    body[0] = kept;
+    body[1] = 0;
+    body[2] = slots[right];
+    *next++ = destination;
+    *next++ = slots[arms + 1];
+    remap_slots(body + 2, next, index);
+    free(index);
+    return loop;
+}
+
+static inline void instantiate(port *d) {
     local.epoch++;
     u64 nn = d[0], nr = d[1];
     port *t = d + 3, *r = t + 2 * nn;
@@ -390,7 +515,65 @@ static void call(port *d, port a) {
         record(second, (slot + 1) << 16);
     }
     for (u64 i = 0; i < 2 * nr; i += 2) push(rel(r[i]), rel(r[i + 1]));
+}
+
+static void call(port *d, port a) {
+    instantiate(d);
     wire(rel(d[2]), a);
+}
+
+static void enter(u64 key, port app) {
+    port *entry = entries[key];
+    if (!entry || RAW(app) != APP || local.depth < entry[0] - 1) return call(defs[key], app);
+    u64 count = entry[0], slot = app >> 16;
+    for (u64 pos = 1; pos < count; pos++) {
+        port outer = local.waiting[local.depth - pos];
+        if (RAW(outer) != APP || local.mem[slot + 1] != outer) return call(defs[key], app);
+        slot = outer >> 16;
+    }
+    port *body = entry + 1, *inputs = body + 3 + 2 * (body[0] + body[1]);
+    if (profiling) {
+        local.direct_calls++;
+        local.skipped_binders += count;
+    }
+    struct loop *loop = loops[key];
+    if (loop && local.mem[app >> 16] == ERA && local.depth < pine_cap / 2) {
+        u64 left = local.waiting[local.depth - 1] >> 16;
+        port number = local.mem[left];
+        if (RAW(number) == NUM && INT(number) > INT(loop->limit)) {
+            if (profiling) local.tail_reuses++;
+            port *residual = loop->body, *ends = residual + 3 + 2 * residual[0];
+            instantiate(residual);
+            wire(local.mem[slot], rel(ends[0]));
+            wire(ERA, rel(ends[1]));
+            wire(slot << 16, rel(residual[2]));
+            local.mem[left] = op(SUB, number, loop->delta);
+            push(app, PINE_REF(key));
+            local.waiting[local.depth++] = app;
+            local.interactions += count + loop->work;
+            return;
+        }
+    }
+    instantiate(body);
+    slot = app >> 16;
+    for (u64 pos = 0; pos < count; pos++) {
+        wire(local.mem[slot], rel(inputs[pos]));
+        if (pos + 1 == count) wire(rel(body[2]), local.mem[slot + 1]);
+        rm(slot);
+        if (pos + 1 < count) slot = local.waiting[--local.depth] >> 16;
+    }
+    local.interactions += count;
+}
+
+static inline void unpack_fields(u64 payload, u64 split, int shared) {
+    for (unsigned side = 0; side < 2; side++) {
+        port field = local.mem[payload + side], dest = local.mem[split + side];
+        if (KIND(field) == PAIR && RAW(dest) == SELECT)
+            unpack_fields(field >> 16, dest >> 16, shared);
+        else wire(field, dest);
+    }
+    release_node(payload, shared);
+    release_node(split, shared);
 }
 
 static void run(u64 root);
@@ -405,15 +588,18 @@ static int shared_reserve(void);
 enum { SERIAL_STREAK = 64, SERIAL_SLICE = 32768 };
 
 static inline __attribute__((always_inline)) port reduce_loop(u64 root, int parallel, port repeat) {
-    u64 it = 0;
+    u64 it = 0, started = local.interactions;
     port previous = 0;
     unsigned streak = 0;
     u64 peak = 0, valley = 0, sample = 0;
         for (; local.depth || TAG(local.mem[root]) == VAR || TAG(local.mem[root]) == REF ||
             (parallel && TAG(local.mem[root]) == FUTURE); it++) {
-        if (repeat && it == SERIAL_SLICE) break;
+        if (repeat && local.interactions - started + it >= SERIAL_SLICE) break;
         if (parallel == 2) {
-            if (!(it & 1023) && (async_fans ? atomic_load_explicit(&collect_requested, memory_order_relaxed) : it == 65536)) break;
+            if (!(it & 1023) && (async_fans ? atomic_load_explicit(&collect_requested, memory_order_relaxed) : it == 65536)) {
+                local.round_full = it == 65536;
+                break;
+            }
             if (local.credit < max_nodes + 4 && !shared_reserve()) break;
         } else if (local.allocated >= local.threshold) sweep(1);
         pair next = demand(root, parallel);
@@ -422,11 +608,13 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
         if (parallel == 1 && linear_enabled && !root) {
             if (local.depth < valley) peak = valley = local.depth;
             if (local.depth > peak) peak = local.depth;
-            if (peak >= 256 && peak >= valley + 128 && local.depth + 32 < peak && RAW(a) == APP && RAW(b) == LAM) {
+            if (peak >= 128 && peak >= valley + 64 && local.depth + 16 < peak &&
+                ((KIND(a) == (CASE | 2 << 4) && RAW(b) == PAIR) ||
+                 (RAW(a) == APP && RAW(b) == LAM && peak >= 256))) {
                 peak = valley = local.depth;
-                u64 work = it - sample;
+                u64 work = local.interactions + it - sample;
                 int repeated = sample != 0;
-                sample = it;
+                sample = local.interactions + it;
                 if (repeated && work >= 4096 && pipeline(root, work)) continue;
             }
         }
@@ -446,11 +634,12 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
             if (parallel == 2) local.recent[local.epoch & 15] = b;
             if (parallel == 1 && !shared_mode && local.budget > 1 && strict_call(a, b)) continue;
             if (profiling) local.expansions[b >> 4]++;
-            call(defs[b >> 4], a);
+            enter(b >> 4, a);
             if (parallel == 1 && choosing_pool && !local.sample_slot && !local.stream_width) {
                 streak = b == previous ? streak + 1 : 1;
                 previous = b;
-                if (streak >= SERIAL_STREAK && (!linear_enabled || local.depth < 128)) {
+                if (streak >= SERIAL_STREAK && (!linear_enabled || local.depth < 32 ||
+                    (local.depth < 128 && KIND(local.waiting[local.depth - 16]) != (CASE | 2 << 4)))) {
                     local.interactions += it + 1;
                     return b;
                 }
@@ -477,7 +666,7 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
             local.mem[wrapper] = ERA;
             local.mem[left] = b;
             if (profiling) local.expansions[ref >> 4]++;
-            call(defs[ref >> 4], APP | (wrapper << 16));
+            enter(ref >> 4, APP | (wrapper << 16));
             continue;
         }
         if (parallel && (local.pending || local.sample_slot || local.last) && TAG(a) == OPR &&
@@ -489,6 +678,41 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
         u64 x = a >> 16, y = b >> 16;
         if (RAW(a) < CON) drop(a), drop(b);
         else if (RAW(b) >= CON) {
+            if (RAW(a) == CASE && RAW(b) == PAIR) {
+                u64 count = KIND(a) >> 4, tag = KIND(b) >> 4;
+                if (!count || tag > count || (!tag && count != 1)) die("invalid constructor tag");
+                if (tag) tag--;
+                port handlers = local.mem[x];
+                while (count > 1) {
+                    u64 left = count / 2, side = tag >= left;
+                    if (side) tag -= left;
+                    count = side ? count - left : left;
+                    if (KIND(handlers) == PAIR) {
+                        u64 slot = handlers >> 16;
+                        wire(ERA, local.mem[slot + !side]);
+                        handlers = local.mem[slot + side];
+                        release_node(slot, parallel == 2);
+                    } else {
+                        u64 split = allocate_node(parallel == 2);
+                        local.mem[split + !side] = ERA;
+                        wire(SELECT | split << 16, handlers);
+                        handlers = (split + side) << 16;
+                    }
+                }
+                if (RAW(handlers) == LAM) {
+                    u64 handler = handlers >> 16;
+                    port binder = local.mem[handler];
+                    if (RAW(binder) == SELECT) unpack_fields(y, binder >> 16, parallel == 2);
+                    else wire(PAIR | y << 16, binder);
+                    wire(local.mem[handler + 1], local.mem[x + 1]);
+                    release_node(handler, parallel == 2);
+                    release_node(x, parallel == 2);
+                } else {
+                    wire(PAIR | y << 16, x << 16);
+                    wire(APP | x << 16, handlers);
+                }
+                continue;
+            }
             if ((RAW(a) == LAM && RAW(b) == APP) || (RAW(a) == APP && RAW(b) == LAM) ||
                 (RAW(a) == PAIR && RAW(b) == SELECT) || (RAW(a) == SELECT && RAW(b) == PAIR) ||
                 (TAG(a) == DUP && TAG(b) == DUP && RAW(a) != RAW(b) &&
@@ -574,7 +798,13 @@ void pine_load(const port *im) {
         sweep(0);
         drop(local.mem[0]);
         for (u64 index = 0; index < na && index < 16; index++) drop(arg[index]);
-        for (u64 index = 0; index < definitions; index++) free(defs[index]);
+        for (u64 index = 0; index < definitions; index++) {
+            free(defs[index]);
+            free(entries[index]);
+            free(loops[index]);
+        }
+        free(entries);
+        free(loops);
         for (u64 index = 0; index < literal_count; index++) free(literals[index]);
         free(defs);
         free(literals);
@@ -592,12 +822,19 @@ void pine_load(const port *im) {
         memcpy(literals[i]->d, im, n), im += (n + 7) / 8;
     }
     defs = malloc(nd * sizeof *defs);
+    entries = calloc(nd, sizeof *entries);
+    loops = calloc(nd, sizeof *loops);
+    if (!entries || !loops) die("entry allocation failed");
     for (u64 i = 0; i < nd; i++) {
         u64 n = 3 + 2 * (im[0] + im[1]);
         port *d = defs[i] = malloc(n * 8);
         if (im[0] > mx) mx = im[0];
         for (u64 j = 0; j < n; j++, im++)
             d[j] = j > 1 && TAG(*im) == BUF ? (port)literals[*im >> 4] | BUF : *im;
+        if (i) {
+            entries[i] = direct_entry(d);
+            loops[i] = tail_loop(entries[i], i);
+        }
     }
     max_nodes = mx;
     free(local.mem), free(local.loc);
