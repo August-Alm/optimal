@@ -1254,6 +1254,24 @@ def main: int =
 		"def main: Io.t<unit> =\n  do Io\n" ^
 		(String.split_on_char '\n' body |> List.map (fun line -> "    " ^ line) |> String.concat "\n") in
 	let action stage body = io_client stage (io_main body) in
+	let io_work = io_client Fold.Off {|
+def spin (n: int) (acc: int): int = if n <= 0 then acc else spin (n - 1) (acc + 1)
+def main: Io.t<unit> =
+	do Io
+		let! line = Io.get_line
+		let! _ = Io.put_str "before:"
+		return! Io.put_line (if spin 5000 42 - spin 5000 0 = 42 then line else "bad")
+|} in
+	List.iter (fun workers ->
+		assert (run_bytes ~workers ~auto:2 ~min_tasks:1 "ok\n" io_work = "before:ok\n")) [4; 8];
+	let io_echo = io_client Fold.Off {|
+def forever (n: int): int = forever (n + 1)
+def main: Io.t<unit> =
+	do Io
+		let! line = Io.get_line
+		return! Io.put_line (if true then line else if forever 0 + forever 1 = 0 then "bad" else "no")
+|} in
+	assert (run_bytes ~auto:0 "echo\n" io_echo = "echo\n");
 	assert (run_image (link [result] {|
 import Result
 def main: int =

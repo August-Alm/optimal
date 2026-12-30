@@ -191,6 +191,16 @@ future) starts the private pool. Before that, a validated linear pipeline
 or two strict regions meeting at the same single duplicator can start the
 [shared pool](shared.h). The fan test requires a pure entry point, asynchronous
 fans and a closed producer containing a reference. It never forces the producer.
+
+For an IO entry point with asynchronous fans enabled, the caller can also
+start the shared pool before sampling a private stream. Both operands of a
+strict built-in operation must pass the bounded region walk and each must
+contain a pure reference. A duplicator boundary additionally requires a
+ready number or buffer, a pure reference, or an isolated pure producer.
+World tokens, `PUSH`, `CALL` and impure references cannot cross the cut.
+The IO continuation stays on the caller. This does not enable linear
+pipelines for IO images.
+
 The pool stays fixed for the rest of the run. `PINE_PROFILE=1` reports
 `scheduler=0` for no pool, `1` for private heaps and `2` for the shared heap.
 

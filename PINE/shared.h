@@ -805,11 +805,19 @@ static void shared_stop(void) {
         (unsigned long long)region_reclaimed, (unsigned long long)region_traced);
 }
 
+static int pure_producer(pair fan) {
+    if (TAG(fan.b) == NUM || TAG(fan.b) == BUF) return 1;
+    if (TAG(fan.b) == REF) return !impure[fan.b >> 4];
+    cut producer;
+    return isolate(&producer, fan.b, fan.a);
+}
+
 static int region_edge(cut *part, port edge, port boundary) {
     if (TAG(edge) == VAR && RAW(local.links[edge >> 17].a) == DUP) {
         u64 node = edge >> 17;
         if (!frozen(node)) {
             if (barrier_count == CUT_LIMIT) return 0;
+            if (impure[0] && !pure_producer(local.links[node])) return 0;
             barriers[barrier_count++] = node;
         }
         return 1;
@@ -1049,7 +1057,11 @@ static void shared_offer(port agent) {
     if (code >= SWI || TAG(local.mem[slot]) != VAR || local.epoch < local.retry_epoch[code]) return;
     if (local.allocated + workers * (max_nodes + 261) >= pine_cap / 2) return;
     barrier_count = 0;
-    if (!region(local.links[slot / 2].b, agent) || !region(local.mem[slot], slot << 16)) return;
+    if (!region(local.links[slot / 2].b, agent) || !region(local.mem[slot], slot << 16)) {
+        barrier_count = 0;
+        return;
+    }
+    if (choosing_pool) shared_start();
     u64 roots[MAX_WORKERS] = {detach_left(agent), slot};
     detached[0] = (pair){agent, roots[0]};
     unsigned width = 2;

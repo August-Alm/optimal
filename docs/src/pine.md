@@ -173,6 +173,15 @@ this choice once, before handing off work. It never moves live tasks
 between schedulers, even if the program later changes its pattern of sharing.
 Use `PINE_SHARED=0` to force private heaps or `PINE_SHARED=1` to force sharing.
 
+An IO program can also start shared workers for pure computations. For
+example, before writing `report left ++ report right`, the caller can
+evaluate the two reports concurrently. PINE checks both strict operands
+and the producers behind any shared duplicators. The world token and IO
+operations stay on the caller, and concatenation preserves the original
+order even when the right report finishes first. Each report may invoke
+native scalar functions; the scheduler splits the surrounding graph, not
+the recursive calls inside generated C.
+
 What if the caller spends most of its time in a recursive arithmetic loop?
 Before starting a pool, PINE can temporarily stop looking for parallel work
 when it repeatedly expands the same definition. A different reference or a

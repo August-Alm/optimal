@@ -524,6 +524,10 @@ static void offer(port agent) {
     if (local.sample_slot && (local.stream_right || slot == local.sample_slot ||
                               local.epoch - local.sample_epoch >= SAMPLE_EXPANSIONS)) return;
     if (local.epoch < local.retry_epoch[code]) return;
+    if (choosing_pool && async_fans && impure[0] && !local.sample_slot && !local.stream_width) {
+        shared_offer(agent);
+        if (shared_mode) return;
+    }
     if (!quadratic && local.budget >= 3 && !local.sample_slot &&
         ((!local.stream_width && !local.pending) || local.nested_stream)) {
         port right = local.mem[slot];
