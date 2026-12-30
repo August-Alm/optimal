@@ -19,7 +19,7 @@ type t = {
   groups : group list;
 } [@@deriving yojson]
 
-let version = "optimal-library-v1"
+let version = "optimal-library-v2"
 
 let fingerprint library =
   to_yojson library |> Yojson.Safe.to_string |> Digest.string |> Digest.to_hex
@@ -36,5 +36,6 @@ let load path =
         | Ok library ->
             if fingerprint library <> checksum then fail "library checksum mismatch";
             library)
+    | `List (`String "optimal-library-v1" :: _) -> fail "recompile this library with the PINE compiler"
     | _ -> fail "unsupported library format"
   with Yojson.Json_error message -> fail message

@@ -20,10 +20,9 @@
 
 - [The compilation pipeline](architecture.md)
 - [Inferring ranks](rank-analysis.md)
-- [Sharing graphs](sharing-graphs.md)
+- [Polarized interaction combinators](polarity.md)
 - [Graph templates and linking](linking.md)
 - [Optimizing interaction nets](optimization.md)
 - [Native scalar compilation](native.md)
 - [The C interface](ffi.md)
-- [Polarized interaction combinators](polarity.md)
-- [PINE: reduction and parallelism](pine.md)
+- [PINE runtime](pine.md)

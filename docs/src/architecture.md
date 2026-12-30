@@ -78,7 +78,7 @@ through these OCaml modules to see where each representation changes:
 | `Desugar` | Erase static arguments and resolve relative references. |
 | `Analyze` | Check erased terms, eliminate local lets and infer rank schemes. |
 | `Scalar` | Select eligible native groups and generate graph wrappers. |
-| `Lower` | Turn erased expressions into graph templates with local fan labels. |
+| `Lower` | Turn erased expressions into [polarized graph templates](polarity.md) with local fan labels. |
 | `Package` | Assemble checked groups and templates into a library artifact. |
 | `Compile` | Check the client entry point in the environment of the imports. |
 | `Link` | Select reachable instances, specialize callbacks and plan relocations. |

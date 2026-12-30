@@ -8,7 +8,7 @@
 typedef struct { port a, b; } pair;
 
 #define KIND(p)  ((p) & 0xFFFF)
-#define ISVAL(p) (TAG(p) - NUM < 3)     // NUM, BUF or TOK
+#define ISVAL(p) (RAW(p) - NUM < 3)     // NUM, BUF or TOK
 
 u64 pine_cap = 1ull << 28, pine_itrs;
 static port **defs, arg[16];
@@ -33,9 +33,10 @@ struct reducer {
     unsigned budget, pending, worker_id;
     unsigned attempts[SWI];
     u64 retry_epoch[SWI];
-    u64 sample_slot, sample_epoch, stream_code;
+    u64 sample_slot, sample_epoch, stream_code, nested_epoch;
     port sample_left, sample_right;
-    unsigned stream_base, stream_width, stream_right;
+    unsigned stream_base, stream_width, stream_right, nested_stream;
+    port split_branch;
     struct task *outstanding[MAX_WORKERS];
     struct task *blocked;
     int remote;
@@ -46,21 +47,23 @@ static _Thread_local struct reducer primary, *current;
 
 static void die(const char *s) { fprintf(stderr, "pine: %s\n", s); exit(1); }
 
-static inline u64 mk(void) {
+static inline u64 allocate_node(int reserved) {
     local.allocated++;
     if (local.fl) {
         u64 n = local.fl;
         local.fl = local.mem[n];
-        if (local.lane) local.credit--;
+        if (reserved) local.credit--;
         return n;
     }
-    if (local.lane) die("shared allocation exceeded reservation");
+    if (reserved) die("shared allocation exceeded reservation");
     if (local.top == pine_cap) die("out of memory");
     return (local.top += 2) - 2;
 }
 
-static inline void rm(u64 n) {
-    if (local.lane) {
+static inline u64 mk(void) { return allocate_node(local.lane); }
+
+static inline void release_node(u64 n, int reserved) {
+    if (reserved) {
         if (!local.fl) local.tail = n;
         local.credit++;
     }
@@ -69,9 +72,12 @@ static inline void rm(u64 n) {
     local.fl = n;
 }
 
+static inline void rm(u64 n) { release_node(n, local.lane); }
+
 static __attribute__((noinline)) void offer(port agent);
 static int join_operand(u64 slot);
 static int shared_mode;
+static int choosing_pool;
 static int async_fans;
 static _Atomic int collect_requested;
 static void shared_offer(port agent);
@@ -335,27 +341,53 @@ static int separate(cut *part) {
 }
 
 static inline port rel(port p) {
-    if (TAG(p) == DUP) {
+    if (RAW(p) - 1 < 7) return p;
+    u64 slot = local.loc[p >> 17];
+    if (RAW(p) == DUP || RAW(p) == SUP) {
         u64 site = KIND(p) >> 4;
         if (local.class_epoch[site] != local.epoch) {
             local.class_epoch[site] = local.epoch;
             local.class_id[site] = ++local.labels;
             if (profiling) local.instances[site]++;
         }
-        local.identity[local.loc[p >> 17] >> 1] = local.class_id[site];
+        local.identity[slot >> 1] = local.class_id[site];
     }
-    return TAG(p) - 1 < 7 ? p : KIND(p) | (local.loc[p >> 17] + (p >> 16 & 1)) << 16;
+    return (p & 0x1FFFF) | slot << 16;
+}
+
+static inline void allocate_nodes(u64 count) {
+    u64 *loc = local.loc, slot = local.fl, used = 0;
+    port *mem = local.mem;
+    while (used < count && slot) {
+        loc[used++] = slot;
+        slot = mem[slot];
+    }
+    local.fl = slot;
+    local.allocated += count;
+    if (local.lane) {
+        if (used != count) die("shared allocation exceeded reservation");
+        local.credit -= count;
+    } else if (used < count) {
+        u64 first = local.top;
+        if (count - used > (pine_cap - first) / 2) die("out of memory");
+        local.top += 2 * (count - used);
+        for (; used < count; used++, first += 2) loc[used] = first;
+    }
 }
 
 static void call(port *d, port a) {
     local.epoch++;
     u64 nn = d[0], nr = d[1];
     port *t = d + 3, *r = t + 2 * nn;
-    for (u64 i = 0; i < nn; i++) local.loc[i] = mk();
-    for (u64 i = 0; i < 2 * nn; i++) {
-        u64 slot = local.loc[i / 2] + (i & 1);
-        local.mem[slot] = rel(t[i]);
-        record(local.mem[slot], slot << 16);
+    allocate_nodes(nn);
+    for (u64 i = 0; i < nn; i++) {
+        u64 slot = local.loc[i];
+        port first = rel(t[2 * i]);
+        port second = rel(t[2 * i + 1]);
+        local.mem[slot] = first;
+        local.mem[slot + 1] = second;
+        record(first, slot << 16);
+        record(second, (slot + 1) << 16);
     }
     for (u64 i = 0; i < 2 * nr; i += 2) push(rel(r[i]), rel(r[i + 1]));
     wire(rel(d[2]), a);
@@ -364,15 +396,22 @@ static void call(port *d, port a) {
 static void run(u64 root);
 static void shared_start(void);
 static void shared_stop(void);
+static int pipeline_enabled(void);
+static void try_shared_fan(port agent);
 static int shared_reserve(void);
 #include "parallel.h"
 
 // Each slot is read just before it is linked: an earlier link may have changed it.
-static inline __attribute__((always_inline)) void reduce(u64 root, int parallel) {
+enum { SERIAL_STREAK = 64, SERIAL_SLICE = 32768 };
+
+static inline __attribute__((always_inline)) port reduce_loop(u64 root, int parallel, port repeat) {
     u64 it = 0;
+    port previous = 0;
+    unsigned streak = 0;
     u64 peak = 0, valley = 0, sample = 0;
         for (; local.depth || TAG(local.mem[root]) == VAR || TAG(local.mem[root]) == REF ||
             (parallel && TAG(local.mem[root]) == FUTURE); it++) {
+        if (repeat && it == SERIAL_SLICE) break;
         if (parallel == 2) {
             if (!(it & 1023) && (async_fans ? atomic_load_explicit(&collect_requested, memory_order_relaxed) : it == 65536)) break;
             if (local.credit < max_nodes + 4 && !shared_reserve()) break;
@@ -380,7 +419,7 @@ static inline __attribute__((always_inline)) void reduce(u64 root, int parallel)
         pair next = demand(root, parallel);
         port a = next.a, b = next.b;
         if (!b) break;
-        if (parallel == 1 && shared_mode && linear_enabled && !root) {
+        if (parallel == 1 && linear_enabled && !root) {
             if (local.depth < valley) peak = valley = local.depth;
             if (local.depth > peak) peak = local.depth;
             if (peak >= 256 && peak >= valley + 128 && local.depth + 32 < peak && RAW(a) == APP && RAW(b) == LAM) {
@@ -397,10 +436,25 @@ static inline __attribute__((always_inline)) void reduce(u64 root, int parallel)
             continue;
         }
         if (TAG(b) == REF) {
+            if (repeat && b != repeat) {
+                if (TAG(a) != VAR) {
+                    if (local.depth == pine_cap / 2) die("demand: path overflow");
+                    local.waiting[local.depth++] = a;
+                }
+                break;
+            }
             if (parallel == 2) local.recent[local.epoch & 15] = b;
             if (parallel == 1 && !shared_mode && local.budget > 1 && strict_call(a, b)) continue;
             if (profiling) local.expansions[b >> 4]++;
             call(defs[b >> 4], a);
+            if (parallel == 1 && choosing_pool && !local.sample_slot && !local.stream_width) {
+                streak = b == previous ? streak + 1 : 1;
+                previous = b;
+                if (streak >= SERIAL_STREAK && (!linear_enabled || local.depth < 128)) {
+                    local.interactions += it + 1;
+                    return b;
+                }
+            }
             continue;
         }
         if (parallel == 2 && TAG(a) == OPR && TAG(local.mem[a >> 16]) == FUTURE &&
@@ -431,10 +485,10 @@ static inline __attribute__((always_inline)) void reduce(u64 root, int parallel)
             local.waiting[local.depth++] = a;
             break;
         }
-        if (TAG(a) < TAG(b)) { port t = a; a = b; b = t; }
+        if (RAW(b) >= CON && TAG(a) < TAG(b)) { port t = a; a = b; b = t; }
         u64 x = a >> 16, y = b >> 16;
-        if (TAG(a) < CON) drop(a), drop(b);
-        else if (TAG(b) >= CON) {
+        if (RAW(a) < CON) drop(a), drop(b);
+        else if (RAW(b) >= CON) {
             if ((RAW(a) == LAM && RAW(b) == APP) || (RAW(a) == APP && RAW(b) == LAM) ||
                 (RAW(a) == PAIR && RAW(b) == SELECT) || (RAW(a) == SELECT && RAW(b) == PAIR) ||
                 (TAG(a) == DUP && TAG(b) == DUP && RAW(a) != RAW(b) &&
@@ -446,7 +500,8 @@ static inline __attribute__((always_inline)) void reduce(u64 root, int parallel)
                     profile_fan(a, b);
                     profile_fan(b, a);
                 }
-                u64 p = mk(), q = mk(), r = mk(), s = mk();
+                u64 p = allocate_node(parallel == 2), q = allocate_node(parallel == 2);
+                u64 r = allocate_node(parallel == 2), s = allocate_node(parallel == 2);
                 local.mem[p] = r << 16, local.mem[r] = p << 16;
                 local.mem[p + 1] = s << 16, local.mem[s] = (p + 1) << 16;
                 local.mem[q] = (r + 1) << 16, local.mem[r + 1] = q << 16;
@@ -456,32 +511,42 @@ static inline __attribute__((always_inline)) void reduce(u64 root, int parallel)
                 wire(relocate_agent(a, r, positive_aux(b, 0)), local.mem[y]);
                 wire(relocate_agent(a, s, positive_aux(b, 1)), local.mem[y + 1]);
             }
-            rm(x), rm(y);
-        } else if (TAG(a) == OPR && ISVAL(b)) {
+            release_node(x, parallel == 2);
+            release_node(y, parallel == 2);
+        } else if (RAW(a) == OPR && ISVAL(b)) {
             u64 o = a >> 4 & 0x7FF;
             port c = local.mem[x];
             if (parallel && o == PUBLISH) {
                 publish(c, b);
                 wire(b, local.mem[x + 1]);
-                rm(x);
+                release_node(x, parallel == 2);
             } else if (o == SWI) {
-                u64 k = b >> 4 != 0, u = mk();
+                u64 k = b >> 4 != 0, u = allocate_node(parallel == 2);
                 local.mem[u + !k] = ERA;
                 wire((u + k) << 16, local.mem[x + 1]);
                 wire(SELECT | u << 16, local.mem[x]);
-                rm(x);
+                release_node(x, parallel == 2);
             } else if (ISVAL(c)) {
                 wire(a & FLIP << 4 ? op(o, c, b) : op(o, b, c), local.mem[x + 1]);
-                rm(x);
+                release_node(x, parallel == 2);
             } else local.mem[x] = b, wire(a ^ FLIP << 4, c);
         } else {
             if (TAG(b) == BUF) retain(BUFP(b));
             wire(b, local.mem[x]);
             wire(b, local.mem[x + 1]);
-            rm(x);
+            release_node(x, parallel == 2);
         }
     }
     local.interactions += it;
+    return 0;
+}
+
+static inline __attribute__((always_inline)) void reduce(u64 root, int parallel) {
+    port repeat;
+    while ((repeat = reduce_loop(root, parallel, 0))) {
+        serial_slices++;
+        reduce_loop(root, 0, repeat);
+    }
 }
 
 #include "shared.h"

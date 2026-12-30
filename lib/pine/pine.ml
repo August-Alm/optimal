@@ -23,7 +23,8 @@ let data_of_yojson = function
 
 type port =
     Slot of int
-  | Era | Con of int | Dup of int * int
+  | Era | Lam of int | App of int | Pair of int | Select of int
+  | Dup of int * int | Sup of int * int
   | Num of int | Buf of data | Ref of int | Opr of operator * int
 [@@deriving yojson]
 
@@ -41,12 +42,12 @@ let demand_hints (image : image) =
     let slots = graph.slots in
     let first node = slots.(2 * node) and second node = slots.(2 * node + 1) in
     match graph.root with
-    | Con root when first root = Era ->
+    | Lam root when first root = Era ->
         (match second root with
-        | Con left ->
+        | Lam left ->
               let principal = Array.make (Array.length slots / 2) (Era, Era) in
               let index port peer = match port with
-                | Con node | Opr (_, node) -> principal.(node) <- port, peer
+                | App node | Opr (_, node) -> principal.(node) <- port, peer
                 | _ -> () in
               Array.iteri (fun slot port -> index port (Slot slot)) slots;
               List.iter (fun (a, b) -> index a b; index b a) graph.redexes;
@@ -68,23 +69,23 @@ let demand_hints (image : image) =
                         demand true arg lor demand true (first node)
                     | Opr (Swi, _), test ->
                         let branches = match first node with
-                          | Con pair -> demand scalar (first pair) land demand scalar (second pair)
+                          | Pair pair -> demand scalar (first pair) land demand scalar (second pair)
                           | _ -> 0 in
                         demand true test lor branches
-                    | Con _, Slot inner when inner mod 2 = 1 ->
+                    | App _, Slot inner when inner mod 2 = 1 ->
                         (match principal.(inner / 2) with
-                        | Con _, Ref key when first (inner / 2) = Era && proven.(key) = Strict_one ->
+                        | App _, Ref key when first (inner / 2) = Era && proven.(key) = Strict_one ->
                           demand true (first node)
-                        | Con _, Slot wrapper when wrapper mod 2 = 1 ->
+                        | App _, Slot wrapper when wrapper mod 2 = 1 ->
                             (match principal.(wrapper / 2) with
-                          | Con _, Ref key when first (wrapper / 2) = Era && proven.(key) = Strict_pair ->
+                          | App _, Ref key when first (wrapper / 2) = Era && proven.(key) = Strict_pair ->
                                 demand true (first (inner / 2)) lor demand true (first node)
                             | _ -> 0)
                         | _ -> 0)
                     | _ -> 0)
                 | _ -> 0 in
                 (match second left with
-                | Con right ->
+                | Lam right ->
                   bind 2 (2 * right);
                   if demand false (second right) = 3 then Strict_pair else Unknown
                 | body -> if demand false body = 1 then Strict_one else Unknown)
@@ -101,68 +102,7 @@ let demand_hints (image : image) =
   done;
   proven
 
-let polarize graph =
-  let nodes = Array.length graph.slots / 2 in
-  let family = Array.make nodes `Lambda in
-  let pairs = Array.make nodes false in
-  let classify = function
-    | Dup (_, node) -> family.(node) <- `Fan
-    | Opr (op, node) ->
-        family.(node) <- `Operator;
-        (match op with
-        | Swi -> (match graph.slots.(2 * node) with Con pair -> pairs.(pair) <- true | _ -> ())
-        | Call -> (match graph.slots.(2 * node + 1) with
-            | Con pair ->
-                pairs.(pair) <- true;
-                (match graph.slots.(2 * pair + 1) with Con result -> pairs.(result) <- true | _ -> ())
-            | _ -> ())
-        | _ -> ())
-    | _ -> () in
-  classify graph.root;
-  Array.iter classify graph.slots;
-  List.iter (fun (left, right) -> classify left; classify right) graph.redexes;
-  let edges = Array.make (nodes + 1) [] in
-  let endpoint = function
-    | Slot slot ->
-        let node = slot / 2 in
-        node, (if slot mod 2 = 0 && family.(node) <> `Fan && not pairs.(node) then 1 else -1)
-    | Con node | Opr (_, node) | Dup (_, node) -> node, 1
-    | _ -> nodes, 1 in
-  let connect left right =
-    if left <> Era && right <> Era then begin
-      let source, first = endpoint left and target, second = endpoint right in
-      let factor = -first * second in
-      edges.(source) <- (target, factor) :: edges.(source);
-      edges.(target) <- (source, factor) :: edges.(target)
-    end in
-  Array.iteri (fun slot peer -> match peer with
-    | Slot other when other < slot -> ()
-    | _ -> connect (Slot slot) peer) graph.slots;
-  List.iter (fun (left, right) -> connect left right) graph.redexes;
-  let signs = Array.make (nodes + 1) 0 and pending = Stack.create () in
-  let assign node sign =
-    if signs.(node) = 0 then (signs.(node) <- sign; Stack.push node pending)
-    else if signs.(node) <> sign then invalid_arg (Printf.sprintf "PINE: inconsistent polarity at node %d" node) in
-  let propagate () =
-    while not (Stack.is_empty pending) do
-      let node = Stack.pop pending in
-      List.iter (fun (peer, factor) -> assign peer (factor * signs.(node))) edges.(node)
-    done in
-  assign nodes 1;
-  let root, factor = endpoint graph.root in
-  assign root factor;
-  Array.iteri (fun node role -> if role = `Operator then assign node (-1)) family;
-  propagate ();
-  Array.init nodes (fun node ->
-    if signs.(node) = 0 then (assign node 1; propagate ());
-    let positive = signs.(node) > 0 in
-    match family.(node) with
-    | `Fan -> if positive then 12 else 9
-    | `Operator -> 10
-    | `Lambda when pairs.(node) -> if positive then 13 else 14
-    | `Lambda -> if positive then 8 else 11)
-
-let encode ?(opcode = fun name -> (Operators.find name).code) ?tags buffers port =
+let encode ?(opcode = fun name -> (Operators.find name).code) buffers port =
   let pack value shift tag =
     Int64.(logor (shift_left (of_int value) shift) tag)
   in
@@ -180,10 +120,12 @@ let encode ?(opcode = fun name -> (Operators.find name).code) ?tags buffers port
       in
       pack node 17 (Int64.of_int ((code lsl 4) lor 10))
   | Ref number -> pack number 4 5L
-    | Con node -> pack node 17 (match tags with None -> 8L | Some tags -> Int64.of_int tags.(node))
-  | Dup (label, node) ->
-      let tag = match tags with None -> 9 | Some tags -> tags.(node) in
-      pack node 17 (Int64.of_int ((label lsl 4) lor tag))
+  | Lam node -> pack node 17 8L
+  | App node -> pack node 17 11L
+  | Pair node -> pack node 17 13L
+  | Select node -> pack node 17 14L
+  | Dup (label, node) -> pack node 17 (Int64.of_int ((label lsl 4) lor 9))
+  | Sup (label, node) -> pack node 17 (Int64.of_int ((label lsl 4) lor 12))
 
 let write ?opcode channel (image : image) =
   let buffer = Bytes.create 8 in
@@ -210,13 +152,12 @@ let write ?opcode channel (image : image) =
     output_string channel (String.make ((-size) land 7) '\000')) ordered;
   let strict = demand_hints image in
   Array.iteri (fun key definition ->
-    let tags = polarize definition in
-    let port value = word (encode ?opcode ~tags buffers value) in
+    let port value = word (encode ?opcode buffers value) in
     count (Array.length definition.slots / 2);
     count (List.length definition.redexes);
     port definition.root;
     (match definition.root with
-    | Con root when strict.(key) <> Unknown ->
+    | Lam root when strict.(key) <> Unknown ->
       let hint = if strict.(key) = Strict_pair then 17L else 33L in
       Array.iteri (fun slot value -> if slot = 2 * root then word hint else port value) definition.slots
     | _ -> Array.iter port definition.slots);
@@ -252,9 +193,14 @@ module Net = struct
     net.nodes <- index + 1;
     index, Slot (2 * index), Slot (2 * index + 1)
 
-  let con net =
+  let agent make net =
     let index, first, second = node net in
-    Con index, first, second
+    make index, first, second
+
+  let lam = agent (fun node -> Lam node)
+  let app = agent (fun node -> App node)
+  let pair = agent (fun node -> Pair node)
+  let select = agent (fun node -> Select node)
 
   let rec distribute net source = function
     | [] -> wire net source Era

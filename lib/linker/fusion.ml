@@ -2,31 +2,32 @@ open Pine
 
 exception Unsupported
 
-let con = function Con node -> node | _ -> raise Unsupported
+let binder = function Lam node -> node | _ -> raise Unsupported
+let application = function App node -> node | _ -> raise Unsupported
 
-let rec descend slots index count =
-  if count = 0 then index else descend slots (2 * con slots.(index) + 1) (count - 1)
+let rec descend role slots index count =
+  if count = 0 then index else descend role slots (2 * role slots.(index) + 1) (count - 1)
 
 let branches graph inputs fields =
   let slots = graph.slots in
-  let result = descend slots (2 * con graph.root + 1) inputs in
+  let result = descend binder slots (2 * binder graph.root + 1) inputs in
   let finish = match slots.(result) with Slot index -> index | _ -> raise Unsupported in
   let branches = match fields with
     | [] ->
         if finish mod 2 <> 1 || not (Array.mem (Opr (Swi, finish / 2)) slots) then raise Unsupported;
-        let pair = 2 * con slots.(finish - 1) in
+        let pair = match slots.(finish - 1) with Pair node -> 2 * node | _ -> raise Unsupported in
         [pair; pair + 1]
     | _ ->
         let last, bodies = List.fold_left (fun (index, bodies) count ->
-          let handler = 2 * con slots.(index) in
-          handler + 1, descend slots handler count :: bodies) (result - 1, []) fields in
+          let handler = 2 * application slots.(index) in
+          handler + 1, descend binder slots handler count :: bodies) (result - 1, []) fields in
         if last <> finish then raise Unsupported;
         List.rev bodies in
   result, finish, branches
 
 let compose producer inputs fields arity =
   let result, finish, results = branches producer inputs fields in
-  let first = producer.slots.(2 * con producer.root + 1) in
+  let first = producer.slots.(2 * binder producer.root + 1) in
   let slots = Dynarray.of_array producer.slots and pairs = ref producer.redexes in
   let set = Dynarray.set slots and get = Dynarray.get slots in
   let node () =
@@ -36,12 +37,13 @@ let compose producer inputs fields arity =
   let place index value =
     set index value;
     match value with Slot peer -> set peer (Slot index) | _ -> () in
-  let attach index =
-    let next = node () in set index (Con (next / 2)); next in
+  let attach make index =
+    let next = node () in set index (make (next / 2)); next in
+  let bind = attach (fun index -> Lam index) and apply = attach (fun index -> App index) in
   let parameters = arity - 1 in
-  let outer = ref (2 * con producer.root + 1) and output = ref finish in
+  let outer = ref (2 * binder producer.root + 1) and output = ref finish in
   for _param = 1 to parameters do
-    let parameter = attach !outer and application = attach !output in
+    let parameter = bind !outer and application = apply !output in
     place application (Slot parameter);
     outer := parameter + 1;
     output := application + 1
@@ -51,21 +53,21 @@ let compose producer inputs fields arity =
   List.iter (fun result ->
     let value = get result in
     let wrapper = node () in
-    pairs := (Ref (-1), Con (wrapper / 2)) :: !pairs;
+    pairs := (Ref (-1), App (wrapper / 2)) :: !pairs;
     let body = ref result and call = ref (wrapper + 1) in
     for _param = 1 to parameters do
-      let parameter = attach !body and application = attach !call in
+      let parameter = bind !body and application = apply !call in
       place application (Slot parameter);
       body := parameter + 1;
       call := application + 1
     done;
-    let last = attach !call in
+    let last = apply !call in
     place last value;
     place !body (Slot (last + 1))) results;
   { producer with slots = Dynarray.to_array slots; redexes = !pairs }
 
 let calls graph = List.filter_map (function
-  | Ref key, Con node | Con node, Ref key -> Some (node, key)
+  | Ref key, App node | App node, Ref key -> Some (node, key)
   | _ -> None) graph.redexes
 
 let rewrite ~arity ~lookup graph =
@@ -74,9 +76,9 @@ let rewrite ~arity ~lookup graph =
   let entries = calls graph in
   List.iter (fun (wrapper, key) ->
     match slots.(2 * wrapper + 1) with
-    | Con arg when arity key > 0 ->
+    | App arg when arity key > 0 ->
       (try
-         let output = descend slots (2 * wrapper + 1) (arity key) in
+         let output = descend application slots (2 * wrapper + 1) (arity key) in
          match slots.(output) with
          | Slot input -> Hashtbl.add producers input (wrapper, arg, output, key)
          | _ -> ()
@@ -86,7 +88,7 @@ let rewrite ~arity ~lookup graph =
   List.iter (fun (wrapper, consumer) ->
     if arity consumer > 0 && not (Hashtbl.mem targets wrapper) then
       try
-        let input = descend slots (2 * wrapper + 1) (arity consumer) - 1 in
+        let input = descend application slots (2 * wrapper + 1) (arity consumer) - 1 in
         let source, arg, output, producer = Hashtbl.find producers input in
         if source <> wrapper && not (Hashtbl.mem targets source) then begin
           let replacement = lookup producer consumer in
@@ -105,9 +107,9 @@ let rewrite ~arity ~lookup graph =
       with Not_found | Unsupported -> ()) entries;
   if not !changed then None else
   let redexes = List.filter_map (function
-    | (Ref _, Con node | Con node, Ref _) as pair ->
+    | (Ref _, App node | App node, Ref _) as pair ->
         (match Hashtbl.find_opt targets node with
-         | Some replacement -> Option.map (fun key -> Ref key, Con node) replacement
+         | Some replacement -> Option.map (fun key -> Ref key, App node) replacement
          | None -> Some pair)
     | pair -> Some pair) graph.redexes in
   Some (Reduce.definition { graph with slots; redexes })

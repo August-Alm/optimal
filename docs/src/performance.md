@@ -143,13 +143,37 @@ specialization even with folding disabled.
 
 The default is one worker. Set `PINE_WORKERS` at execution time without
 recompiling. `PINE_PROFILE=1` includes fan commutations by compilation site.
-The repository includes three comparisons to run from its root:
+Run the comparisons from the repository root:
 
+- `opam exec -- perl examples/bench_engines.pl` compares PINE with SINE at
+  commit `ac525ba` (which must be available locally). Pass a previous PINE
+  executable as an optional argument to include it in the same run.
 - `opam exec -- perl examples/bench_iterate.pl` compares the graph, a
   handwritten C operator, automatic native extraction and OCaml.
 - `opam exec -- perl examples/bench_percent.pl` compares graph, native and
   OCaml execution on binary input. Byte classification can run in native
   code even though string operations still use PINE operators.
 - `opam exec -- perl examples/bench_fold_map.pl` compares `foldr` with
-  `fold_map` using one and eight workers. Timings include construction;
-  the script checks answers and profiles worker tasks separately.
+  `fold_map` using one, four and eight workers. Timings include construction;
+  the script checks answers and profiles worker tasks separately. `tasks`
+  counts handoffs; `peak_helpers` counts overlapping private worker jobs,
+  excluding the caller. `subtrees` counts jobs that entered a transferred
+  traversal and `subtree_calls` counts further expansions of that same
+  definition across helpers, including empty children. `subtree_splits`
+  counts child jobs that entered the traversal after a helper divided its
+  branch. These are included in `tasks`. For speedup, compare
+  medians against the same fold with one worker.
+
+The engine comparison compiles each of seven programs once, then removes
+polarity tags and demand hints for SINE. This keeps compiler optimizations
+identical, including callback specialization in the set fold. It checks every
+answer and requires equal sequential interaction counts. Times are medians
+of five runs in rotating order, excluding compilation, graph loading and
+printing. The two sharing examples use `--fold off`.
+
+Compare `auto4` (four workers with `PINE_SHARED` unset) against `SINE4` across
+all seven rows. `private4` and `shared4` force the two policies separately
+to reveal where automatic selection helps or hurts. With `PINE_PROFILE=1`,
+`scheduler=0` means no pool started, `1` means private and `2` means shared.
+Four workers do not guarantee four dedicated cores. Repeat close results
+under comparable load before treating a small difference as a win.

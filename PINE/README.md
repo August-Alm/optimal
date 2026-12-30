@@ -1,9 +1,10 @@
 # PINE: Polarized Interaction Net Engine
 
 The [polarity rules](../docs/src/polarity.md) specify the executable agents.
-Section 1 describes their sign-erased structural calculus. The compiler
-optimizes this representation and solves the port constraints when writing
-the linked `.pine` image. Recompile old images before running them.
+OptML emits polarized agents during lowering. Linking and reduction preserve
+their orientations, and the writer packs their tags directly into `.pine`
+images. Rebuild older `.olib` libraries to use polarized templates.
+Section 1 uses sign-erased notation only to illustrate the common wiring.
 
 PINE is a small C runtime with optional parallel reduction for an experimental functional language and for exploring optimal reduction. It reduces nets of symmetric interaction combinators, extended with references, numbers, operators, byte buffers and IO. The design is inspired by HVM2 and keeps its node set, but it uses a different memory layout, has native buffers, and performs IO inside the reduction instead of in an outer loop.
 
@@ -134,9 +135,9 @@ An operator fires when both `x` and `y` are values (`NUM`, `BUF` or `TOK`), in w
 | `CAT` | buffer, buffer | concatenation |
 | `BYTE` | integer, ignored | one-byte buffer |
 | `PUSH` | token, value | token; the value becomes an argument of the next `CALL` |
-| `CALL` | token, function number | a `CON` pair (token, result of the foreign function) |
+| `CALL` | token, function number | a pair (token, result of the foreign function) consumed by `SELECT` |
 
-`SWI` is the exception: only `x` is an operand. Its first auxiliary port must lead to a `CON` pair of branches (label 0). If `x` is 0 the result is wired to the first branch and the second is erased; otherwise the reverse.
+`SWI` is the exception: only `x` is an operand. Its first auxiliary port leads to a `PAIR` of branches. If `x` is 0 the result is wired to the first branch and the second is erased; otherwise the reverse.
 
 ### 2.3 Differences from HVM2
 
@@ -153,7 +154,7 @@ Files: [pine.h](pine.h) (formats, API), [pine.c](pine.c) (engine), [main.c](main
 ### 3.1 Memory layout
 
 * **Port:** 64 bits, `val:48 | ext:12 | tag:4`.
-* **Tags:** `VAR` (an auxiliary slot); nullary `ERA`, `NUM`, `BUF`, `TOK`, `REF` (payload in the upper 60 bits); binary `CON`, `DUP`, `OPR` (`val` = node, `ext` = label or operator).
+* **Tags:** `VAR` (an auxiliary slot); nullary `ERA`, `NUM`, `BUF`, `TOK`, `REF` (payload in the upper 60 bits); binary `LAM`, `APP`, `DUP`, `SUP`, `PAIR`, `SELECT`, `OPR` (`val` = even slot address, `ext` = fan label or operator).
 * **Memory:** one array of slots. A node is two adjacent slots, its auxiliary ports. Freed nodes form a LIFO free list. Slot 0 is the root.
 * **Principal ports:** a side table records each binary agent and its peer for traversal from an auxiliary port.
 * **Wires:** two auxiliary slots wired together hold each other's `VAR`.
@@ -171,7 +172,7 @@ Files: [pine.h](pine.h) (formats, API), [pine.c](pine.c) (engine), [main.c](main
 
 #### Parallel reduction
 
-`PINE_WORKERS` selects 1 (default) through 32 POSIX threads including the
+`PINE_WORKERS` sets a limit of 1 (default) to 32 POSIX threads including the
 caller. No compiler or image changes are needed. From the project root:
 
 ```sh
@@ -179,7 +180,26 @@ PINE_WORKERS=8 PINE_PROFILE=1 ./PINE/pine examples/sharing.pine -s
 PINE_WORKERS=8 opam exec -- perl examples/bench_percent.pl
 ```
 
-Set `PINE_SHARED=1` with two or more workers to select the [shared heap](shared.h).
+With multiple workers, leave `PINE_SHARED` unset for automatic selection.
+The caller starts alone. The first private dispatch (including a scalar
+future) starts the private pool. Before that, a validated linear pipeline
+or two strict regions meeting at the same single duplicator can start the
+[shared pool](shared.h). The fan test requires a pure entry point, asynchronous
+fans and a closed producer containing a reference. It never forces the producer.
+The pool stays fixed for the rest of the run. `PINE_PROFILE=1` reports
+`scheduler=0` for no pool, `1` for private heaps and `2` for the shared heap.
+
+While the choice is still open, 64 consecutive expansions of the same
+definition can trigger a stretch of sequential reduction. PINE skips
+scheduler probes for at most 32,768 interactions or until a different
+reference is demanded, whichever comes first. Collection continues normally.
+An active fold sample, a streaming reservation or a deep potential pipeline
+keeps the scheduler watching. `serial_slices` counts these stretches, even
+when later work starts a pool.
+
+Force private heaps with `PINE_SHARED=0` or the shared heap with `PINE_SHARED=1`.
+`PINE_QUADRATIC=1` selects private scheduling unless explicitly overridden.
+
 In asynchronous mode a running lane can queue another strict operand when
 both operands are isolated and contain pure references.
 Recent reference expansions help keep the recursive side local. The parent
@@ -296,7 +316,7 @@ _build/default/bin/main.exe --fold off examples/shared_list.opt _build/shared_li
 PINE_SHARED=1 PINE_WORKERS=2 PINE_PROFILE=1 ./PINE/pine _build/shared_list.pine -s
 ```
 
-The remainder of this section describes the default private-heap scheduler.
+The remainder of this section describes the private-heap scheduler.
 While following the first operand of a demanded strict builtin, the reducer
 can offer the other operand to an idle worker. The [scheduler](parallel.h)
 looks for a component of at most 128 nodes that contains a reference and has
@@ -309,7 +329,7 @@ operators can run inside a worker and must be thread-safe.
 Each handoff relocates the component into a queue entry **once** and frees
 the source nodes. A worker steals the entry, restores its wires and fan
 identities in its own arena, and returns a number or buffer at the join.
-An ordinary handoff cannot cross a shared producer. The default scheduler
+An ordinary handoff cannot cross a shared producer. The private scheduler
 also supports the single scalar fan boundary described below.
 Failed searches back off separately for each strict builtin. After 32 attempts
 without a handoff, the reducer probes that builtin at most once per 256 reference
@@ -376,6 +396,48 @@ caller regains its pre-stream budget. The cumulative `tasks` count can thus
 greatly exceed the number of workers.
 The fold itself still retains its pending operators until it reaches the end.
 
+**Nested strict folds.** With at least three workers available, the scheduler
+also looks one strict operation ahead. In `left - (map key - right)`, it can
+send `map key` to a worker before descending `left`. Both inner operands must
+be applications and both operations must have the same strict opcode. A gap
+of at least 32 reference expansions between candidates enables the search.
+An isolated, pure mapper can then run while the caller walks the tree. No
+associativity assumption is needed: the two subtractions keep their order.
+
+To expose an argument, the scheduler can distribute a ready number along a
+bounded chain of fans. For an add, subtract or multiply with a numeric second
+operand, a superposition at the input and a duplicator at the output can be
+split into two operations only when their full dynamic identities match.
+This combines commutation, numeric duplication and fan annihilation. The
+ordinary 128-node isolation check still applies before each transfer.
+
+**Recursive branch jobs.** Before sending just `map key`, the scheduler
+tries to send the entire inner operation `map key - right`. The pure call
+on the right must accept a small tree as its last argument. PINE copies at
+normally at most 32 nodes of exposed two-handler Scott constructors and numbers,
+requiring at least two constructors with fields. It follows duplicator
+outputs to closed data. For numeric arithmetic over a superposition it
+projects only along matching dynamic fan identities. It never expands a
+reference to discover a field. The complete job must pass the usual cut
+check; otherwise PINE discards the copy and tries the mapper alone.
+
+With a budget of at least eight workers and room in the stream, PINE can
+lend one slot to a branch job. That job may use the full 128-node cut
+budget, including the surrounding call. The helper can split off a closed
+inner operation calling the same traversal while it descends the other
+side. Its child runs sequentially. The parent can suspend at the join;
+the stream regains its slot when it collects or recycles the parent job.
+Only one branch per stream can hold this extra slot at a time.
+
+`subtrees` counts branch jobs that entered the transferred callee;
+`subtree_calls` counts further expansions across parent and child, including
+empty children. `subtree_splits` counts child jobs that entered that callee.
+
+Sibling results need not be demanded in reverse submission order. The caller
+joins by destination slot and keeps the other jobs available across partial
+joins. `peak_workers` in a private profile counts the maximum number of
+helpers simultaneously processing jobs, excluding the caller and queued work.
+
 `PINE_QUADRATIC=1` selects an experimental alternative inspired by
 [motor-retium](https://github.com/etiamz/motor-retium#parallel-reduction).
 It replaces streaming and strict-call forks with deferred builtin operands.
@@ -404,7 +466,7 @@ A definition is stored as a template: its node slots, a root port and its redexe
 ### 3.4 Operators
 
 * **Waiting:** when `x` arrives and slot 0 already holds a value, the result is computed and wired to whatever slot 1 is connected to, and the node is freed. Otherwise `x` is stored in slot 0 and the node turns round: its port, with the `FLIP` bit set, is wired to whatever slot 0 was connected to, so `y` will arrive at the principal port.
-* **`SWI`** allocates one `CON` node holding the result wire in one slot and `ERA` in the other, and lets it annihilate with the pair of branches.
+* **`SWI`** allocates one `SELECT` holding the result wire in one slot and `ERA` in the other, and lets it annihilate with the `PAIR` of branches.
 
 ### 3.5 Buffers
 

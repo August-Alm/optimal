@@ -33,11 +33,11 @@ let acyclic image =
 let freshen next graph =
   let labels = Hashtbl.create 8 in
   let port = function
-    | Dup (site, node) ->
+    | (Dup (site, node) | Sup (site, node)) as fan ->
         let label = match Hashtbl.find_opt labels site with
           | Some label -> label
           | None -> let label = !next in incr next; Hashtbl.add labels site label; label in
-        Dup (label, node)
+        (match fan with Dup _ -> Dup (label, node) | _ -> Sup (label, node))
     | other -> other in
   map_ports port graph
 
@@ -79,11 +79,11 @@ let unfold image =
   let fold original =
     let next = ref 4096 and budget = ref 512 in
     let rec known slots node = match slots.(2 * node + 1) with
-      | Con arg -> (match slots.(2 * arg) with Num _ -> true | _ -> known slots arg)
+      | App arg -> (match slots.(2 * arg) with Num _ -> true | _ -> known slots arg)
       | _ -> false in
     let rec drive fuel graph =
       let try_call = function
-        | (Ref key, Con call | Con call, Ref key) when candidate.(key) && known graph.slots call ->
+        | (Ref key, App call | App call, Ref key) when candidate.(key) && known graph.slots call ->
             let cost = Array.length image.(key).slots / 2 in
             if cost > !budget then begin budget := 0; None end else begin
               budget := !budget - cost;

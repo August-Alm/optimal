@@ -48,7 +48,7 @@ let read_graph ~resolve ~arity (graph : Pine.definition) =
   let nodes = Array.length slots / 2 in
   let principal = Array.make nodes (Era, Era) in
   let index port peer = match port with
-    | (Con node | Opr (_, node) | Dup (_, node)) -> principal.(node) <- port, peer
+    | (App node | Opr (_, node) | Dup (_, node)) -> principal.(node) <- port, peer
     | _ -> () in
   Array.iteri (fun slot port -> index port (Slot slot)) slots;
   List.iter (fun (left, right) -> index left right; index right left) graph.redexes;
@@ -73,7 +73,7 @@ let read_graph ~resolve ~arity (graph : Pine.definition) =
             (match principal.(node) with
             | Opr (Swi, _), test ->
                 (match first node with
-                | Con pair -> claim pair; Branch (read test, read (second pair), read (first pair))
+                | Pair pair -> claim pair; Branch (read test, read (second pair), read (first pair))
                 | _ -> reject "non-scalar switch")
             | Opr (op, _), left ->
                 let op : Primitive.op = match op with
@@ -83,12 +83,12 @@ let read_graph ~resolve ~arity (graph : Pine.definition) =
                       | _ -> reject ("external operator " ^ name))
                   | _ -> (match integer_op op with Some op -> op | None -> reject "non-scalar operator") in
                 Binary (op, read left, read (first node))
-            | Con _, Con binder ->
+            | App _, Lam binder ->
                 claim binder;
                 let init = read (first node) in
                 bind depth (2 * binder);
                 Let (init, value (depth + 1) (second binder))
-            | Con _, fn -> call depth [read (first node)] fn
+            | App _, fn -> call depth [read (first node)] fn
             | _ -> reject "non-scalar expression")
         | _ -> reject "non-scalar expression")
     | _ -> reject "non-scalar expression"
@@ -97,20 +97,20 @@ let read_graph ~resolve ~arity (graph : Pine.definition) =
         let node = slot / 2 in
         claim node;
         (match principal.(node) with
-        | Con _, Ref index when first node = Era ->
+        | App _, Ref index when first node = Era ->
             let code, count = resolve index in
             if List.length args <> count then reject "partial application";
             Call (code, args)
-        | Con _, fn -> call depth (value depth (first node) :: args) fn
+        | App _, fn -> call depth (value depth (first node) :: args) fn
         | _ -> reject "indirect or polymorphic call")
     | _ -> reject "indirect or polymorphic call" in
   let rec parameters depth = function
-    | Con node when depth < arity ->
+    | Lam node when depth < arity ->
         claim node; bind depth (2 * node); parameters (depth + 1) (second node)
     | port when depth = arity -> value depth port
     | _ -> reject "not an explicit function body" in
   match graph.root with
-  | Con root when first root = Era ->
+  | Lam root when first root = Era ->
       claim root;
       let body = parameters 0 (second root) in
       if not (Array.for_all Fun.id used) then reject "unrecognized graph nodes";
@@ -123,7 +123,7 @@ let first_code = List.fold_left (fun next (op : Operators.t) -> max next (op.cod
 let wrapper name arity =
   let open Pine in
   let net = Net.create ~fresh_label:(fun () -> assert false) in
-  let root, input, output = Net.con net in
+  let root, input, output = Net.lam net in
   Net.wire net input Era;
   let emit = Lower.operator net (Native name) in
   Lower.abstract net arity [] (function

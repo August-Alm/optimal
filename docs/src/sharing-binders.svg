@@ -24,7 +24,7 @@
     <rect x="302" y="126" width="96" height="34" rx="5"/><circle cx="350" cy="160" r="5"/>
   </g>
   <g fill="white" font-weight="bold">
-    <text x="132" y="227">CON</text><text x="408" y="227">CON</text>
+    <text x="132" y="227">LAM</text><text x="408" y="227">LAM</text>
     <text x="82" y="149">ERA</text><text x="182" y="149">NUM 7</text>
     <text x="350" y="149">DUP<tspan dy="4" font-size="15">i</tspan></text>
     <text x="393" y="78">OPR +</text>

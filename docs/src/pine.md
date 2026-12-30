@@ -1,115 +1,114 @@
-# PINE: reduction and parallelism
+# PINE runtime
 
-PINE stands for **Polarized Interaction Net Engine**. The diagrams below
-forget the [port signs](polarity.md) to show the common wiring patterns.
-In the executable net `CON` stands for `LAM` or `APP` (and `PAIR` or
-`SELECT` for data), while a labelled fan is either `DUP` or `SUP`.
+The [interaction rules](polarity.md) say what to do when two agents meet.
+The **Polarized Interaction Net Engine** has three more decisions to make:
+which interaction the result needs next, which work another worker can
+safely take, and when to reclaim nodes that demand will never reach.
 
-## Labelled symmetric interaction combinators
+## From image to arena
 
-Duplicators (`DUP`), also called **fans**, carry labels in the symmetric
-interaction combinators at the heart of PINE.
-When two fans meet, **equal labels annihilate; different labels
-commute**. We write `DUPᵢ` for a fan with label `i`. Only equality matters:
-the labels have no ordering and are not ranks.
+`pine_load` reads a `.pine` image as a table of definitions and a pool of
+literal buffers. A definition contains a root, pairs of auxiliary slots
+and a list of principal connections. Its node numbers are local. The
+compiler has already chosen the polarized tags; the loader does not infer
+directions or reconstruct an expression tree.
 
-A node, or *agent*, has exactly one **principal port**. Its other ports are
-called **auxiliary ports**. A wire joins two ports. Wires have no direction
-and never fork: to connect one computation to two uses, we need an agent.
+In `PINE/pine.c`, a port is a 64-bit word. Its low four bits identify the
+tag. The rest depends on what the port names:
 
-| Agent | Symbol | Auxiliary ports | Role in a compiled net |
-| --- | --- | --- | --- |
-| Constructor `CON` | ζ | 2 | Connect an abstraction to an application, or build a pair. |
-| Fan `DUPᵢ` | δᵢ | 2 | Share a binding between two uses. Copies of a fan retain its label. |
-| Eraser `ERA` | ε | 0 | Discard an unused connection. |
-
-Two agents joined at their principal ports form an **active pair**. Their
-kinds and labels determine the rewrite. The rest of the net can be
-arbitrarily large; the rule sees it only through the wires leaving the pair.
-The six unordered pairs of agent kinds give seven cases because the
-fan–fan interaction splits in two.
-
-In the diagrams, a **solid dot** marks a principal port. Read each row from
-left to right. The names `a1`, `a2`, `b1` and `b2` identify the same external
-wires before and after the rewrite. Auxiliary port 1 is on the left in both
-orientations.
-
-### Annihilation: matching agents
-
-![Two constructors or two fans both labelled i connect a1 to b1 and a2 to b2. Two erasers disappear.](sic-annihilation.svg)
-
-Two constructors and two fans **with the same label** reconnect auxiliary
-ports in the same order. This is the symmetry in SIC. Neither rule crosses
-the wires. Two erasers have no auxiliary ports, so their annihilation leaves
-nothing to reconnect.
-
-For a concrete reading of the first row, let `a1` lead to the uses of a
-lambda's parameter and `a2` to its body. Let `b1` lead to the supplied
-argument and `b2` to the caller. The two new wires implement substitution
-without walking the body. If the parameter occurs twice, a fan already
-connects its uses to `a1`. What happens when that fan meets a constructor?
-
-### Commutation: a constructor and a fan, or two unlike fans
-
-![Top: CON and DUPᵢ commute. Bottom: DUPⱼ and DUPᵢ commute for i different from j. In both rows the lower agent is copied to a1 and a2 and the upper agent to b1 and b2.](sic-commutation.svg)
-
-In the first row, each use, `b1` and `b2`, gets its own constructor. Each
-original field, `a1` and `a2`, now meets a fan labelled `i`. Trace `a1`: its fan supplies the
-**first** auxiliary port of both constructors. The fan at `a2` supplies
-both **second** ports. The two inner wires cross without joining.
-
-In the second row, `i ≠ j`. The wiring is identical, but the upper agent
-is now `DUPⱼ`. Both copies at `b1` and `b2` retain `j`, while both copies
-at `a1` and `a2` retain `i`. No fresh labels are introduced. If a copy
-labelled `i` later meets another `DUPᵢ`, the annihilation rule applies.
-Thus changing just one label can change the outcome from removing two
-nodes to replacing them with four.
-
-### Erasure: the two remaining pairs
-
-![An ERA meeting either CON or DUPᵢ removes the binary agent and places one ERA on a1 and another on a2.](sic-erasure.svg)
-
-Erasure is independent of the fan's label. In either row the binary agent
-disappears and an eraser goes to each of its former auxiliary wires. This
-is local erasure, not a traversal that frees everything behind those wires.
-In particular, the rule does not have to decide whether some distant node
-is still reachable from another part of the program.
-
-## Extending labelled SIC to PINE
-
-In the diagrams, `i` stands for the fan's **full identity**. PINE checks
-both the static label and the runtime identity assigned on expansion.
-Two expansions of the same definition can therefore produce fans with the
-same static label that must commute. By contrast, copies made by commutation
-preserve both parts of the identity. PINE also labels constructors: matching
-constructors annihilate and differently labelled constructors commute.
-The [rank analysis](rank-analysis.md) constrains which nets the compiler
-produces; the reducer doesn't solve rank constraints at runtime.
-
-The remaining extensions let a small net describe a recursive program and
-operate directly on machine values:
-
-| Agent | What happens during reduction |
+| Port | Remaining bits |
 | --- | --- |
-| `REF` | A demanded reference expands to a fresh instance of a definition, with fresh fan identities. This also applies when it meets a fan. |
-| `NUM` | Carries 60 bits. The operator interprets them as an integer or a float. `FLOAT_RESULT` marks a final float for display. |
-| `BUF` | Holds immutable bytes. A fan can share the buffer by retaining a reference. |
-| `OPR` | A binary agent with an operand at its principal port, another at auxiliary port 1 and the result at port 2. |
-| `TOK` | The unique world token orders [foreign calls](ffi.md) through `PUSH` and `CALL`. |
+| `NUM` or `REF` | 60-bit payload or definition number |
+| `VAR` | Slot index starting at bit 16 |
+| Binary principal | 12-bit extension, then a 48-bit slot address whose low bit is zero |
+
+Node `n` occupies two adjacent words in `mem`, at `2*n` and `2*n+1`.
+Each contains the port at the far end of that auxiliary wire. If slots
+6 and 11 meet, `mem[6]` names slot 11 and `mem[11]` names slot 6. The
+principal connection lives in a separate `links` table indexed by node.
+From either slot, integer division by two finds the agent and its peer.
+Slot zero holds the root. A separate `identity` table lets a fan keep a
+full dynamic identity without enlarging every port.
+
+When demand reaches a `REF`, `call` allocates a batch of nodes, taking
+recycled slots first. A relocation table maps the template's node numbers
+to this instance's addresses. PINE relocates the two slots of each node
+together and records principal connections. A per-expansion stamp lets
+all occurrences of a label share one fresh identity without clearing a
+table of every possible label on each call. Recursion therefore allocates
+the next instance only when needed.
+
+## Following demand
+
+`pine_run` starts at the root. `demand` in `PINE/scheduler.h` follows a
+requested slot back to its producer, stacking the agents waiting for an
+answer. `reduce_loop` rewrites the exposed pair and resumes at the nearest
+waiting agent. It does not drain a global queue of all active pairs.
 
 An ordinary arithmetic operator needs both operands. If only one is ready,
 the reducer saves it and turns the principal port towards the other operand,
 remembering their order for operations such as subtraction. `SWI` is different:
-it demands only the selector. Zero selects the first branch of a constructor
-pair; a nonzero value selects the second. The other branch receives an eraser.
+it demands only the selector. Running both arms could make a terminating
+program diverge.
 
-The interaction rules tell us **how** to rewrite a pair, not **which** pair to
-rewrite next. PINE follows connections from a requested result slot, saving
-waiting nodes on a stack. After a rewrite it resumes at the nearest waiting
-node. Active pairs outside this demand path need never run. The distinction
-between an arithmetic operator and a switch therefore matters to the scheduler.
+## Choosing a scheduler
+
+By default the calling thread reduces alone. `PINE_WORKERS` sets a budget
+including that thread, not a promise that every thread will be busy.
+
+| Work discovered | Implementation | How the result returns |
+| --- | --- | --- |
+| No suitable split | Sequential loop in `pine.c` | The waiting agent resumes directly. |
+| Closed strict operand or scalar future | Private arenas in `parallel.h` | A job returns a scalar or buffer to its destination slot. |
+| Shared producer or linear pipeline | Shared arena in `shared.h` | Workers synchronize at fans or exchange cells through channels. |
+
+## Mapping a tree
+
+For a tree node, `fold_map` combines the result from the left subtree with
+the mapped entry and the result from the right subtree. With addition the
+demanded expression looks like `left + (transform key + right)`. Waiting
+until `left` returns to start `transform key` wastes an opportunity: the
+caller could be walking down the tree while a worker computes that value.
+
+PINE looks inside the second addition. If the mapper is independent, it
+can hand it to a private worker early. Several ancestors can have jobs in
+flight at once. Results go back to the operation that requested them, even
+when a sibling finishes first. This changes the schedule, not the expression:
+it also works for subtraction.
+
+If the right subtree is already available as a small tree of constructors
+and numbers, PINE can send the entire `transform key + right` expression.
+The helper then descends the right subtree and combines its results while
+the caller continues down the left. Normally the copy is limited to 32 data
+nodes, not 32 keys: constructor wiring takes space too.
+
+With at least eight workers, the caller can lend one spare job slot to a
+helper. That branch can be larger, up to 128 nodes including the call. The
+helper can then hand off a smaller branch of the same traversal and keep
+working on its sibling. If the child finishes later, the helper can suspend
+the parent job and take other work. The child cannot split again.
+
+PINE does not force a suspended field just to create a job. When a branch
+cannot be transferred, the mapper alone may still run on a helper. Cheap
+callbacks may not justify any handoffs, and a general `foldr` whose step
+depends on the accumulator need not expose this pattern at all.
 
 ## Shared graph reduction
+
+With `PINE_WORKERS=4`, the caller starts reducing alone. If it finds an
+independent task or a scalar future first, it starts workers with private
+heaps. A validated pipeline or two strict computations sharing a single
+isolated producer can instead start workers on the same heap. PINE makes
+this choice once, before handing off work. It never moves live tasks
+between schedulers, even if the program later changes its pattern of sharing.
+Use `PINE_SHARED=0` to force private heaps or `PINE_SHARED=1` to force sharing.
+
+What if the caller spends most of its time in a recursive arithmetic loop?
+Before starting a pool, PINE can temporarily stop looking for parallel work
+when it repeatedly expands the same definition. A different reference or a
+fixed interaction limit brings the scheduler back. A long sequential setup
+can therefore give way to a parallel fold. The `serial_slices` profile
+counter records how often PINE took this shortcut.
 
 Consider `left xs - right xs`. Both results are needed, but neither side
 owns the whole graph: `xs` may be a list shared through a duplicator.
@@ -163,48 +162,7 @@ When a large pipeline needs a coordinated collection, workers sweep separate
 ranges in parallel. They group reclaimed nodes so the next lane can take a
 whole group without walking every free node while holding the scheduler lock.
 To compare against the earlier fixed rounds and frozen fans,
-set `PINE_ASYNC=0` in shared mode. The private scheduler remains the default
-for multiple workers. Both schedulers can stream recursive folds.
-
-### A pipeline for insertion sort
-
-In `examples/scott.opt`, `insert x (insertion_sort rest)` needs the first
-element of the sorted tail before it can choose a branch. There are no two
-independent arithmetic operands to schedule. But once an inner insertion
-produces a list cell, an outer insertion can compare its head **while** the
-inner one works on the next cell.
-
-Stack depth alone can be misleading. Sorting an already ascending list and
-sorting a descending one both build a long chain of pending applications.
-In the ascending case, each insertion can return its head immediately. In
-the descending case, demanding the next element repeatedly rebuilds a deep
-chain. PINE waits for that repeated demand before splitting the graph. It
-uses the work between traversals and the length of the chain to choose how
-many stages to run. The worker count is an upper bound, not a target.
-
-PINE checks that adjacent regions communicate over just one wire before replacing that
-wire with a bounded queue. Unlike a shared fan, the queue has one consumer:
-the producer hands over the constructor and its isolated head without
-copying them. A full queue stops the producer from getting too far ahead.
-An empty queue suspends the consumer until a cell arrives. Queued cells
-remain live through garbage collection.
-
-This handoff also determines **who may reclaim a node**. Before publishing
-a cell, the producer disconnects the tail and removes the cell and its head
-from its region. While the cell is queued, neither stage can sweep it. The
-consumer adds it to its own region before connecting it to the waiting graph.
-
-Between rewrites, a stage can therefore trace just its output, its input
-endpoint and its saved demand stack. It returns unreachable nodes to its
-own free list while neighboring stages keep reducing. If the shared heap
-comes under pressure, all stages stop and the collector also traces the
-queues. Set `PINE_LOCAL_GC=0` to compare with coordinated collection alone.
-
-Running ahead may do work that a lazy consumer never requests. PINE limits
-this path to pure graphs with a small set of total integer operations. If a
-consumer finishes early, the other stages stop. If a constructor cannot be
-separated, PINE reconnects the graph and continues ordinary reduction. Use
-`PINE_LINEAR=0` to compare the same image without pipelines.
+set `PINE_ASYNC=0` in shared mode. Both schedulers can stream recursive folds.
 
 ## Private heap reduction
 
@@ -288,18 +246,14 @@ but the caller has already continued down the selected branch. A demand-driven
 reducer has no reason to visit every remaining pair in the discarded net.
 Relying on erasure alone could leave that memory occupied indefinitely.
 
-### Representing a wire
+On a shared heap, a suspended job or a cell in a channel can be the only
+owner of a live graph. A coordinated collection stops workers between
+rewrites and includes those roots. Pipeline stages can instead collect
+their own regions when ownership is exclusive. If local collection cannot
+satisfy the next allocation, the coordinated collector remains available.
+Few global pauses need not mean that little memory was reclaimed.
 
-A port occupies a 64-bit word. Four bits hold the tag. A binary port uses
-the remaining bits for a 48-bit node index and a 12-bit extension. Each
-binary node occupies two adjacent slots, one per auxiliary port. Two
-auxiliary slots wired together contain reciprocal `VAR` references. A side
-table records principal connections so traversal can proceed from an
-auxiliary port back through its agent. Slot zero holds the root.
-
-### Reclaiming a disconnected net
-
-Each worker runs a **nonmoving mark-and-sweep collector** between rewrites:
+The collector uses **nonmoving mark-and-sweep** between rewrites:
 
 1. Start from the root and the waiting stack. The root keeps the whole
     result alive even while readback descends into one of its fields.

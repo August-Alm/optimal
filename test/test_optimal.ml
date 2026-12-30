@@ -175,8 +175,8 @@ let () =
 
 let () =
 	let open Optimal.Pine in
-	let shared label = { root = Con 0; redexes = []; slots = [|
-		Opr (Mul, 1); Con 5;
+	let shared label = { root = Lam 0; redexes = []; slots = [|
+		Opr (Mul, 1); Pair 5;
 		Num 3; Opr (Add, 2);
 		Num 1; Opr (Rem, 3);
 		Num 17; Dup (label, 4);
@@ -187,10 +187,10 @@ let () =
 	assert (Hashtbl.length loops = 1);
 	let symbol = Hashtbl.to_seq_keys loops |> List.of_seq |> List.hd in
 	Array.iter2 (fun graph label ->
-		assert (graph.slots = [| Opr (Native symbol, 1); Con 3; Num 0; Dup (label, 2);
+		assert (graph.slots = [| Opr (Native symbol, 1); Pair 3; Num 0; Dup (label, 2);
 			Slot 6; Slot 7; Slot 4; Slot 5 |])) image [|37; 81|];
-	let split = { root = Con 0; redexes = []; slots = [|
-		Opr (Mul, 1); Con 5;
+	let split = { root = Lam 0; redexes = []; slots = [|
+		Opr (Mul, 1); Pair 5;
 		Num 3; Opr (Add, 2);
 		Num 1; Dup (37, 3);
 		Opr (Rem, 4); Slot 11;
@@ -199,18 +199,32 @@ let () =
 	assert (Optimal.Scalar.regions loops [|split|] = [|split|]);
 	assert (Hashtbl.length loops = 1)
 
-let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?futures ?shared_width ?recursive_fans ?(promote=false) ?(local_gc=true) ?pipeline input image =
+let () =
+	let open Optimal.Pine in
+	let graph = { root = Lam 0; redexes = [Dup (7, 3), Sup (8, 4)]; slots = [|
+		Slot 8; Lam 1; Slot 9; Pair 2; Slot 6; Slot 7; Slot 4; Slot 5; Slot 0; Slot 2 |] } in
+	let square = Optimal.Reduce.definition ~commutations:1 graph in
+	assert (square.redexes = []);
+	let tags = List.map (fun port -> Int64.to_int (encode (Hashtbl.create 0) port) land 15)
+		[Lam 0; App 0; Dup (7, 0); Sup (8, 0); Pair 0; Select 0] in
+	assert (tags = [8; 11; 9; 12; 13; 14]);
+	assert (Array.fold_left (fun count -> function Dup (7, _) -> count + 1 | _ -> count) 0 square.slots = 2);
+	assert (Array.fold_left (fun count -> function Sup (8, _) -> count + 1 | _ -> count) 0 square.slots = 2)
+
+let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?futures ?shared_width ?recursive_fans ?(promote=false) ?(local_gc=true) ?pipeline ?auto ?(min_slices=0) ?(workers=4) ?(min_tasks=0) ?subtrees input image =
 	let file = Filename.temp_file "optimal" ".pine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
 		Optimal.Pine.save file image;
-				let command = if Option.is_some pipeline then
+				let command = if Option.is_some auto then
+					Printf.sprintf "delete @ENV{qw(PINE_SHARED PINE_QUADRATIC PINE_ASYNC PINE_LINEAR)}; $ENV{PINE_WORKERS}=%d; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV" workers
+					else if Option.is_some pipeline then
 					(if local_gc then "$ENV{PINE_LOCAL_GC}=1; " else "$ENV{PINE_LOCAL_GC}=0; ") ^
 					"$ENV{PINE_SHARED}=1; $ENV{PINE_ASYNC}=1; $ENV{PINE_LINEAR}=1; $ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
 					else if promote || Option.is_some shared_width then
 						"$ENV{PINE_SHARED}=1; $ENV{PINE_ASYNC}=1; $ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
 			else if streaming || Option.is_some tasks then
 			(if quadratic then "$ENV{PINE_QUADRATIC}=1; " else "delete $ENV{PINE_QUADRATIC}; ") ^
-			"$ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
+			"$ENV{PINE_SHARED}=0; $ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
 			else if Option.is_some max_slots then
 			"$ENV{PINE_WORKERS}=1; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
 			else "alarm 3; exec @ARGV" in
@@ -223,6 +237,21 @@ let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?
 		let diagnostic = In_channel.input_all errors in
 		let status = Unix.close_process_full channels in
 		(match failure with
+		 | None when Option.is_some auto ->
+			assert (status = Unix.WEXITED 0);
+			let header = List.hd (String.split_on_char '\n' diagnostic) in
+			let counters = String.split_on_char ' ' header
+				|> List.map (fun field -> Scanf.sscanf field "%[^=]=%d" (fun key value -> key, value)) in
+			assert (List.assoc "scheduler" counters = Option.get auto);
+			assert (List.assoc "tasks" counters >= min_tasks);
+			Option.iter (fun expected ->
+				let branches = List.assoc "subtrees" counters in
+				let calls = List.assoc "subtree_calls" counters in
+				let splits = List.assoc "subtree_splits" counters in
+				assert (if expected && workers >= 8 then splits > 0 else splits = 0);
+				if expected then assert (branches > 1 && calls >= 2 * branches)
+				else assert (branches = 0 && calls = 0)) subtrees;
+			assert (List.assoc "serial_slices" counters >= min_slices)
 				 | None when Option.is_some pipeline ->
 			assert (status = Unix.WEXITED 0);
 			let check = Option.get pipeline in
@@ -322,14 +351,15 @@ def main: int = |} in
 		let image = Optimal.Compile.client (Optimal.Imports.create []) program in
 		assert (run_bytes ~max_slots "" image = "100\n"))
 		["(sort (generate 100 0 Nil))", 80000; "(sort_into (generate 100 0 Nil) Nil)", 20000];
-	let run ?local_gc expression expected pipeline =
+	let run ?local_gc ?auto expression expected pipeline =
 		let program = Optimal.Lang.parse (source ^ expression) in
 		let image = Optimal.Compile.client (Optimal.Imports.create []) program in
+		Option.iter (fun auto -> assert (run_bytes ~auto "" image = expected ^ "\n")) auto;
 		assert (run_bytes ?local_gc ~pipeline "" image = expected ^ "\n") in
 	List.iter (fun local_gc ->
 		run ~local_gc "check 0 (sort (generate 384 0 Nil))" "384" (fun stages transfers collections ->
 			assert (stages = 2 && transfers > 128 && collections > 0))) [true; false];
-	run "check 0 (sort (generate 768 0 Nil))" "768" (fun stages transfers collections ->
+	run ~auto:2 "check 0 (sort (generate 768 0 Nil))" "768" (fun stages transfers collections ->
 		assert (stages = 4 && transfers > 768 && collections > 0));
 	let serial stages _ _ = assert (stages = 0) in
 	run "check 0 (sort (ascending 768 Nil))" "768" serial;
@@ -355,6 +385,7 @@ let () =
 	assert !used;
 	let image = Optimal.Compile.executable (surface source) in
 	assert (run_bytes ~streaming:true "" image = "-224255\n");
+	assert (run_bytes ~auto:1 "" image = "-224255\n");
 	assert (run_bytes ~promote:true "" image = "-224255\n")
 
 let () =
@@ -407,6 +438,7 @@ def ignore (f: int -> int): int = 42
 def main: int = ignore (both (loop 0))
 |}) in
 	assert (run_bytes ~tasks:0 "" partial = "42\n");
+	assert (run_bytes ~auto:0 "" partial = "42\n");
 	let nested = Compile.executable (surface {|
 def spin (n: int) (v: int): int = if n <= 0 then v else spin (n - 1) (v + 1)
 def subtract (n: int): int = if n <= 0 then 0 else subtract (n - 1) - spin 128 n
@@ -438,6 +470,7 @@ def main: int =
   left xs - right xs
 |}) in
 	assert (run_image image = "45150");
+	assert (run_bytes ~auto:2 "" image = "45150\n");
 				assert (run_bytes ~shared_width:(2, 0, 301) ~recursive_fans:(300, 0) "" image = "45150\n");
 				let lazy_fields = Compile.executable ~stage:Fold.Off (surface {|
 type chain =
@@ -462,6 +495,7 @@ let () =
 		assert (run_image image = expected);
 		Option.iter (fun values ->
 			assert (run_bytes ~shared_width:(2, values, 0) "" image = expected ^ "\n")) published;
+		if tasks > 0 then assert (run_bytes ~auto:1 "" image = expected ^ "\n");
 		assert (run_bytes ~tasks ~futures:tasks "" image = expected ^ "\n") in
 	check ~published:1 1 {|
 def spin (n: int): int = if n <= 0 then 0 else 1 + spin (n - 1)
@@ -595,6 +629,14 @@ def main: int =
 	if Keys.size keys = 63 then sum 128 else 0
 |} in
 		assert (run_bytes ~streaming:true "" after_setup = "24640\n");
+		let delayed = collection ~stage:Fold.Off {|
+def iterate (count: int) (value: int): int =
+	if count <= 0 then value else iterate (count - 1) (value + 1)
+def sum (count: int): int =
+	if count <= 0 then 0 else iterate 128 count + sum (count - 1)
+def main: int = if iterate 10000 0 = 10000 then sum 128 else 0
+|} in
+		assert (run_bytes ~auto:1 ~min_slices:2 "" delayed = "24640\n");
 		let adapted = collection {|
 module Keys = Set(Int)
 def iterate (count: int) (value: int): int =
@@ -604,6 +646,31 @@ def plus (left: int) (right: int): int = left + right
 def main: int = Keys.fold_map transform plus 0 (Keys.from_list (List.initialize 31 (fun index => index)))
 |} in
 		assert (run_bytes ~max_slots:150000 "" adapted = "31465\n");
+		let traversal ?(count=127) kind params entry initial combine iterations =
+			collection (Printf.sprintf {|
+module Items = %s(Int)
+def iterate (count: int) (value: int): int =
+	if count <= 0 then value else iterate (count - 1) ((value * 3 + 1) %% 100003)
+def transform %s: int = iterate %d (%s)
+def combine (left: int) (right: int): int = left %s right
+def main: int = Items.fold_map transform combine 0 (Items.from_list (List.initialize %d (fun index => %s)))
+|} kind params iterations initial combine count entry) in
+		let keys = traversal "Set" "(key: int)" "index" "key" in
+		assert (run_bytes ~auto:0 "" (keys "+" 0) = "8001\n");
+		let check image =
+			let expected = run_bytes ~max_slots:1000000 "" image in
+			List.iter (fun workers ->
+				assert (run_bytes ~auto:1 ~workers ~min_tasks:64 ~subtrees:true "" image = expected)) [4; 8] in
+		check (keys "+" 1000);
+		check (keys "-" 1000);
+		check (traversal "Dict" "(key: int) (value: int)" "(index, index + 1)" "key + value" "+" 1000);
+		let larger = traversal ~count:255 "Set" "(key: int)" "index" "key" "-" 256 in
+		let expected = run_image larger ^ "\n" in
+		List.iter (fun workers ->
+			assert (run_bytes ~auto:1 ~workers ~subtrees:true "" larger = expected)) [4; 8];
+		let text = traversal "Dict" "(key: int) (value: string)" "(index, \"x\")"
+			"if String.equal value \"x\" then key else 0" "+" 1000 in
+		assert (run_bytes ~auto:0 ~subtrees:false "" text = run_image text ^ "\n");
 		assert (run_image (collection {|
 def loop (n: int): int = loop (n + 1)
 def apply (mapper: int -> int -> int) (count: int): int =

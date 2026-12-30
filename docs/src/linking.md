@@ -3,7 +3,7 @@
 ## What crosses the library boundary?
 
 `Artifact.save` writes a versioned JSON array containing the format tag,
-payload and a checksum. In `optimal-library-v1` the payload serves several
+payload and a checksum. In `optimal-library-v2` the payload serves several
 consumers:
 
 | Consumer | Information retained |
@@ -51,7 +51,7 @@ imported bodies again.
 
 ## What a template contains
 
-`Lower.template` packages the [sharing graph](sharing-graphs.md) of a
+`Lower.template` packages the [polarized sharing graph](polarity.md) of a
 definition with its dependencies, parameter and dispatch metadata,
 and a count of local fan labels. References are still symbolic. The compiler
 doesn't know which other templates a future executable will need.

@@ -31,7 +31,7 @@ def max (x: int) (y: int): int = if x > y then x else y
 ```
 
 The client has no source for `max`. It has the signature `int -> int -> int`
-and a graph. After the definition wrapper, two `CON` nodes bind the arguments.
+and a graph. After the definition wrapper, two `LAM` nodes bind the arguments.
 Following each binder through its fan gives two uses: one in the comparison
 and one in the pair of alternatives. The `SWI` node selects the first
 alternative on zero and the second on nonzero. Reading back the wires gives

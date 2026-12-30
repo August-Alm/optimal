@@ -19,7 +19,7 @@ static void prepare_demand(u64 count) {
 }
 
 static inline void record(port agent, port other) {
-    if (TAG(agent) >= CON) local.links[agent >> 17] = (pair){agent, other};
+    if (RAW(agent) >= CON) local.links[agent >> 17] = (pair){agent, other};
 }
 
 static inline void push(port left, port right) {

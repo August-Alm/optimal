@@ -16,7 +16,7 @@
     <rect x="377" y="232" width="82" height="34" rx="5"/><circle cx="418" cy="232" r="5"/>
   </g>
   <g fill="white" font-weight="bold">
-    <text x="140" y="95">CON</text><text x="140" y="181">CON</text>
+    <text x="140" y="95">LAM</text><text x="140" y="181">APP</text>
     <text x="92" y="255">NUM 42</text><text x="418" y="255">NUM 42</text>
   </g>
   <text x="50" y="58">binder</text><text x="225" y="58">body</text>

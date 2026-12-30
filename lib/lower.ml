@@ -3,7 +3,7 @@ open Pine
 type term = port -> unit
 
 let lambda net body target =
-  let principal, binder, result = Net.con net in
+  let principal, binder, result = Net.lam net in
   Net.wire net principal target;
   let uses = ref [] in
   let variable port = uses := port :: !uses in
@@ -11,7 +11,7 @@ let lambda net body target =
   Net.distribute net binder (List.rev !uses)
 
 let apply net fn arg target =
-  let principal, input, output = Net.con net in
+  let principal, input, output = Net.app net in
   Net.wire net output target;
   fn principal;
   arg input
@@ -36,9 +36,9 @@ let world_operator name =
   let index, inputs, payload = List.assoc name Ast.world_operators in
   let body = abstract net (List.length inputs) [] (fun args -> lambda net (fun token ->
     let args = List.fold_left (operator net Push) token (List.rev args) in
-    let pair, updated, result = Net.con net in
+    let pair, updated, result = Net.select net in
     operator net Call args (Net.wire net (Num index)) pair;
-    let response, status, value = Net.con net in
+    let response, status, value = Net.select net in
     Net.wire net result response;
     let tuple = construct net 1 0 [Net.wire net status; Net.wire net value] in
     construct net 1 0 [Net.wire net updated; tuple])) in
@@ -47,7 +47,7 @@ let world_operator name =
   let ty = List.fold_right (fun dom cod -> Core.Arr (dom, cod)) domains
     (Core.Product [world; Product [Int; payload]]) in
   let parameters = List.map (fun _ -> false) domains in
-  let root, input, output = Net.con net in
+  let root, input, output = Net.lam net in
   Net.wire net input Era;
   body output;
   ty, Template.{ dependencies = [||]; parameters; dispatch = []; fans = 0; graph = Net.finish net root }
@@ -110,7 +110,7 @@ let definition ~io ~float_result net decls resolve expression =
     | If (condition, yes, no) ->
         select env bound condition [0, yes; 0, no] (fun arm ->
           let branches port =
-            let pair, zero, nonzero = Net.con net in
+            let pair, zero, nonzero = Net.pair net in
             Net.wire net pair port;
             arm (fun locs -> lower locs no) zero;
             arm (fun locs -> lower locs yes) nonzero in
@@ -142,7 +142,7 @@ let definition ~io ~float_result net decls resolve expression =
   and bind env fields body =
     abstract net (List.length fields) env (fun locs -> lower ~bound:fields locs body)
   in
-  let root, input, output = Net.con net in
+  let root, input, output = Net.lam net in
   if io then apply net (lower [] expression) (Net.wire net input) output
   else begin
     Net.wire net input Era;

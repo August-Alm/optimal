@@ -27,7 +27,9 @@ sub measure {
     my $ms = 1000 * (clock_gettime(CLOCK_MONOTONIC) - $start);
     die "Expected $expected, got $text\n" unless $text =~ /^\Q$expected\E$/m;
     return $ms unless $profile;
-    return $1 if $text =~ /tasks=(\d+)/;
+    return "tasks=$1 peak_helpers=$2 subtrees=$3 subtree_calls=$4 subtree_splits=$5"
+        if $text =~ /tasks=(\d+).*peak_workers=(\d+) subtrees=(\d+) subtree_calls=(\d+) subtree_splits=(\d+)/;
+    return "tasks=$1" if $text =~ /tasks=(\d+)/;
     die "Missing scheduler profile\n";
 }
 
@@ -64,7 +66,7 @@ PROGRAM
             my $image = "$work/$fold.pine";
             system('_build/default/bin/main.exe', '-l', '_build/default/stdlib/compiled/stdlib.olib',
                 "$work/fold.opt", $image) == 0 or die "Failed to compile $kind.$fold\n";
-            push @cases, { fold => $fold, image => $image, workers => $_, times => [] } for (1, 8);
+            push @cases, { fold => $fold, image => $image, workers => $_, times => [] } for (1, 4, 8);
         }
         for my $round (0 .. 5) {
             for my $offset (0 .. $#cases) {
@@ -75,8 +77,8 @@ PROGRAM
         }
         for my $case (@cases) {
             my $median = (sort { $a <=> $b } @{$case->{times}})[2];
-            my $tasks = $case->{workers} == 1 ? '-' : measure($case->{image}, 8, $expected, 1);
-            printf "%s.%s keys=%d iterations=%d workers=%d median=%.2f ms tasks=%s sum=%d\n",
+            my $tasks = $case->{workers} == 1 ? 'tasks=-' : measure($case->{image}, $case->{workers}, $expected, 1);
+            printf "%s.%s keys=%d iterations=%d workers=%d median=%.2f ms %s sum=%d\n",
                 $kind, $case->{fold}, $count, $iterations, $case->{workers}, $median, $tasks, $expected;
         }
     }

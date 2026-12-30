@@ -695,16 +695,22 @@ static int linear_image(void) {
     return 1;
 }
 
+static int pipeline_enabled(void) {
+    const char *policy = getenv("PINE_ASYNC");
+    async_fans = !policy || strcmp(policy, "0");
+    const char *linear = getenv("PINE_LINEAR");
+    return async_fans && (!linear || strcmp(linear, "0")) && !impure[0] && linear_image();
+}
+
 static void shared_start(void) {
+    if (!choosing_pool) linear_enabled = pipeline_enabled();
+    choosing_pool = 0;
+    shared_mode = 1;
     heap = current;
     rounds = fan_rounds = 0;
     claims = waits = scalars = structures = 0;
     constructors = fields = deliveries = 0;
     promotions = suspensions = steals = resumes = 0;
-    const char *policy = getenv("PINE_ASYNC");
-    async_fans = !policy || strcmp(policy, "0");
-    const char *linear = getenv("PINE_LINEAR");
-    linear_enabled = async_fans && (!linear || strcmp(linear, "0")) && !impure[0] && linear_image();
     pipelines = transfers = pipe_collections = pipe_fallbacks = 0;
     pipe_width = pipe_work = 0;
     const char *gc = getenv("PINE_LOCAL_GC");
@@ -751,7 +757,7 @@ static void shared_stop(void) {
         free(state->loc);
         free(state->expansions);
     }
-    if (profiling) fprintf(stderr, "workers=%u tasks=%llu total_slots=%llu rounds=%llu fan_rounds=%llu widest=%u claims=%llu waits=%llu scalars=%llu structures=%llu constructors=%llu fields=%llu deliveries=%llu promotions=%llu suspensions=%llu resumes=%llu steals=%llu refills=%llu batched=%llu parallel_sweeps=%llu\n",
+    if (profiling) fprintf(stderr, "workers=%u tasks=%llu total_slots=%llu rounds=%llu fan_rounds=%llu widest=%u claims=%llu waits=%llu scalars=%llu structures=%llu constructors=%llu fields=%llu deliveries=%llu promotions=%llu suspensions=%llu resumes=%llu steals=%llu refills=%llu batched=%llu parallel_sweeps=%llu serial_slices=%llu scheduler=2\n",
         workers, (unsigned long long)pine_tasks, (unsigned long long)local.top,
         (unsigned long long)rounds, (unsigned long long)fan_rounds, widest,
         (unsigned long long)claims, (unsigned long long)waits,
@@ -759,7 +765,8 @@ static void shared_stop(void) {
         (unsigned long long)constructors, (unsigned long long)fields, (unsigned long long)deliveries,
         (unsigned long long)promotions, (unsigned long long)suspensions,
         (unsigned long long)resumes, (unsigned long long)steals,
-        (unsigned long long)refills, (unsigned long long)batched, (unsigned long long)parallel_sweeps);
+        (unsigned long long)refills, (unsigned long long)batched, (unsigned long long)parallel_sweeps,
+        (unsigned long long)serial_slices);
     if (profiling && pipelines) fprintf(stderr, "pipelines=%llu transfers=%llu pipe_collections=%llu pipe_fallbacks=%llu stages=%u sample_work=%llu region_collections=%llu region_reclaimed=%llu region_traced=%llu\n",
         (unsigned long long)pipelines, (unsigned long long)transfers,
         (unsigned long long)pipe_collections, (unsigned long long)pipe_fallbacks,
@@ -911,6 +918,10 @@ static int pipeline(u64 root, u64 work) {
     free(stack);
     free(seen);
     if (!valid) return 0;
+    if (choosing_pool) {
+        if (local.sample_slot || local.stream_width) return 0;
+        shared_start();
+    }
     lanes[0].root = root;
     for (unsigned index = 1; index < width; index++) {
         port agent = chain[index * stride + 1];
@@ -976,6 +987,26 @@ static int pipeline(u64 root, u64 work) {
         rm(edge->output);
     }
     return 1;
+}
+
+static u64 single_boundary(port start, port boundary) {
+    int valid = region(start, boundary);
+    u64 node = valid && barrier_count == 1 ? barriers[0] : 0;
+    barrier_count = 0;
+    return node;
+}
+
+static void try_shared_fan(port agent) {
+    if (!async_fans || impure[0] || local.allocated + workers * (max_nodes + 261) >= pine_cap / 2) return;
+    u64 slot = agent >> 16;
+    barrier_count = 0;
+    u64 node = single_boundary(local.links[slot / 2].b, agent);
+    if (!node || single_boundary(local.mem[slot], slot << 16) != node) return;
+    pair fan = local.links[node];
+    cut producer;
+    if (!isolate(&producer, fan.b, fan.a) || !producer.first_ref) return;
+    shared_start();
+    shared_offer(agent);
 }
 
 static void shared_offer(port agent) {

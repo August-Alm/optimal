@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 496" font-family="sans-serif" font-size="18" text-anchor="middle" fill="#192f38">
-  <title>Commutation of a constructor and a fan, and of two differently labelled fans</title>
+  <title>A duplicator crossing a lambda and a superposition with another identity</title>
   <defs>
     <g id="con">
       <rect width="80" height="32" rx="5"/>
-      <text x="40" y="22" fill="white" font-weight="bold">CON</text>
+      <text x="40" y="22" fill="white" font-weight="bold">LAM</text>
     </g>
     <g id="other">
       <rect width="80" height="32" rx="5"/>
-      <text x="40" y="22" fill="white" font-weight="bold">DUP<tspan dy="4" font-size="15">j</tspan></text>
+      <text x="40" y="22" fill="white" font-weight="bold">SUP<tspan dy="4" font-size="15">j</tspan></text>
     </g>
     <g id="dup">
       <rect width="80" height="32" rx="5" fill="#315a9b"/>
@@ -30,12 +30,15 @@
     <path d="M442 86L358 162"/>
   </g>
   <use href="#dup" x="80" y="162"/>
-  <use href="#dup" x="294" y="54"/><use href="#dup" x="426" y="54"/>
+  <use href="#dup" x="426" y="54"/>
   <g fill="#315a9b">
     <circle cx="120" cy="162" r="5"/><circle cx="334" cy="54" r="5"/><circle cx="466" cy="54" r="5"/>
   </g>
   </g>
   <use href="#wiring" y="248"/>
+  <rect x="294" y="54" width="80" height="32" rx="5" fill="#315a9b"/>
+  <text x="334" y="76" fill="white" font-weight="bold">SUP<tspan dy="4" font-size="15">i</tspan></text>
+  <use href="#dup" x="294" y="302"/>
   <g fill="#006c63">
     <use href="#con" x="80" y="54"/>
     <use href="#con" x="294" y="162"/><use href="#con" x="426" y="162"/>

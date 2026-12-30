@@ -2,6 +2,7 @@ let definition (instance : Instance.t) =
   let port = function
     | Pine.Ref index -> Pine.Ref instance.references.(index)
     | Dup (label, node) -> Dup (instance.fan_base + label, node)
+    | Sup (label, node) -> Sup (instance.fan_base + label, node)
     | other -> other
   in
   let graph = instance.graph in

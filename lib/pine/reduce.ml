@@ -14,15 +14,20 @@ let primitive op left right =
 
 let relocate number = function
   | Slot index -> Slot (2 * number (index / 2) + index mod 2)
-  | Con node -> Con (number node)
+  | Lam node -> Lam (number node)
+  | App node -> App (number node)
+  | Pair node -> Pair (number node)
+  | Select node -> Select (number node)
   | Opr (op, node) -> Opr (op, number node)
   | Dup (label, node) -> Dup (label, number node)
+  | Sup (label, node) -> Sup (label, number node)
   | other -> other
 
 let connected root slots removed pairs =
   let node = function
     | Slot index -> Some (index / 2)
-    | Con index | Opr (_, index) | Dup (_, index) -> Some index
+    | Lam index | App index | Pair index | Select index
+    | Opr (_, index) | Dup (_, index) | Sup (_, index) -> Some index
     | _ -> None in
   let edges = Array.make (Dynarray.length removed) [] in
   let connect left right = match node left, node right with
@@ -79,24 +84,17 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
     wire (first node) value;
     wire (second node) value;
     remove node in
-  let erase_calls residual =
+  let erase_calls () =
     if not (Stack.is_empty discarded) then begin
       let parents = Array.make (Dynarray.length removed) (-1) in
       Dynarray.iteri (fun index port -> match port with
-        | Con node when not (Dynarray.get removed (index / 2)) -> parents.(node) <- index
+        | App node when not (Dynarray.get removed (index / 2)) -> parents.(node) <- index
         | _ -> ()) slots;
-      let protect = function
-        | Opr (Call, node) when not (Dynarray.get removed node) ->
-            (match second node with Con pair -> parents.(pair) <- -1 | _ -> ())
-        | _ -> () in
-      protect graph.root;
-      Dynarray.iter protect slots;
-      List.iter (fun (left, right) -> protect left; protect right) residual;
       while not (Stack.is_empty discarded) do
         let node = Stack.pop discarded in
         let parent = parents.(node) in
           if parent >= 0 && not (Dynarray.get removed node) && second node = Era &&
-           Dynarray.get slots parent = Con node then begin
+           Dynarray.get slots parent = App node then begin
           remove node;
           wire (Slot parent) Era;
           wire (first node) Era
@@ -106,17 +104,28 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
   let fuel = ref commutations in
   let commute left right =
     decr fuel;
-    let index = function Con node | Opr (_, node) | Dup (_, node) -> node | _ -> assert false in
+    let index = function
+      | Lam node | App node | Pair node | Select node | Opr (_, node)
+      | Dup (_, node) | Sup (_, node) -> node | _ -> assert false in
     let row = index left and column = index right in
     let base = Dynarray.length removed in
     let slot offset = Slot (2 * base + offset) in
     for _node = 1 to 4 do Dynarray.add_last removed false done;
     List.iter (fun offset -> Dynarray.add_last slots (slot offset)) [4; 6; 5; 7; 0; 2; 1; 3];
-    let clone agent offset = relocate (fun _ -> base + offset) agent in
-    wire (clone right 0) (first row);
-    wire (clone right 1) (second row);
-    wire (clone left 2) (first column);
-    wire (clone left 3) (second column);
+    let copy = base + 1 in
+    let fans label = function
+      | Lam _ -> Sup (label, base + 2), Dup (label, base + 3)
+      | App _ | Opr _ -> Dup (label, base + 2), Sup (label, base + 3)
+      | Pair _ | Sup _ -> Dup (label, base + 2), Dup (label, base + 3)
+      | Select _ | Dup _ -> Sup (label, base + 2), Sup (label, base + 3)
+      | _ -> assert false in
+    let first_fan, second_fan = match left with
+      | Dup (label, _) | Sup (label, _) -> fans label right
+      | _ -> assert false in
+    wire (relocate (fun _ -> base) right) (first row);
+    wire (relocate (fun _ -> copy) right) (second row);
+    wire first_fan (first column);
+    wire second_fan (second column);
     remove row; remove column in
   let residual = ref [] and blocked = ref [] in
   let rec drain () =
@@ -124,19 +133,22 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
     while not (Queue.is_empty pending) do
       let pair = Queue.take pending in
       match pair with
-      | Ref key, Con node | Con node, Ref key ->
+      | Ref key, App node | App node, Ref key ->
           if first node = Era && second node = Era then remove node
           else (match expand key node with
             | None -> blocked := pair :: !blocked
-        | Some body -> wire (copy body) (Con node); changed := true)
-      | Con left, Con right -> annihilate left right; changed := true
-      | Dup (label, left), Dup (other, right) when label = other ->
+        | Some body -> wire (copy body) (App node); changed := true)
+      | Lam left, App right | App right, Lam left
+      | Pair left, Select right | Select right, Pair left -> annihilate left right; changed := true
+      | (Dup (label, left), Sup (other, right) | Sup (other, right), Dup (label, left)) when label = other ->
           annihilate left right; changed := true
-        | (Dup _ as fan), ((Con _ | Opr _ | Dup _) as agent)
-        | ((Con _ | Opr _) as agent), (Dup _ as fan) when !fuel > 0 ->
+      | (Dup _ as fan), ((Lam _ | Pair _ | Sup _) as agent)
+      | ((Lam _ | Pair _ | Sup _) as agent), (Dup _ as fan)
+      | (Sup _ as fan), ((App _ | Select _ | Opr _) as agent)
+      | ((App _ | Select _ | Opr _) as agent), (Sup _ as fan) when !fuel > 0 ->
           commute fan agent; changed := true
-      | (Con node | Dup (_, node) | Opr (_, node)), Era
-      | Era, (Con node | Dup (_, node) | Opr (_, node)) -> distribute node Era; changed := true
+      | (Lam node | App node | Pair node | Select node | Dup (_, node) | Sup (_, node) | Opr (_, node)), Era
+      | Era, (Lam node | App node | Pair node | Select node | Dup (_, node) | Sup (_, node) | Opr (_, node)) -> distribute node Era; changed := true
       | Dup (_, node), ((Num _ | Buf _) as value) | ((Num _ | Buf _) as value), Dup (_, node) ->
           distribute node value; changed := true
       | Era, (Era | Num _ | Buf _ | Ref _) | (Num _ | Buf _ | Ref _), Era -> ()
@@ -158,7 +170,7 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
            | _ -> blocked := pair :: !blocked)
       | Opr (op, node), Num left | Num left, Opr (op, node) ->
           (match op, first node with
-           | Swi, Con branches ->
+           | Swi, Pair branches ->
                on_switch ();
                let selected = if left = 0 then first else second in
                let unused = if left = 0 then second else first in
@@ -173,7 +185,7 @@ let definition ?(expand = fun _ _ -> None) ?(commutations = 0) ?(on_switch = Fun
            | _ -> blocked := pair :: !blocked)
       | _ -> residual := pair :: !residual
     done;
-    erase_calls !residual;
+    erase_calls ();
     if not (Queue.is_empty pending) || (!changed && !blocked <> []) then begin
       List.iter (fun pair -> Queue.add pair pending) (List.rev !blocked);
       blocked := [];
