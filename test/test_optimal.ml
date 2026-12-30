@@ -261,13 +261,6 @@ let run_bytes ?failure ?max_slots ?max_collections ?(streaming=false) ?(quadrati
 					assert (List.assoc "tasks" counters + calls / 2 >= 96)
 				end
 				else assert (branches = 0 && calls = 0)) subtrees;
-			if Option.is_some min_direct || Option.is_some reuses then begin
-				let line = String.split_on_char '\n' diagnostic
-					|> List.find (String.starts_with ~prefix:"direct_calls=") in
-				Scanf.sscanf line "direct_calls=%d skipped_binders=%d tail_reuses=%d" (fun calls binders tails ->
-					assert (calls >= Option.value min_direct ~default:0 && binders >= 2 * calls);
-					Option.iter (fun expected -> if tails <> expected then failwith line) reuses)
-			end;
 			assert (List.assoc "serial_slices" counters >= min_slices)
 				 | None when Option.is_some pipeline ->
 			assert (status = Unix.WEXITED 0);
@@ -320,9 +313,75 @@ let run_bytes ?failure ?max_slots ?max_collections ?(streaming=false) ?(quadrati
 				Option.iter (fun limit -> assert (slots <= limit)) max_slots;
 				Option.iter (fun limit -> assert (collections <= limit)) max_collections))
 		 | Some message -> assert (status = Unix.WEXITED 1 && diagnostic = message));
+		if Option.is_some min_direct || Option.is_some reuses then begin
+			let line = String.split_on_char '\n' diagnostic
+				|> List.find (String.starts_with ~prefix:"direct_calls=") in
+			Scanf.sscanf line "direct_calls=%d skipped_binders=%d tail_reuses=%d" (fun calls binders tails ->
+				assert (calls >= Option.value min_direct ~default:0 && binders >= 2 * calls);
+				Option.iter (fun expected -> if tails <> expected then failwith line) reuses)
+		end;
 		output)
 
 let run_image image = String.trim (run_bytes "" image)
+
+let () =
+	let open Optimal in
+	let program = Lang.parse {|
+def sum (d: int) (n: int) (acc: int): int =
+  if n <= 0 then acc else sum d (n - 1) (acc + d)
+def first (n: int) (acc: int): int = if n = 0 then acc else second (n - 1) (acc + 1)
+and second (n: int) (acc: int): int = if n = 0 then acc else first (n - 1) acc
+def opt (n: int) (fallback: int): int = if n = 0 then fallback else 0
+def main: int = sum (opt 0 7) 4 0 + first 4 0
+|} in
+	let image = Compile.client ~stage:Fold.Off (Imports.create []) program in
+	let masks = Array.map (fun (info : Pine.demand) -> info.arity, info.numeric) (Pine.demands image) in
+	assert (Array.mem (3, 6) masks && Array.mem (2, 1) masks);
+	assert (Array.fold_left (fun count mask -> count + Bool.to_int (mask = (2, 3))) 0 masks = 2);
+	assert (run_image image = "30");
+	let split = Lang.parse {|
+def spin (n: int) (acc: int): int = if n <= 0 then acc else spin (n - 1) (acc + 1)
+def forever (n: int): int = forever (n + 1)
+def choose (fallback: int) (a: int) (b: int): int =
+  if a < 0 then fallback + b else a - b
+def main: int = choose (forever 0) (spin 500 42) (spin 500 0)
+|} in
+	let image = Compile.client ~stage:Fold.Off (Imports.create []) split in
+	assert (run_image image = "42");
+	assert (run_bytes ~tasks:1 "" image = "42\n");
+	let sampled = Lang.parse {|
+def count (n: int): int = if n <= 0 then 100 else count (n - 1)
+def sum (d: int) (n: int) (acc: int): int =
+  if n <= 0 then acc else sum d (n - 1) (acc + d)
+def main: int = sum (count 1) (count 1) 0 + count 2
+|} in
+	let image = Compile.client ~stage:Fold.Off (Imports.create []) sampled in
+	assert (run_bytes ~auto:0 ~reuses:100 "" image = "10100\n");
+	let trees = Lang.parse {|
+type tree =
+  | Leaf: tree
+  | Node: tree -> tree -> tree
+def check (t: tree): int =
+  match t with
+  | Leaf => 1
+  | Node left right => check left + check right + 1
+def make (d: int): tree =
+  if d = 0 then Leaf else
+    let next = d - 1
+    Node (make next) (make next)
+def sum (d: int) (n: int) (acc: int): int =
+  if n <= 0 then acc else sum d (n - 1) (acc + check (make d))
+def depth (n: int): int = if n <= 0 then 3 else depth (n - 1)
+def main: int = sum (depth 100) 10000 0
+|} in
+	let image = Compile.client (Imports.create []) trees in
+	assert (run_bytes ~max_slots:40000 ~reuses:10000 "" image = "150000\n");
+	List.iter (fun stage ->
+		let names = ref [] and loops = Hashtbl.create 4 in
+		let report name _ reason = if reason = None then names := name :: !names in
+		ignore (Compile.client ~stage ~loops ~report (Imports.create []) trees);
+		assert (List.mem "check(make)" !names = (stage = Fold.Full));
+		assert (not (List.mem "check" !names || List.mem "make" !names))) [Fold.Unfold; Fold.Full]
 
 let () =
 	let open Optimal in
@@ -611,7 +670,7 @@ def loop (n: int): int = loop (n + 1)
 def main: int = if choose 1 (loop 0) = 0 then forward (spin 300 0) (spin 300 1) else 0
 |}) in
 	assert (Array.fold_left (fun acc hint -> acc + Bool.to_int (hint = Pine.Strict_pair))
-		  0 (Pine.demand_hints image) = 2);
+		  0 (Pine.demand_hints image) = 3);
 	assert (run_bytes ~tasks:1 "" image = "300\n");
 	let recursive = Compile.executable (surface {|
 def spin (n: int) (v: int): int = if n <= 0 then v else spin (n - 1) (v + 1)

@@ -102,7 +102,7 @@ let unfold image =
     if !budget <= 0 then original else result in
   Array.map fold image
 
-let image stage (instances : Instance.t array) (input : Pine.image) =
+let image ?after_fusion stage (instances : Instance.t array) (input : Pine.image) =
   match stage with
   | Off -> input
   | Local | Inline | Fans | Unfold | Full ->
@@ -122,12 +122,24 @@ let image stage (instances : Instance.t array) (input : Pine.image) =
         let folded = Reduce.definition ~commutations inlined in
         if Array.length folded.slots > Array.length inlined.slots + 16 then inlined else folded in
       let shapes = Array.make (Array.length input) (0, []) in
+      let original = Array.make (Array.length input) 0 in
       let retain key number =
+        original.(number) <- key;
         let item = instances.(key) in shapes.(number) <- item.arity, item.dispatch in
       let result, labels = reachable ~retain (Array.map fold local) in
       let result = if labels > 4096 then fst (reachable ~retain local) else result in
       if stage = Inline || stage = Fans then result else
       let unfolded = unfold result in
-      let fused = if stage = Unfold then unfolded else Fusion.image ~freshen ~shapes unfolded in
-      let final, labels = reachable fused in
-      if labels > 4096 then result else final
+      let candidates = Hashtbl.create 8 in
+      let created key source sink position =
+        if source < Array.length unfolded && sink < Array.length unfolded then
+          Hashtbl.add candidates key (original.(source), original.(sink), position) in
+      let fused = if stage = Unfold then unfolded else Fusion.image ~created ~freshen ~shapes unfolded in
+      let kept = ref [] in
+      let retain key number = Option.iter (fun info -> kept := (number, info) :: !kept)
+        (Hashtbl.find_opt candidates key) in
+      let final, labels = reachable ~retain fused in
+      if labels > 4096 then result else begin
+        Option.iter (fun extract -> List.iter (extract final) (List.rev !kept)) after_fusion;
+        final
+      end

@@ -343,15 +343,18 @@ handoff or expensive sample restores the normal search rate.
 This requires well-formed nets whose demanded strict operands produce scalar
 values. The scheduler does not distribute arbitrary active pairs.
 
-When writing an image, OptML also infers whether a unary argument or both
-arguments of a binary definition are demanded as scalars. It follows strict arithmetic and
-comparisons, intersects the demands of switch arms, and propagates proven
-demands through direct calls to a fixed point. The definition wrapper's
-erased input carries `ERA | 16` for binary or `ERA | 32` for unary demand;
-older images need no hint.
+When writing an image, OptML infers scalar demand for up to 16 arguments.
+The wrapper's erased input carries `ERA | 16` for a strict binary pair,
+`ERA | 32` for unary demand, or `ERA | 64 | (mask << 8)` with bit zero for
+the first argument. Plain `ERA` remains valid. Demand is checked against
+the actual application spine before forcing any input. For multiple strict
+positions the wrapper can suspend on one argument, keeping its index and
+the optional join index until the call resumes. Existing streams and active
+samples take priority. Binary calls with a parallel budget keep ordinary
+entry unless a split succeeds.
 On a saturated call with two independent, pure, reference-bearing arguments,
 the scheduler can send the second argument to a worker before expanding the
-callee. The wrapper temporarily demands the first argument, then resumes
+callee. The wrapper temporarily demands the first strict argument, then resumes
 the ordinary application with both results. Partial calls stay lazy.
 
 Each task owns its slots, free list, demand stack and collector. `pine_cap`

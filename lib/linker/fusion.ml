@@ -141,7 +141,7 @@ let rewrite ~arity ~position ~lookup graph =
     | pair -> Some pair) graph.redexes in
   Some (Reduce.definition { graph with slots; redexes })
 
-let image ~freshen ~shapes input =
+let image ?(created = fun _ _ _ _ -> ()) ~freshen ~shapes input =
   let graphs = Dynarray.of_array input and memo = Hashtbl.create 16 in
   let shapes = Dynarray.of_array (Array.sub shapes 0 (Array.length input)) in
   let shape = Dynarray.get shapes in
@@ -168,6 +168,7 @@ let image ~freshen ~shapes input =
         not (List.exists (fun (_, target) -> target = producer || target = consumer) (calls body)) ->
         Dynarray.add_last graphs body;
         Dynarray.add_last shapes (inputs + count - 1, fields);
+        created key producer consumer (position consumer);
         key
     | _ -> raise Unsupported in
   let lookup producer consumer =

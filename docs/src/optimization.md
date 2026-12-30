@@ -102,3 +102,29 @@ traversals breaks the direct connection the rewrite requires.
 The producer must match its last argument or return an `if` result. The
 pass requires direct self-recursion, considers at most 64 distinct pairs
 and rejects a fused body larger than the two inputs together.
+
+## Inferring demand
+
+OptML is non-strict. An argument may be evaluated early when the compiler
+can prove that a terminating call needs it. Consider:
+
+```optml
+def sum (d: int) (n: int) (acc: int): int =
+	if n <= 0 then acc else sum d (n - 1) (acc + d)
+```
+
+The test needs `n`. The exit returns `acc`, and the recursive step passes
+`acc + d` to the next iteration. Thus the final result needs `acc` even
+though an iteration need not inspect it immediately. In contrast, `sum d 0 42`
+returns `42` without evaluating `d`.
+
+At image serialization `Pine.demands` starts with all candidate parameters,
+then removes unsupported demands until the masks stabilize. A switch needs
+its test and the intersection of its alternatives. Direct saturated calls
+propagate demand through the corresponding actual arguments. Starting with
+all candidates lets recursive and mutually recursive calls preserve a demand
+that is discharged at an exit. A second pass starts with no numeric evidence
+and propagates it from primitive operations. Recursive forwarding alone is
+not evidence of a numeric representation. Only strict positions with such
+evidence become scalar hints. Unknown calls and constructor fields supply
+no proof. This analysis is independent of static rank checking.

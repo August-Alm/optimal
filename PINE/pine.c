@@ -14,7 +14,7 @@ u64 pine_cap = 1ull << 28, pine_itrs;
 static port **defs, arg[16];
 static port **entries;
 static struct loop {
-    port limit, delta;
+    port limit, delta, chain;
     u64 work;
     port body[];
 } **loops;
@@ -439,17 +439,30 @@ static port *direct_entry(const port *def) {
 }
 
 static struct loop *tail_loop(port *entry, u64 key) {
-    if (!entry || entry[0] != 3 || entry[2] != 2) return NULL;
-    u64 nodes = entry[1];
-    const port *slots = entry + 4, *pairs = slots + 2 * nodes, *inputs = pairs + 4;
-    if (RAW(inputs[0]) != ERA || RAW(inputs[1]) != DUP) return NULL;
-    const port *call = pairs[0] == PINE_REF(key) ? pairs : pairs + 2;
-    const port *test = call == pairs ? pairs + 2 : pairs;
-    if (call[0] != PINE_REF(key) || RAW(call[1]) != APP || RAW(test[0]) != NUM ||
-        KIND(test[1]) != (OPR | LT << 4)) return NULL;
-    u64 wrapper = call[1] >> 16, compare = test[1] >> 16, counter = inputs[1] >> 16;
+    if (!entry || (entry[0] != 3 && entry[0] != 4) || entry[2] < 2) return NULL;
+    u64 nodes = entry[1], prefix = entry[0] - 3;
+    const port *slots = entry + 4, *pairs = slots + 2 * nodes, *inputs = pairs + 2 * entry[2];
+    if (RAW(inputs[0]) != ERA || RAW(inputs[1 + prefix]) != DUP) return NULL;
+    if (prefix && (RAW(inputs[1]) != DUP || ((inputs[0] >> 8) & 6) != 6)) return NULL;
+    const port *call = NULL, *test = NULL;
+    for (const port *pair = pairs; pair < inputs; pair += 2) {
+        if (pair[0] == PINE_REF(key) && RAW(pair[1]) == APP) {
+            if (call) return NULL;
+            call = pair;
+        } else if (RAW(pair[0]) == NUM && KIND(pair[1]) == (OPR | LT << 4)) {
+            if (test) return NULL;
+            test = pair;
+        }
+    }
+    if (!call || !test) return NULL;
+    u64 wrapper = call[1] >> 16, compare = test[1] >> 16, counter = inputs[1 + prefix] >> 16;
     if (slots[wrapper] != ERA || RAW(slots[wrapper + 1]) != APP) return NULL;
-    u64 left = slots[wrapper + 1] >> 16;
+    u64 extra = slots[wrapper + 1] >> 16, left = extra;
+    if (prefix) {
+        if (RAW(slots[extra + 1]) != APP || RAW(slots[extra]) != VAR ||
+            slots[extra] >> 17 != inputs[1] >> 17) return NULL;
+        left = slots[extra + 1] >> 16;
+    }
     if (RAW(slots[left + 1]) != APP) return NULL;
     u64 right = slots[left + 1] >> 16;
     unsigned side = slots[counter] == (compare << 16);
@@ -463,7 +476,7 @@ static struct loop *tail_loop(port *entry, u64 key) {
     u64 branch = slots[negate + 1] >> 16;
     if (KIND(slots[branch]) != PAIR) return NULL;
     u64 arms = slots[branch] >> 16;
-    port result = entry[3], recursive = slots[arms], destination = inputs[2];
+    port result = entry[3], recursive = slots[arms], destination = inputs[2 + prefix];
     int routed = RAW(slots[branch + 1]) == APP;
     u64 apply = slots[branch + 1] >> 16, handler = recursive >> 16;
     if (routed) {
@@ -479,11 +492,26 @@ static struct loop *tail_loop(port *entry, u64 key) {
     for (unsigned pos = 0; pos < sizeof control / sizeof *control; pos++)
         index[control[pos] / 2] = UINT64_MAX;
     if (routed) index[apply / 2] = index[handler / 2] = UINT64_MAX;
-    struct loop *loop = malloc(sizeof *loop + (5 + 2 * nodes) * sizeof(port));
+    if (prefix) index[extra / 2] = UINT64_MAX;
+    struct loop *loop = malloc(sizeof *loop + (7 + 2 * (nodes + entry[2])) * sizeof(port));
     if (!loop) die("loop allocation failed");
     loop->limit = test[0];
     loop->delta = slots[update];
     loop->work = 7 + routed;
+    loop->chain = 0;
+    if (!prefix && !routed && inputs[0] == (ERA | 16) && nodes <= 74 && entry[2] == 2) {
+        u64 fan = destination >> 16;
+        unsigned exit = slots[fan] == ((arms + 1) << 16);
+        port next = slots[fan + exit];
+        u64 length = 0;
+        while (length < nodes && RAW(next) == OPR && (KIND(next) >> 4) <= REM &&
+               RAW(slots[next >> 16]) == NUM) {
+            next = slots[(next >> 16) + 1];
+            length++;
+        }
+        if (length && length + 10 == nodes && slots[fan + !exit] == ((arms + 1) << 16) &&
+            next == (right << 16)) loop->chain = slots[fan + exit];
+    }
     port *body = loop->body, *next = body + 3;
     u64 kept = 0;
     for (u64 node = 0; node < nodes; node++) {
@@ -493,10 +521,19 @@ static struct loop *tail_loop(port *entry, u64 key) {
         *next++ = slots[2 * node + 1];
     }
     body[0] = kept;
-    body[1] = 0;
+    body[1] = entry[2] - 2;
+    for (const port *pair = pairs; pair < inputs; pair += 2) {
+        if (pair == call || pair == test) continue;
+        *next++ = pair[0];
+        *next++ = pair[1];
+    }
     body[2] = slots[right];
     *next++ = destination;
     *next++ = slots[arms + 1];
+    if (prefix) {
+        *next++ = inputs[1];
+        *next++ = slots[extra];
+    }
     remap_slots(body + 2, next, index);
     free(index);
     return loop;
@@ -540,15 +577,32 @@ static void enter(u64 key, port app) {
     }
     struct loop *loop = loops[key];
     if (loop && local.mem[app >> 16] == ERA && local.depth < pine_cap / 2) {
-        u64 left = local.waiting[local.depth - 1] >> 16;
+        u64 left = local.waiting[local.depth - (count - 2)] >> 16;
         port number = local.mem[left];
         if (RAW(number) == NUM && INT(number) > INT(loop->limit)) {
             if (profiling) local.tail_reuses++;
-            port *residual = loop->body, *ends = residual + 3 + 2 * residual[0];
-            instantiate(residual);
-            wire(local.mem[slot], rel(ends[0]));
-            wire(ERA, rel(ends[1]));
-            wire(slot << 16, rel(residual[2]));
+            if (loop->chain && local.budget <= 1 && RAW(local.mem[slot]) == NUM) {
+                port next = loop->chain, value = local.mem[slot];
+                do {
+                    port *operands = entry + 4 + (next >> 16);
+                    value = op(KIND(next) >> 4, value, operands[0]);
+                    next = operands[1];
+                } while (RAW(next) == OPR);
+                local.mem[slot] = value;
+                local.interactions += entry[1] - 9;
+                local.epoch++;
+            } else {
+                port *residual = loop->body, *ends = residual + 3 + 2 * (residual[0] + residual[1]);
+                instantiate(residual);
+                wire(local.mem[slot], rel(ends[0]));
+                wire(ERA, rel(ends[1]));
+                wire(slot << 16, rel(residual[2]));
+                if (count == 4) {
+                    u64 extra = local.waiting[local.depth - 1] >> 16;
+                    wire(local.mem[extra], rel(ends[2]));
+                    wire(extra << 16, rel(ends[3]));
+                }
+            }
             local.mem[left] = op(SUB, number, loop->delta);
             push(app, PINE_REF(key));
             local.waiting[local.depth++] = app;
@@ -634,7 +688,7 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
                 break;
             }
             if (parallel == 2) local.recent[local.epoch & 15] = b;
-            if (parallel == 1 && !shared_mode && local.budget > 1 && strict_call(a, b)) continue;
+            if (strict_call(a, b, parallel)) continue;
             if (profiling) local.expansions[b >> 4]++;
             enter(b >> 4, a);
             if (parallel == 1 && choosing_pool && !local.sample_slot && !local.stream_width) {
@@ -658,17 +712,20 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
             if (exposed < 0) break;
             if (exposed) continue;
         }
-        if (parallel && KIND(a) == (OPR | (STRICT_PAIR << 4))) {
-            u64 wrapper = a >> 16, left = local.mem[wrapper + 1] >> 16;
-            if (!join_operand(local.mem[left + 1] >> 16)) {
+        if (KIND(a) == (OPR | (STRICT_PAIR << 4))) {
+            u64 wrapper = a >> 16, state = local.mem[wrapper];
+            unsigned first = (state >> 4) & 31, job = (state >> 9) & 31;
+            u64 left = local.waiting[local.depth - first] >> 16;
+            if (job && !join_operand(local.waiting[local.depth - job] >> 16)) {
                 local.waiting[local.depth++] = a;
                 break;
             }
-            port ref = local.mem[wrapper];
+            port ref = (state >> 14) << 4 | REF;
             local.mem[wrapper] = ERA;
             local.mem[left] = b;
-            if (profiling) local.expansions[ref >> 4]++;
-            enter(ref >> 4, APP | (wrapper << 16));
+            port app = APP | (wrapper << 16);
+            push(app, ref);
+            local.waiting[local.depth++] = app;
             continue;
         }
         if (parallel && (local.pending || local.sample_slot || local.last) && TAG(a) == OPR &&

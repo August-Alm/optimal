@@ -42,7 +42,7 @@ let integer_op : Pine.operator -> Primitive.op option = function
   | Rem -> Some Rem | Eq -> Some Eq | Lt -> Some Lt
   | _ -> None
 
-let read_graph ~resolve ~arity (graph : Pine.definition) =
+let read_graph ?(shared = false) ~resolve ~arity (graph : Pine.definition) =
   let open Pine in
   let slots = graph.slots in
   let nodes = Array.length slots / 2 in
@@ -104,10 +104,19 @@ let read_graph ~resolve ~arity (graph : Pine.definition) =
         | App _, fn -> call depth (value depth (first node) :: args) fn
         | _ -> reject "indirect or polymorphic call")
     | _ -> reject "indirect or polymorphic call" in
+  let rec bindings depth node body =
+    if not shared || node = nodes then value depth body else
+    match principal.(node) with
+    | Dup _, (Slot slot as source) when not used.(node) && slot mod 2 = 1 ->
+        let init = value depth source in
+        if not (total init) then reject "shared call";
+        claim node; bind depth (2 * node); bind depth (2 * node + 1);
+        Let (init, bindings (depth + 1) (node + 1) body)
+    | _ -> bindings depth (node + 1) body in
   let rec parameters depth = function
     | Lam node when depth < arity ->
         claim node; bind depth (2 * node); parameters (depth + 1) (second node)
-    | port when depth = arity -> value depth port
+    | port when depth = arity -> bindings depth 0 port
     | _ -> reject "not an explicit function body" in
   match graph.root with
   | Lam root when first root = Era ->
@@ -225,6 +234,36 @@ let extract ?report table imports origins (instances : Instance.t array) (image 
       List.iter (fun key -> codes.(key) <- None) keys;
       Some (if List.length keys > 1 then "recursive group: " ^ reason else reason) in
     Option.iter (fun emit -> List.iter (describe emit outcome) keys) report)
+
+let fused ?report table imports origins image (key, (source, sink, position)) =
+  let signature index =
+    let entry = match fst origins.(index) with
+      | Some (Template.Export name) -> Imports.member imports name
+      | _ -> reject "local graph" in
+    if fst entry.dependent <> [] then reject "polymorphic fusion";
+    let rec split pos args = function
+      | Types.Arr (arg, rest) ->
+          let removed = List.exists (fun (param, value) -> param.Specialize.position = pos &&
+            not (Specialize.retained value)) (snd origins.(index)) in
+          split (pos + 1) (if removed then args else arg :: args) rest
+      | result -> Core.display_name entry.name, List.rev args, result in
+    split 0 [] entry.signature in
+  let scalar = function
+    | Types.Int -> Core.Int | Float -> Float | Bool -> Bool
+    | _ -> reject "non-scalar fusion boundary" in
+  try
+    let producer, inputs, _ = signature source and consumer, params, result = signature sink in
+    let args = List.filteri (fun index _ -> index <> position) params @ inputs in
+    let ty = List.fold_right (fun arg rest -> Core.Arr (scalar arg, rest)) args (scalar result) in
+    let arity = List.length args and code = first_code + 1 + Hashtbl.length table in
+    if arity = 0 || code >= 2048 then reject "unsupported fused entry";
+    let resolve target = if target = key then code, arity else reject "external graph call" in
+    let body = read_graph ~shared:true ~resolve ~arity image.(key) in
+    let symbol = Printf.sprintf "$scalar%d" code in
+    Hashtbl.add table symbol (code, { group = code; arity; body });
+    image.(key) <- wrapper symbol arity;
+    Option.iter (fun emit -> emit (consumer ^ "(" ^ producer ^ ")") ty None) report
+  with Unsupported _ -> ()
 
 let regions table image =
   let open Pine in

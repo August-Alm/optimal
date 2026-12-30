@@ -1,6 +1,19 @@
 import Stdlib
 open Stdlib
 
+// Depth 21, on MacBook M2 Pro (30/12 2026):
+// 
+//   Workers	Runtime
+//   1	      1.73 s
+//   4	      1.89 s
+//   8	      1.93 s
+//
+// No parallelism gains, only overhead.
+//
+// Taken from: https://benchmarksgame-team.pages.debian.net/benchmarksgame/performance/binarytrees.html
+// The code is not true to the original problem formulation though,
+// in that it is on-demand driven (trees are not eagerly created).
+
 type tree =
   | Leaf: tree
   | Node: tree -> tree -> tree
@@ -32,12 +45,12 @@ def make (d: int): tree =
     let d2 = d - 1
     Node (make d2) (make d2)
 
+def sum_acc (d: int) (n: int) (acc: int): int =
+  if n <= 0 then acc
+  else sum_acc d (n - 1) (acc + check (make d))
+
 def sum_trees (d: int) (n: int): int =
-  if n = 1 then check (make d)
-  else if n <= 0 then 0
-  else
-    let half = n / 2
-    sum_trees d half + sum_trees d (n - half)
+  sum_acc d n 0
 
 def depth (d: int) (m: int): string =
   if d > m then ""

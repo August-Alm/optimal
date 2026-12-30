@@ -37,71 +37,92 @@ type image = definition array
 
 type demand_hint = Unknown | Strict_one | Strict_pair
 
-let demand_hints (image : image) =
-  let proven = Array.make (Array.length image) Unknown in
-  let analyze graph =
+type demand = { arity : int; strict : int; numeric : int }
+
+let demands (image : image) =
+  let inputs graph =
+    let rec collect acc = function
+      | Lam node when List.length acc < 16 -> collect (node :: acc) graph.slots.(2 * node + 1)
+      | body -> List.rev acc, body in
+    match graph.root with
+    | Lam root when graph.slots.(2 * root) = Era -> collect [] graph.slots.(2 * root + 1)
+    | _ -> [], Era in
+  let bodies = Array.map inputs image in
+  let proven = Array.map (fun (args, _) ->
+    let arity = List.length args in
+    { arity; strict = (1 lsl arity) - 1; numeric = 0 }) bodies in
+  let analyze key graph =
     let slots = graph.slots in
     let first node = slots.(2 * node) and second node = slots.(2 * node + 1) in
-    match graph.root with
-    | Lam root when first root = Era ->
-        (match second root with
-        | Lam left ->
-              let principal = Array.make (Array.length slots / 2) (Era, Era) in
-              let index port peer = match port with
-                | App node | Opr (_, node) -> principal.(node) <- port, peer
-                | _ -> () in
-              Array.iteri (fun slot port -> index port (Slot slot)) slots;
-              List.iter (fun (a, b) -> index a b; index b a) graph.redexes;
-              let inputs = Array.make (Array.length slots) 0 in
-              let rec bind mask slot = match slots.(slot) with
-                | Dup (_, node) when inputs.(slot) = 0 ->
-                    inputs.(slot) <- mask;
-                    bind mask (2 * node); bind mask (2 * node + 1)
-                | _ -> inputs.(slot) <- mask in
-              bind 1 (2 * left);
-              let seen = Array.make (Array.length principal) false in
-              let rec demand scalar = function
-                | Slot slot when inputs.(slot) <> 0 -> if scalar then inputs.(slot) else 0
-                | Slot slot when slot mod 2 = 1 && not seen.(slot / 2) ->
-                    let node = slot / 2 in
-                    seen.(node) <- true;
-                    (match principal.(node) with
-                    | Opr ((Add | Sub | Mul | Div | Rem | Eq | Lt), _), arg ->
-                        demand true arg lor demand true (first node)
-                    | Opr (Swi, _), test ->
-                        let branches = match first node with
-                          | Pair pair -> demand scalar (first pair) land demand scalar (second pair)
-                          | _ -> 0 in
-                        demand true test lor branches
-                    | App _, Slot inner when inner mod 2 = 1 ->
-                        (match principal.(inner / 2) with
-                        | App _, Ref key when first (inner / 2) = Era && proven.(key) = Strict_one ->
-                          demand true (first node)
-                        | App _, Slot wrapper when wrapper mod 2 = 1 ->
-                            (match principal.(wrapper / 2) with
-                          | App _, Ref key when first (wrapper / 2) = Era && proven.(key) = Strict_pair ->
-                                demand true (first (inner / 2)) lor demand true (first node)
-                            | _ -> 0)
-                        | _ -> 0)
-                    | _ -> 0)
+    let args, body = bodies.(key) in
+    let principal = Array.make (Array.length slots / 2) (Era, Era) in
+    let index port peer = match port with
+      | App node | Opr (_, node) -> principal.(node) <- port, peer
+      | _ -> () in
+    Array.iteri (fun slot port -> index port (Slot slot)) slots;
+    List.iter (fun (left, right) -> index left right; index right left) graph.redexes;
+    let variables = Array.make (Array.length slots) 0 in
+    let rec bind mask slot = match slots.(slot) with
+      | Dup (_, node) when variables.(slot) = 0 ->
+          variables.(slot) <- mask;
+          bind mask (2 * node); bind mask (2 * node + 1)
+      | _ -> variables.(slot) <- mask in
+    List.iteri (fun pos node -> bind (1 lsl pos) (2 * node)) args;
+    let seen = Array.make (Array.length principal) false and numeric = ref 0 in
+    let rec demand scalar = function
+      | Slot slot when variables.(slot) <> 0 ->
+          if scalar then numeric := !numeric lor variables.(slot);
+          variables.(slot)
+      | Slot slot when slot mod 2 = 1 && not seen.(slot / 2) ->
+          let node = slot / 2 in
+          seen.(node) <- true;
+          (match principal.(node) with
+          | Opr ((Add | Sub | Mul | Div | Rem | Eq | Lt), _), arg ->
+              demand true arg lor demand true (first node)
+          | Opr (Swi, _), test ->
+              let branches = match first node with
+                | Pair pair -> demand scalar (first pair) land demand scalar (second pair)
                 | _ -> 0 in
-                (match second left with
-                | Lam right ->
-                  bind 2 (2 * right);
-                  if demand false (second right) = 3 then Strict_pair else Unknown
-                | body -> if demand false body = 1 then Strict_one else Unknown)
-            | _ -> Unknown)
-          | _ -> Unknown in
-  let changed = ref true in
-  while !changed do
-    changed := false;
+              demand true test lor branches
+          | App _, fn -> call [first node] fn
+          | _ -> 0)
+      | _ -> 0
+    and call actuals = function
+      | Slot slot when slot mod 2 = 1 && List.length actuals <= 16 ->
+          let node = slot / 2 in
+          (match principal.(node) with
+          | App _, Ref target when first node = Era && target >= 0 && target < Array.length proven ->
+              let summary = proven.(target) in
+              if List.length actuals <> summary.arity then 0 else
+              List.fold_right (fun arg (bit, mask) ->
+                let uses = if summary.strict land bit = 0 then 0
+                  else demand (summary.numeric land bit <> 0) arg in
+                bit lsr 1, mask lor uses) actuals (1 lsl (summary.arity - 1), 0) |> snd
+          | App _, fn -> call (first node :: actuals) fn
+          | _ -> 0)
+      | _ -> 0 in
+    let strict = demand false body in
+    { arity = List.length args; strict; numeric = !numeric land strict } in
+  let rec solve numbers =
+    let changed = ref false in
     Array.iteri (fun key graph ->
-      if key <> 0 && proven.(key) = Unknown then begin
-        let hint = analyze graph in
-        if hint <> Unknown then (proven.(key) <- hint; changed := true)
-      end) image
-  done;
+      let old = proven.(key) in
+      if old.arity > 0 then begin
+        let next = analyze key graph in
+        let next = if numbers then next else { next with numeric = 0 } in
+        if old <> next then (proven.(key) <- next; changed := true)
+      end) image;
+    if !changed then solve numbers in
+  solve false;
+  solve true;
   proven
+
+let demand_hints image =
+  Array.mapi (fun key summary -> match key, summary.arity, summary.numeric with
+    | 0, _, _ -> Unknown
+    | _, 1, 1 -> Strict_one
+    | _, 2, 3 -> Strict_pair
+    | _ -> Unknown) (demands image)
 
 let encode ?(opcode = fun name -> (Operators.find name).code) buffers port =
   let pack value shift tag =
@@ -153,15 +174,18 @@ let write ?opcode channel (image : image) =
     count size;
     output_string channel bytes;
     output_string channel (String.make ((-size) land 7) '\000')) ordered;
-  let strict = demand_hints image in
+  let strict = demands image in
   Array.iteri (fun key definition ->
     let port value = word (encode ?opcode buffers value) in
     count (Array.length definition.slots / 2);
     count (List.length definition.redexes);
     port definition.root;
     (match definition.root with
-    | Lam root when strict.(key) <> Unknown ->
-      let hint = if strict.(key) = Strict_pair then 17L else 33L in
+    | Lam root when key <> 0 && strict.(key).numeric <> 0 ->
+      let hint = match strict.(key) with
+        | { arity = 1; _ } -> 33L
+        | { arity = 2; numeric = 3; _ } -> 17L
+        | info -> Int64.of_int ((info.numeric lsl 8) lor 65) in
       Array.iteri (fun slot value -> if slot = 2 * root then word hint else port value) definition.slots
     | _ -> Array.iter port definition.slots);
     List.iter (fun (left, right) ->

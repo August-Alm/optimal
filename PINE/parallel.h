@@ -228,22 +228,39 @@ static int share_operand(port agent) {
     return 0;
 }
 
-static int strict_call(port agent, port ref) {
-    if (local.depth < 2 || local.stream_width || local.sample_slot || local.split_branch || quadratic || TAG(agent) != CON) return 0;
-    if (demand_hint(ref) != STRICT_HINT) return 0;
+static int strict_call(port agent, port ref, int parallel) {
+    port *entry = entries[ref >> 4];
+    if (!entry || RAW(agent) != APP || local.depth < entry[0] - 1 || entry[0] > 17) return 0;
+    port hint = demand_hint(ref);
+    unsigned mask = hint == STRICT_HINT ? 3 : hint == UNARY_HINT ? 1 :
+                    (hint & 255) == (ERA | 64) ? (hint >> 8) & 65535 : 0;
+    if (!(mask & (mask - 1))) return 0;
+    if ((local.stream_width || local.sample_slot) && !loops[ref >> 4]) return 0;
     u64 wrapper = agent >> 16;
-    port inner = local.mem[wrapper + 1];
-    if (local.mem[wrapper] != ERA || TAG(inner) != CON || local.waiting[local.depth - 1] != inner) return 0;
-    u64 left = inner >> 16;
-    port outer = local.mem[left + 1];
-    if (TAG(outer) != CON || local.waiting[local.depth - 2] != outer) return 0;
-    u64 right = outer >> 16;
-    if (TAG(local.mem[left]) != VAR || TAG(local.mem[right]) != VAR) return 0;
-    cut part;
-    if (!isolate(&part, local.mem[left], left << 16) || !part.first_ref || has_pending_input(&part) ||
-        !isolate(&part, local.mem[right], right << 16) || !part.first_ref || has_pending_input(&part)) return 0;
-    dispatch(reserve_task(), &part, right, 0);
-    local.mem[wrapper] = ref;
+    if (local.mem[wrapper] != ERA) return 0;
+    u64 slot = wrapper, left = 0, right = 0;
+    unsigned first = 0, second = 0;
+    for (unsigned pos = 1; pos < entry[0]; pos++, mask >>= 1) {
+        port outer = local.waiting[local.depth - pos];
+        if (RAW(outer) != APP || local.mem[slot + 1] != outer) return 0;
+        slot = outer >> 16;
+        if (!(mask & 1) || RAW(local.mem[slot]) != VAR) continue;
+        if (!first) first = pos, left = slot;
+        else if (!second) second = pos, right = slot;
+    }
+    if (!first) return 0;
+    unsigned job = 0;
+    if (second && parallel == 1 && !shared_mode && local.budget > 1 && !local.stream_width &&
+        !local.sample_slot && !local.split_branch && !quadratic) {
+        cut part;
+        if (isolate(&part, local.mem[left], left << 16) && part.first_ref && !has_pending_input(&part) &&
+            isolate(&part, local.mem[right], right << 16) && part.first_ref && !has_pending_input(&part)) {
+            dispatch(reserve_task(), &part, right, 0);
+            job = second;
+        }
+    }
+    if (!job && entry[0] == 3 && local.budget > 1) return 0;
+    local.mem[wrapper] = ((ref >> 4) << 14) | (job << 9) | (first << 4) | NUM;
     wire(OPR | (STRICT_PAIR << 4) | (wrapper << 16), local.mem[left]);
     local.mem[left] = ERA;
     return 1;

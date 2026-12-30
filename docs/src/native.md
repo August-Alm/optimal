@@ -15,7 +15,9 @@ flowchart TD
     Test -->|Yes| Code[Scalar C functions]
     Graph --> Image[Fold residual image]
     Wrapper --> Image
-    Image --> Regions[Fuse linear integer regions]
+    Image --> Fused[Check new fused functions]
+    Fused -->|Eligible loops| Code
+    Fused --> Regions[Fuse linear integer regions]
     Regions --> Final[Final PINE image]
     Final --> Host[Host C compiler]
     Regions --> Code
@@ -88,6 +90,23 @@ Integer results wrap to 60 bits and each floating result loses the low four
 bits, matching PINE rather than retaining extra precision across a loop.
 The host compiler links this code, the image and PINE. No installed OptML
 runtime is needed to run the resulting executable.
+
+## A second opportunity after fusion
+
+In `examples/binary_trees.opt`, `make : int -> tree` produces a tree and
+`check : tree -> int` consumes one. Neither signature permits a native call.
+Full graph optimization can turn `check (make d)` into a single recursive
+function. Its arguments are the consumer's remaining parameters followed by
+the producer's inputs. Its result is the consumer's result. Here that gives
+`check(make) : int -> int` in `--report`.
+
+The compiler tracks the original signatures across graph renumbering. For
+a surviving first-generation fusion it reads the entire residual body again,
+accepting saturated self-calls and representing shared call-free arithmetic
+such as `d - 1` by a local binding. All arguments must be demanded. Residual
+constructors, matches, external graph calls and unverified signatures keep
+the loop in PINE. No native tree representation is involved. `--fold unfold`
+stops before this opportunity.
 
 ## Extracting a region without losing sharing
 

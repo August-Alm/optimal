@@ -93,9 +93,20 @@ stays connected to the original caller. Each step returns to the reducer,
 so collection and scheduling can still interrupt a long loop. The exit
 branch and any unrecognized or suspended control use ordinary entry.
 
-`PINE_PROFILE=1` reports these steps as `tail_reuses`. The optimization
-does not require native compilation or make a lazy accumulator strict.
-Its graph can still grow with the number of iterations.
+`PINE_PROFILE=1` reports these steps as `tail_reuses`. Reuse by itself
+does not force a list or any of its fields. With [inferred scalar demand](optimization.md#inferring-demand),
+PINE can also retain one forwarded argument before the counter and force a
+strict accumulator between iterations, even when its update calls another
+function. On a reducer with a single-worker budget, a ready number and a
+verified chain of arithmetic operations with literal right operands can be
+updated directly. Neither path requires native compilation.
+
+For a saturated call with multiple strict scalar inputs, the wrapper can
+temporarily demand a suspended input. Its continuation records the argument
+position and any worker join. With two isolated computations a private
+worker can evaluate the second while the caller evaluates the first, even
+when earlier parameters are lazy. The ordinary demand stack keeps the
+remaining frames live. Partial calls do not take this path.
 
 ## Following demand
 

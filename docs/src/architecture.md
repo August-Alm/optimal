@@ -20,11 +20,14 @@ flowchart TD
     Link --> Emit[Emit polarized PINE image]
     Emit --> Scalar[Extract scalar functions · native only]
     Scalar --> Fold[Optimize residual graph]
-    Fold --> Regions[Fuse arithmetic kernels · native only]
-    Regions --> Image[Final PINE image]
+    Fold --> Fused[Extract fused scalar functions · native only]
+    Fused --> Regions[Fuse arithmetic kernels · native only]
+    Regions --> Demand[Infer scalar demand]
+    Demand --> Image[Final PINE image]
     Image -->|Graph build| File[.pine file]
     Image -->|Native build| Host[Host C compiler]
     Scalar -.-> C[Generated C functions and kernels]
+    Fused -.-> C
     Regions -.-> C
     C --> Host
     Runtime[PINE runtime] --> Host
@@ -34,13 +37,15 @@ flowchart TD
 Both builds follow the same image through the compiler. **Emit** means
 assembling an in-memory graph, not writing a file. `Emit.image` replaces
 template-local references with definition numbers and relocates fan labels.
-An ordinary build skips the two native-only steps and writes the optimized
+An ordinary build skips the native-only steps and writes the optimized
 image to a `.pine` file.
 
 With `--native`, the dashed arrows show what the compiler also translates
 to C. **Before folding**, `Scalar.extract` can still recognize whole
 functions from their binders and calls. It replaces eligible definitions
-with graph wrappers. **After folding**, `Scalar.regions` finds arithmetic
+with graph wrappers. **After fusion**, `Scalar.fused` checks newly formed
+functions whose intermediate data structures have disappeared. Finally,
+`Scalar.regions` finds arithmetic
 chains left in the graph, so constant folding gets the first opportunity
 to simplify them. The host compiler combines the final image, generated C
 and PINE into one executable. See [Native scalar compilation](native.md).
@@ -99,4 +104,6 @@ through these OCaml modules to see where each representation changes:
 | `Emit` | Relocate references and fan labels to build the PINE image. |
 | `Scalar.extract` | In native builds, replace eligible function groups with graph wrappers. |
 | `Fold` | Reduce and compact the residual graph. |
+| `Scalar.fused` | In native builds, check the surviving producer-consumer loops. |
 | `Scalar.regions` | In native builds, fuse remaining linear integer operations into kernels. |
+| `Pine.demands` | Infer per-argument demand when writing the final image. |
