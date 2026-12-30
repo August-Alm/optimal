@@ -1,0 +1,57 @@
+import Stdlib
+open Stdlib
+
+type tree =
+  | Empty: tree
+  | Node: tree -> tree -> tree
+
+def report (s: string) (d: int) (c: int): string =
+  s ++ " of depth " ++ Int.to_string d ++ "\t check:" ++ Int.to_string c ++ "\n"
+
+def min_depth: int = 4
+
+def read_error (err: Io.error): io<string> =
+  match err.kind with
+  | Io.EndOfFile => Io.return ""
+  | _ => Io.fail err
+
+def get_max_depth: io<int> =
+  do Io
+    let! s = Io.catch Io.get_line read_error
+    let n = Option.get_or 10 (Int.parse s)
+    return Int.max (min_depth + 2) n
+
+def check (t: tree): int =
+  match t with
+  | Empty => 0
+  | Node l r => 1 + check l + check r
+
+def make (d: int): tree =
+  if d = 0 then Node Empty Empty
+  else
+    let d2 = d - 1
+    Node (make d2) (make d2)
+
+def sum_trees (d: int) (n: int): int =
+  if n = 1 then check (make d)
+  else if n <= 0 then 0
+  else
+    let half = n / 2
+    sum_trees d half + sum_trees d (n - half)
+
+def depth (d: int) (m: int): string =
+  if d > m then ""
+  else
+    let n = Int.pow 2 (m - d + min_depth)
+    report "trees" d (sum_trees d n) ++ depth (d + 2) m
+
+def run (max_depth: int): string =
+  let stretch_depth = max_depth + 1
+  let stretch = report "stretch tree" stretch_depth (check (make stretch_depth))
+  let long = make max_depth
+  stretch ++ depth min_depth max_depth ++ report "long-lived tree" max_depth (check long)
+
+def main: io<unit> =
+  do Io
+    let! max_depth = get_max_depth
+    return! Io.put_str (run max_depth)

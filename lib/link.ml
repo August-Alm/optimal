@@ -7,12 +7,15 @@ let build ~specialize ~resolve main =
     | Some value -> value
     | None -> let value = make key in Hashtbl.add table key value; value in
   let fetch = cached templates resolve in
-  let parameters = cached candidates (fun key -> Specialize.parameters key (fetch key)) in
+  let parameters = cached candidates (fun key -> Specialize.parameters ~fetch key (fetch key)) in
   let selected = Hashtbl.create 16 in
   let choose key actual =
     let args = List.filter_map (fun param -> match actual param.Specialize.position with
-        | Some (arg, adapter) when (fetch arg).Template.parameters <> [] ->
+        | Some ((Specialize.Callback target as arg), adapter) when param.callback && (fetch target).Template.parameters <> [] ->
           Some ({ param with Specialize.adapter }, arg)
+        | Some (((Constant _ | Product _) as arg), Specialize.Direct) when not param.callback -> Some (param, arg)
+        | Some ((Arithmetic _ as arg), Direct) when param.callback && param.fans <> [] &&
+          List.for_all (function Pine.App _ -> true | _ -> false) param.calls -> Some (param, arg)
       | _ -> None) (parameters key) in
     if args = [] || Hashtbl.mem selected (key, args) then args
     else if Hashtbl.length selected >= 64 then []
@@ -37,7 +40,7 @@ let build ~specialize ~resolve main =
     end;
     next_fan := fan_base + fans;
     (owner, args), Instance.{ graph; references = Array.map intern dependencies; fan_base;
-           arity = List.length template.parameters - List.length args;
+           arity = List.length template.parameters - List.length (List.filter (fun (_, value) -> not (Specialize.retained value)) args);
            dispatch = template.dispatch }
   in
   let definitions = ref [place None [] main] in

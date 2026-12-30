@@ -10,6 +10,13 @@ def sub (x: int) (y: int): int = x - y
 def div (x: int) (y: int): int = x / y
 def rem (x: int) (y: int): int = x % y
 
+def pow_acc (x: int) (n: int) (acc: int): int =
+  if n = 1 then x * acc
+  else pow_acc (x * x) (n / 2) (if n % 2 = 0 then acc else acc * x)
+
+def pow (x: int) (n: int): int =
+  if n < 1 then 1 else pow_acc x n 1
+
 def magnitude (x: int): int = if x < 0 then -x else x
 
 def gcd (x: int) (y: int): int =

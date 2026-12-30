@@ -213,7 +213,7 @@ let () =
 	assert (Array.fold_left (fun count -> function Dup (7, _) -> count + 1 | _ -> count) 0 square.slots = 2);
 	assert (Array.fold_left (fun count -> function Sup (8, _) -> count + 1 | _ -> count) 0 square.slots = 2)
 
-let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?futures ?shared_width ?recursive_fans ?(promote=false) ?(local_gc=true) ?pipeline ?auto ?(min_slices=0) ?(workers=4) ?(min_tasks=0) ?subtrees ?min_direct ?reuses input image =
+let run_bytes ?failure ?max_slots ?max_collections ?(streaming=false) ?(quadratic=false) ?tasks ?futures ?shared_width ?recursive_fans ?(promote=false) ?(local_gc=true) ?pipeline ?auto ?(min_slices=0) ?(workers=4) ?(min_tasks=0) ?subtrees ?min_direct ?reuses input image =
 	let file = Filename.temp_file "optimal" ".pine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
 		Optimal.Pine.save file image;
@@ -227,7 +227,7 @@ let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?
 			else if streaming || Option.is_some tasks then
 			(if quadratic then "$ENV{PINE_QUADRATIC}=1; " else "delete $ENV{PINE_QUADRATIC}; ") ^
 			"$ENV{PINE_SHARED}=0; $ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
-			else if Option.is_some max_slots then
+			else if Option.is_some max_slots || Option.is_some max_collections then
 			"$ENV{PINE_WORKERS}=1; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
 			else "alarm 3; exec @ARGV" in
 		let channels = Unix.open_process_args_full "perl"
@@ -314,13 +314,34 @@ let run_bytes ?failure ?max_slots ?(streaming=false) ?(quadratic=false) ?tasks ?
 														| None -> assert (count > 32))
 		 | None ->
 			assert (status = Unix.WEXITED 0);
-			(match max_slots with
-			 | Some limit -> Scanf.sscanf diagnostic "slots=%d" (fun slots -> assert (slots <= limit))
-			 | None -> assert (diagnostic = ""))
+			(match max_slots, max_collections with
+			 | None, None -> assert (diagnostic = "")
+			 | _ -> Scanf.sscanf diagnostic "slots=%d fresh=%d collections=%d" (fun slots _ collections ->
+				Option.iter (fun limit -> assert (slots <= limit)) max_slots;
+				Option.iter (fun limit -> assert (collections <= limit)) max_collections))
 		 | Some message -> assert (status = Unix.WEXITED 1 && diagnostic = message));
 		output)
 
 let run_image image = String.trim (run_bytes "" image)
+
+let () =
+	let open Optimal in
+	let sparse_heap = Lang.parse {|
+type tree =
+	| Empty: tree
+	| Node: tree -> tree -> tree
+def make (d: int): tree =
+	if d = 0 then Node Empty Empty else Node (make (d - 1)) (make (d - 1))
+def count (t: tree) (acc: int): int =
+	match t with
+	| Empty => acc
+	| Node l r => count r (count l (acc + 1))
+def work (n: int): int =
+	if n <= 0 then 0 else count (make 5) 0 + work (n - 1)
+def main: int = if count (make 13) 0 = 16383 then work 2000 else 0
+|} in
+	let image = Compile.client ~stage:Fold.Off (Imports.create []) sparse_heap in
+	assert (run_bytes ~max_slots:650000 ~max_collections:60 "" image = "126000\n")
 
 let () =
 	let open Optimal in
@@ -354,6 +375,85 @@ def main: int = match make 1000 with
 	List.iter (fun stage ->
 		let image = Compile.client ~stage (Imports.create []) strict in
 		assert (run_bytes ~auto:0 ~min_slices:1 "" image = "42\n")) [Fold.Off; Fold.Full]
+
+let () =
+	let open Optimal in
+	let check expected source =
+		let program = Lang.parse source in
+		let compile stage = Compile.client ~stage (Imports.create []) program in
+		let image = compile Fold.Off in
+		assert (run_image image = expected);
+		assert (run_image (compile Fold.Full) = expected);
+		image in
+	let rec arity graph = function
+		| Pine.Lam node -> 1 + arity graph graph.Pine.slots.(2 * node + 1)
+		| _ -> 0 in
+	let arguments graph = arity graph graph.Pine.root - 1 in
+	let invariant = check "72" {|
+def loop (step: int) (n: int) (acc: int): int =
+  if n <= 0 then acc else loop step (n - 1) (acc + step)
+def main: int = loop 7 6 0 + loop 5 5 0 + loop 5 1 0
+|} in
+	assert (Array.map arguments invariant = [|0; 2; 2|]);
+	let changing = check "18" {|
+def loop (step: int) (n: int) (acc: int): int =
+  if n <= 0 then acc else loop (step + 1) (n - 1) (acc + step)
+def main: int = loop 5 3 0
+|} in
+	assert (arguments changing.(1) = 3);
+	ignore (check "42" {|
+def forever (n: int): int = forever (n + 1)
+def loop (f: int -> int) (n: int) (acc: int): int =
+  if n <= 0 then acc else loop f (n - 1) (f acc)
+def run (value: int): int = loop (fun x => x - value) 0 42
+def main: int = run (forever 0)
+|});
+	let overlap = check "15" {|
+def loop (factor: int) (f: int -> int) (n: int): int =
+  if n <= 0 then 0 else f factor + loop factor f (n - 1)
+def main: int = loop 7 (fun x => x - 2) 3
+|} in
+	assert (arguments overlap.(1) = 1);
+	let captured = check "112" {|
+def loop (f: int -> int) (n: int) (acc: int): int =
+  if n <= 0 then acc else loop f (n - 1) (f acc)
+def run (factor: int): int = loop (fun x => x * factor) 3 2
+def main: int = run 2 + run 4 - 32
+|} in
+	assert (Array.exists (function Pine.Opr (Mul, _) -> true | _ -> false) captured.(2).slots);
+	let mutual = check "42" {|
+def first (step: int) (n: int): int = if n <= 0 then step else second step (n - 1)
+and second (step: int) (n: int): int = if n <= 0 then step + 1 else first step (n - 1)
+def main: int = first 41 5
+|} in
+	assert (Array.map arguments mutual = [|0; 1; 1|]);
+	let data = check "42" {|
+type step =
+  | Skip: step
+  | By: int -> step
+def loop (s: step) (n: int) (acc: int): int =
+  if n <= 0 then acc else
+    match s with
+    | Skip => loop s (n - 1) acc
+    | By x => loop s (n - 1) (acc + x)
+def main: int = loop (By 7) 6 0 + loop Skip 6 0
+|} in
+	assert (Array.map arguments data = [|0; 2; 2|]);
+	let pipeline = Lang.parse {|
+type list =
+  | Nil: list
+  | Cons: int -> list -> list
+def range (n: int): list = if n <= 0 then Nil else Cons n (range (n - 1))
+def sum (xs: list) (acc: int): int =
+  match xs with
+  | Nil => acc
+  | Cons x tail => sum tail (acc + x)
+def main: int = sum (range 1000) 7
+|} in
+	let compile stage = Compile.client ~stage (Imports.create []) pipeline in
+	let before = compile Fold.Unfold and after = compile Fold.Full in
+	assert (Array.length before = 3 && Array.length after = 2);
+	assert (run_image before = "500507" && run_image after = "500507")
 
 let native core = run_image (Optimal.Compile.executable core)
 
@@ -1037,7 +1137,7 @@ def main: int =
 	List.iter (fun stage ->
 		let check text expected = assert (run_image (float_client stage text) = expected) in
 		check "def neg (x:float): float = -x\ndef main: float = neg (1.25e1 * 2.0 - 1.5) % 4.0" "-3.5";
-		check "def main: float = Float.pow (-2.0) (-3) + Float.pown 9.0 0.5" "2.875";
+		check "def main: float = Float.pow (-2.0) (-3) + Float.powf 9.0 0.5" "2.875";
 		check "def main: float = Float.pow (-1.0) 9007199254740993" "-1";
 		check "def main: float = Float.exp (Float.log 1.0) + Float.floor 1.9 + Float.ceiling 2.1 + Float.round (-2.5)" "2";
 		check "def main: int = Float.to_int (Float.of_int 43 / 2.0)" "21";
@@ -1051,7 +1151,7 @@ def main: int =
 		check "def main: bool = if -2.0 < -1.0 then 1.5 >= 1.5 else false" "1") [Fold.Off; Fold.Full];
 	List.iter (fun text -> assert (rejects (fun () -> float_client Fold.Full text))) [
 		"def main: float = 1 + 2.0"; "def main: bool = 1.0 = 1";
-		"def main: float = Float.pow 2.0 3.0"; "def main: float = Float.pown 2.0 3";
+		"def main: float = Float.pow 2.0 3.0"; "def main: float = Float.powf 2.0 3";
 	];
 	let result = build "result" [] ~signature:(read "../stdlib/result.opti") (read "../stdlib/result.opt") in
 	let ints = build "int" [options] ~signature:(read "../stdlib/int.opti") (read "../stdlib/int.opt") in

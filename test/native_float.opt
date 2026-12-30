@@ -1,7 +1,7 @@
 import Float
 
 def hypotenuse (x: float) (y: float): float =
-  Float.pown (Float.pow x 2 + Float.pow y 2) 0.5
+  Float.powf (Float.pow x 2 + Float.pow y 2) 0.5
 
 def accumulate (count: int) (value: float) (step: float): float =
   let next = value + step

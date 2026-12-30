@@ -164,7 +164,7 @@ let extract ?report table imports origins (instances : Instance.t array) (image 
   let name key = Core.display_name (member key).name in
   let codes = Array.make (Array.length instances) None in
   let removed key position =
-    List.exists (fun (param, _) -> param.Specialize.position = position) (snd origins.(key)) in
+    List.exists (fun (param, value) -> param.Specialize.position = position && not (Specialize.retained value)) (snd origins.(key)) in
   let check key =
     let entry = member key in
     if fst entry.dependent <> [] then reject "polymorphic definition";
@@ -184,9 +184,17 @@ let extract ?report table imports origins (instances : Instance.t array) (image 
     let entry = member key in
     match outcome, snd origins.(key) with
     | None, (_ :: _ as bindings) ->
+        let rec literal position ty value = match ty with
+          | Types.Arr (_, rest) when position > 0 -> literal (position - 1) rest value
+          | Arr (Float, _) -> string_of_float (Primitive.float_value value)
+          | Arr (Bool, _) -> string_of_bool (value <> 0)
+          | _ -> string_of_int value in
         let callback = function
-          | _, Template.Export symbol -> Core.display_name symbol
-          | _, Local _ -> "local" in
+          | _, Specialize.Callback (Template.Export symbol) -> Core.display_name symbol
+          | _, Callback (Local _) -> "local"
+          | _, Arithmetic (_, _) -> "arithmetic"
+          | _, Product (tag, _, _) -> "constructor " ^ string_of_int tag
+          | param, Constant value -> literal param.Specialize.position entry.signature value in
         let rec signature position = function
           | Types.Arr (_, rest) when removed key position -> signature (position + 1) rest
           | Arr (arg, rest) -> Core.Arr (signature 0 arg, signature (position + 1) rest)

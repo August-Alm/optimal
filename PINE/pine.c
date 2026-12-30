@@ -174,6 +174,8 @@ static inline void mark(port value, unsigned char *seen, u64 *stack, u64 *size) 
 
 static void schedule_collection(void) {
     local.threshold = 2 * local.allocated + 16384;
+    u64 heap_nodes = local.top / 2;
+    if (local.threshold < heap_nodes / 4) local.threshold = heap_nodes / 4;
     if (local.threshold >= pine_cap / 2) local.threshold = (local.allocated + pine_cap / 2) / 2;
 }
 

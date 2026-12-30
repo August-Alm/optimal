@@ -327,8 +327,14 @@ connected to a live switch survives collection. Once disconnected, it can
 be reclaimed without evaluating it. A buffer shared with another worker
 may outlive the nodes just swept.
 
-The first collection normally starts at 16,384 allocated nodes. Subsequent
-thresholds depend on how many nodes survived and the space left in the arena.
+The first collection normally starts at 16,384 allocated nodes. After a full
+sweep, PINE normally waits for the allocated count to reach twice the number
+of survivors plus 16,384, or one quarter of the heap's high-water mark in
+nodes, whichever is larger. Near the arena limit it uses half the remaining
+headroom instead. The high-water mark matters because a sweep visits even
+the free slots. After a large temporary tree dies, small trees can reuse
+that space without repeatedly scanning the entire heap. This rule does not
+change the separate budgets for region-local collections.
 Reusing slots limits arena growth but need not return pages to the operating
 system. In the private scheduler no wires cross worker heaps, so one worker can collect without
 stopping the others. The corresponding cost is that the arena limit applies

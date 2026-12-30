@@ -21,9 +21,9 @@ val of_int: int -> float
 val to_int: float -> int
 (** `pow base exponent` raises `base` to an integer power. Negative powers take the reciprocal. *)
 val pow: float -> int -> float
-(** `pown base exponent` accepts a floating-point exponent. A finite negative base
+(** `powf base exponent` accepts a floating-point exponent. A finite negative base
 	with a finite noninteger exponent gives NaN. *)
-val pown: float -> float -> float
+val powf: float -> float -> float
 (** Computes the natural exponential, giving positive infinity on overflow. *)
 val exp: float -> float
 (** Computes the natural logarithm. Zero gives negative infinity; negative inputs give NaN. *)

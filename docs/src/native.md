@@ -122,13 +122,13 @@ these kernels separately from whole functions.
 
 Arithmetic, comparisons, conditionals and local scalar bindings can all
 stay inside a native function. For example, this function uses `Float.pow`
-with an integer exponent and `Float.pown` with a floating exponent:
+with an integer exponent and `Float.powf` with a floating exponent:
 
 ```optml
 import Float
 
 def hypotenuse (x: float) (y: float): float =
-    Float.pown (Float.pow x 2 + Float.pow y 2) 0.5
+    Float.powf (Float.pow x 2 + Float.pow y 2) 0.5
 
 def main: float = hypotenuse 3.0 4.0
 ```

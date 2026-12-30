@@ -17,7 +17,7 @@ static inline port float_pow(port base, port exponent) {
     double magnitude = pow(fabs(value), (double)power);
     return fnum(signbit(value) && (power & 1) ? -magnitude : magnitude);
 }
-static inline port float_pown(port base, port exponent) { return fnum(pow(flt(base), flt(exponent))); }
+static inline port float_powf(port base, port exponent) { return fnum(pow(flt(base), flt(exponent))); }
 static inline port float_exp(port value, port ignored) { (void)ignored; return fnum(exp(flt(value))); }
 static inline port float_log(port value, port ignored) { (void)ignored; return fnum(log(flt(value))); }
 static inline port float_floor(port value, port ignored) { (void)ignored; return fnum(floor(flt(value))); }

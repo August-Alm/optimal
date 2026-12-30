@@ -56,7 +56,7 @@ let native name left right = match name, left, right with
      | "FLE" -> Some (Bool (left <= right))
      | "FGT" -> Some (Bool (left > right))
      | "FGE" -> Some (Bool (left >= right))
-     | "FPOWN" -> Some (floating (left ** right))
+    | "FPOWF" -> Some (floating (left ** right))
      | _ -> None)
   | _, Float bits, Int power ->
     let value = float_value bits in

@@ -56,7 +56,7 @@
 	(run %{exe:../bin/main.exe} --fold off -l float.olib native_float.opt float.pine)
 	(with-stderr-to float.report
 	 (run %{exe:../bin/main.exe} --native --report --fold off -l float.olib native_float.opt float.exe))
-	(run perl -e "local $/; my ($native, $graph) = split /Graph:/, scalar <>; for (qw(hypotenuse accumulate sum precise unordered convert)) { die $_ unless $native =~ /^ +$_ +/m } die unless $graph =~ /choose +not all arguments/" float.report)
+	(run perl -e "local $/; my ($native, $graph) = split /Graph:/, scalar <>; for (qw(hypotenuse accumulate precise unordered convert)) { die $_ unless $native =~ /^ +$_ +/m } die unless $native =~ /^ +sum[[]0[.]25[]] +int -> float$/m; die unless $graph =~ /choose +not all arguments/" float.report)
 	(with-stdout-to float.graph.result
 	 (run perl -e "alarm 5; exec @ARGV" ./pine-runner float.pine))
 	(with-stdout-to float.native.result

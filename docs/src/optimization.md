@@ -13,9 +13,9 @@ function, the linker can remove its binder, duplication tree and matching
 applications. It wires the reference to `transform` directly into the body.
 The result shares code, not one evaluation of `transform` across all inputs.
 
-The check examines compiled wiring. A captured closure, an argument reached
-through a fan, or a callback changed on a self-call doesn't meet the same
-conditions. The callback must be a direct reference to a definition with
+The check examines compiled wiring. An argument reached through a fan or
+a callback changed on a self-call doesn't meet the same conditions.
+For this rewrite the callback must be a direct reference to a definition with
 a leading lambda. It can come from a different library than the traversal.
 Specializations with the same callee, positions and targets
 can be reused across erased type arguments. The linker caps variants at
@@ -27,6 +27,27 @@ named function, the linker rebuilds that small adapter at the recursive
 function's direct uses. This avoids pushing a fan through the mapper's body
 on every iteration. An adapter capturing an arbitrary computation keeps its
 original sharing. This changes the image, not the engine's reduction rules.
+
+For `map (fun x => x * factor) xs`, the linker can replace each direct
+callback application with a multiplication. The original function parameter
+now carries `factor`. Its duplication tree shares the captured computation,
+and an unused callback does not force it. This works for one primitive
+`+`, `-`, `*`, `/`, remainder, equality or less-than operation with the
+binder on the left. A literal right operand removes the parameter entirely.
+More complex closures keep their original graph.
+
+The same invariant-argument check also accepts a scalar literal or one
+closed `PAIR` (possibly tagged) containing only numbers and padding. For
+example, specializing `loop 7 n acc` when every back edge passes the first
+parameter unchanged leaves `loop[7] n acc`. This can expose a countdown
+loop to PINE or a constant `CASE` to graph folding. The linker also follows
+same-position forwarding across reciprocal calls. It caches each variant
+by its static values, not by the caller's node numbers.
+
+Native extraction sees only the remaining arguments. For instance, a
+function specialized on a fixed float can appear as `sum[0.25]` in the
+native report. A dynamic capture retains the original function-typed
+position for signature checking and stays on the graph path.
 
 ## Partially evaluate the linked graph
 
@@ -70,7 +91,9 @@ after local reduction. Later stages have the following limits in `Fold`:
 ## Fusing traversals
 
 Consider `last_or z (map f (map g xs))` after callback specialization.
-The producer feeds the last argument of a consumer that matches with `CASE`. Fusion
+The producer feeds the last argument of a consumer that matches with `CASE`.
+It can also feed an earlier argument, as in `sum (range n) acc`, when that
+binder connects directly to the `CASE` producing the result. Fusion
 pushes the consumer into each producer branch, leaving other arguments
 dynamic. When the same pair recurs, the linker redirects it to a shared
 residual loop. Repeating the rewrite can fuse the chain. A fan between
