@@ -45,6 +45,7 @@ let world_operators : (string * (int * ty list * ty)) list = [
   "COLLECT", (10, [Int; Int], String);
   "ERROR_INFO", (11, [Int], String);
   "UNHANDLED", (12, [String], Unit);
+  "GET_ARGS", (13, [], String);
 ]
 
 let external_definition name signature operator : group =

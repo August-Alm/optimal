@@ -26,7 +26,7 @@ let bind_call owner value name annotation body =
 %token <string> PATH QNAME
 %token IF THEN ELSE TRUE FALSE PLUS MINUS SLASH PERCENT LESS LE GE NE EQUAL_EQUAL
 %token <int> NUMBER FLOAT
-%token ARROW EQUAL COLON STAR COMMA LPAREN RPAREN LBRACKET RBRACKET LT GT BAR
+%token ARROW EQUAL COLON STAR COMMA LPAREN RPAREN LBRACKET RBRACKET LT GT BAR PIPE
 %token INDENT DEDENT NEWLINE EOF
 %token LBRACE RBRACE RECORD_OPEN DOT SEMI
 %token <string> NAME PARAM TAG
@@ -227,15 +227,33 @@ expr:
 
 expression:
   | IF condition=expr THEN yes=body ELSE no=body { If (condition, yes, no) }
-  | FUN params=nonempty_list(lambda_parameter) FAT_ARROW value=body
-    { List.fold_right (fun bind rest -> bind rest) params value }
+  | value=lambda(body) { value }
   | LET pat=pattern parameters=list(parameter) ann=option(preceded(COLON, ty)) EQUAL value=body NEWLINE rest=expr
     { let name, wrap = Pattern.single pat in
       Bind (name, Option.map (function_type parameters) ann, lambdas parameters value, wrap rest) }
   | MATCH family=option(delimited(LBRACKET, identifier, RBRACKET)) scrutinee=expr
     result=option(preceded(COLON, ty)) WITH arms=block(arm) { Pattern.cases family scrutinee result arms }
+  | value=pipeline { value }
+
+pipeline:
+  | value=relation { value }
+  | arg=pipeline PIPE fn=pipe_target { Source.mark $startpos $endpos (App (fn, arg)) }
+
+lambda(rhs):
+  | FUN params=nonempty_list(lambda_parameter) FAT_ARROW value=rhs
+    { List.fold_right (fun bind rest -> bind rest) params value }
+
+pipe_target:
+  | value=relation { value }
+  | value=lambda(pipe_body) { Source.mark $startpos $endpos value }
+
+pipe_body:
+  | value=pipe_target { value }
+  | INDENT value=expr DEDENT { value }
+
+relation:
   | value=sum { value }
-  | left=sum op=comparison right=sum { Binary (op, left, right) }
+  | left=sum op=comparison right=sum { Source.mark $startpos $endpos (Binary (op, left, right)) }
 
 comparison:
   | EQUAL | EQUAL_EQUAL { Primitive.Eq }

@@ -14,10 +14,11 @@ sub build {
 
 build('dune', 'build', 'bin/main.exe');
 build('make', '-C', 'PINE', 'pine');
-for my $lib (qw(string result)) {
+for my $lib (qw(string result option)) {
     build($compiler, "stdlib/$lib.opt", "$work/$lib.olib");
 }
-build($compiler, '-l', "$work/result.olib", 'stdlib/io.opt', "$work/io.olib");
+build($compiler, '-l', "$work/option.olib", 'stdlib/list.opt', "$work/list.olib");
+build($compiler, '-l', "$work/result.olib", '-l', "$work/list.olib", 'stdlib/io.opt', "$work/io.olib");
 my @source = ('-l', "$work/string.olib", '-l', "$work/io.olib", 'examples/percent.opt');
 build($compiler, @source, "$work/percent.pine");
 build($compiler, '--native', @source, "$work/native");

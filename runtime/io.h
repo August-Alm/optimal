@@ -161,8 +161,23 @@ static inline port unhandled_error(port *args) {
     exit(1);
 }
 
+static inline port get_args(port *args) {
+    (void)args;
+    size_t size = 0;
+    for (int index = 0; index < program_argc; index++)
+        size += strlen(program_argv[index]) + 1;
+    buf *bytes = bnew(size);
+    size_t offset = 0;
+    for (int index = 0; index < program_argc; index++) {
+        size_t length = strlen(program_argv[index]) + 1;
+        memcpy(bytes->d + offset, program_argv[index], length);
+        offset += length;
+    }
+    return io_result(0, (port)bytes | BUF);
+}
+
 #define PINE_FFI_RESET reset_handles
 #define PINE_FFI_ENTRIES [5] = handle_open, handle_close, handle_flush, handle_read, \
-    handle_write, handle_collect, error_info, unhandled_error,
+    handle_write, handle_collect, error_info, unhandled_error, get_args,
 
 #endif

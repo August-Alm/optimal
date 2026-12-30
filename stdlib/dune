@@ -19,7 +19,7 @@
     (run %{exe:../../bin/main.exe} -l option.olib ../int.opt int.olib)
     (run %{exe:../../bin/main.exe} -l option.olib ../float.opt float.olib)
     (run %{exe:../../bin/main.exe} ../string.opt string.olib)
-    (run %{exe:../../bin/main.exe} -l result.olib ../io.opt io.olib)
+    (run %{exe:../../bin/main.exe} -l result.olib -l list.olib ../io.opt io.olib)
     (run %{exe:../../bin/main.exe} -l option.olib -l result.olib -l nat.olib
      -l list.olib -l vector.olib -l bool.olib -l int.olib -l float.olib
     -l string.olib -l io.olib -l comparable.olib -l dictionary.olib -l set.olib ../stdlib.opt stdlib.olib)))))

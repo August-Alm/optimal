@@ -1,4 +1,5 @@
 import Result
+import List
 
 type error_kind =
   | NotFound: error_kind
@@ -87,6 +88,9 @@ external native_write: int -> string -> world -> world * (int * int) = "WRITE"
 external native_collect: int -> int -> world -> world * (int * string) = "COLLECT"
 external native_error: int -> world -> world * (int * string) = "ERROR_INFO"
 external native_abort: string -> world -> world * (int * unit) = "UNHANDLED"
+external native_args: world -> world * (int * string) = "GET_ARGS"
+external size: string -> int = "LEN"
+external read_cstring: string -> int -> string = "READ_CSTRING"
 
 def classify (kind: int): error_kind =
   if kind = 0 then NotFound
@@ -119,6 +123,17 @@ def invoke<'a, 'b>
 
 def native<'a> (operation: string) (call: world -> world * (int * 'a)): t<'a> =
   Action<'a> (invoke (fun value => value) operation call)
+
+def unpack_args (bytes: string) (offset: int): List.t<string> =
+  if offset >= size bytes then List.Nil<string>
+  else
+    let value = read_cstring bytes offset
+    List.Cons<string> value (unpack_args bytes (offset + size value + 1))
+
+def decode_args (bytes: string): List.t<string> = unpack_args bytes 0
+
+def get_args: t<List.t<string>> =
+  Action<List.t<string>> (invoke decode_args "get_args" native_args)
 
 def abort (reason: error) (token: world): world =
   let (last, _) = native_abort (reason.operation ++ ": " ++ reason.message) token

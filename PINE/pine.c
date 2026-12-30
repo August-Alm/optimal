@@ -12,6 +12,8 @@ typedef struct { port a, b; } pair;
 
 u64 pine_cap = 1ull << 28, pine_itrs;
 static port **defs, arg[16];
+static int program_argc;
+static char **program_argv;
 static port **entries;
 struct reduction {
     port (*mapper)(port, port);
@@ -877,6 +879,8 @@ static void run(u64 root) {
 
 void pine_load(const port *im) {
     current = &primary;
+    program_argc = 0;
+    program_argv = NULL;
 #ifdef PINE_FFI_RESET
     PINE_FFI_RESET();
 #endif
@@ -929,6 +933,15 @@ void pine_load(const port *im) {
     local.top = 2, local.fl = na = 0;
     local.allocated = local.collections = local.reclaimed = 0;
     schedule_collection();
+}
+
+int pine_options(int argc, char **argv) {
+    int timing = argc > 0 && !strcmp(argv[0], "-s");
+    int start = timing;
+    if (start < argc && !strcmp(argv[start], "--")) start++;
+    program_argc = argc - start;
+    program_argv = argv + start;
+    return timing;
 }
 
 port pine_run(void) {

@@ -41,6 +41,7 @@ extern uint64_t pine_tasks;
 extern port (*pine_ffi[64])(port *arg);  // foreign functions; they own their arguments
 port pine_pair(port first, port second);
 void pine_load(const port *image);
+int pine_options(int argc, char **argv);
 port pine_run(void);                     // normalises main, returns its result
 void pine_show(FILE *f, port p);
 

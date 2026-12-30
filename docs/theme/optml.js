@@ -39,7 +39,7 @@ hljs.registerLanguage('optml', language => ({
     language.C_NUMBER_MODE,
     { className: 'meta', begin: /@total\b/ },
     { className: 'type', begin: /'[a-z_]\w*|\b[A-Z]\w*/ },
-    { className: 'symbol', begin: /->|=>|\+\+/ }
+    { className: 'symbol', begin: /->|=>|\|>|\+\+/ }
   ]
 }));
 

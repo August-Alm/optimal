@@ -31,8 +31,8 @@ returns at most 4096 bytes, and a short read need not be EOF. Use
 [Io](reference/io.md) for line endings and cleanup error precedence.
 
 The public signature hides the token, action constructor and native
-transitions. To try the example, build `@stdlib` first. It builds `Result`
-before `Io` and places the two artifacts together:
+transitions. To try the example, build `@stdlib` first. It places `Io`
+and its dependencies in the same directory:
 
 ```sh
 opam exec -- dune exec optimal -- -l _build/default/stdlib/compiled/io.olib examples/hello.opt _build/hello.pine
@@ -42,6 +42,39 @@ printf hello | ./PINE/pine _build/hello.pine
 `Io.write` and `Io.write_error` return byte counts. `Io.put_str` and
 `Io.put_line` return `unit`; only the latter appends a newline. `Io.get_line`
 removes the terminating LF and fails with `Io.EndOfFile` when no bytes remain.
+
+## Command-line arguments
+
+`Io.get_args: Io.t<List.t<string>>` returns the program arguments in order,
+without the executable name or graph image path. Each read returns the same
+list. No arguments gives `List.Nil`; an empty argument is still one string.
+
+```optml
+import Io
+import List
+
+def first (args: List.t<string>): string =
+  match args with
+  | List.Nil => "No arguments"
+  | List.Cons value _ => value
+
+def main: Io.t<unit> =
+  do Io
+    let! args = Io.get_args
+    return! Io.put_line (first args)
+```
+
+Both invocations print `two words`:
+
+```sh
+./PINE/pine first.pine 'two words' 42
+./first 'two words' 42
+```
+
+Both runners reserve a leading `-s` for timing. An optional `--` ends
+runtime options: `./first -- -s` prints `-s`, and `./first -s -- -s`
+also reports timing on standard error. After the first program argument,
+neither `-s` nor `--` has any special meaning.
 
 ## Files and errors
 

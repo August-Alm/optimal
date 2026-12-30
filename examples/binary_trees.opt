@@ -17,7 +17,8 @@ type tree =
   | Node: tree -> tree -> tree
 
 def report (s: string) (d: int) (c: int): string =
-  s ++ " of depth " ++ Int.to_string d ++ "\t check:" ++ Int.to_string c ++ "\n"
+  s ++ " of depth " ++ Int.to_string d ++
+  "\t check:" ++ Int.to_string c ++ "\n"
 
 def min_depth: int = 4
 
@@ -28,9 +29,13 @@ def read_error (err: Io.error): io<string> =
 
 def get_max_depth: io<int> =
   do Io
-    let! s = Io.catch Io.get_line read_error
-    let n = Option.get_or 10 (Int.parse s)
-    return Int.max (min_depth + 2) n
+    let! args = Io.get_args
+    return
+      args
+      |> List.head
+      |> fun s => Option.bind s Int.parse
+      |> Option.get_or 10
+      |> Int.max (min_depth + 2)
 
 def check (t: tree): int =
   match t with
@@ -58,9 +63,12 @@ def depth (d: int) (m: int): string =
 
 def run (max_depth: int): string =
   let stretch_depth = max_depth + 1
-  let stretch = report "stretch tree" stretch_depth (check (make stretch_depth))
+  let stretch = make stretch_depth
+  let stretch_report =
+    report "stretch tree" stretch_depth (check stretch)
   let long = make max_depth
-  stretch ++ depth min_depth max_depth ++ report "long-lived tree" max_depth (check long)
+  stretch_report ++ depth min_depth max_depth ++
+  report "long-lived tree" max_depth (check long)
 
 def main: io<unit> =
   do Io

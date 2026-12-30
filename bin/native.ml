@@ -135,6 +135,7 @@ static inline i64 scalar_FTOI(i64 left, i64 ignored) { (void)ignored; return INT
 let driver = {|};
 int main(int argc, char **argv) {
     pine_load(image);
+  int timing = pine_options(argc - 1, argv + 1);
     struct timespec start, finish;
     clock_gettime(CLOCK_MONOTONIC, &start);
     port result = pine_run();
@@ -143,7 +144,7 @@ int main(int argc, char **argv) {
         pine_show(stdout, result);
         putchar('\n');
     }
-    if (argc > 1 && !strcmp(argv[1], "-s")) {
+    if (timing) {
         double elapsed = finish.tv_sec - start.tv_sec + (finish.tv_nsec - start.tv_nsec) / 1e9;
         fprintf(stderr, "%llu interactions, %.6f s\n", (unsigned long long)pine_itrs, elapsed);
     }

@@ -24,10 +24,11 @@ sub write_all {
 }
 
 build('dune', 'build', 'bin/main.exe');
-for my $lib (qw(string result)) {
+for my $lib (qw(string result option)) {
     build($compiler, "stdlib/$lib.opt", "$work/$lib.olib");
 }
-build($compiler, '-l', "$work/result.olib", 'stdlib/io.opt', "$work/io.olib");
+build($compiler, '-l', "$work/option.olib", 'stdlib/list.opt', "$work/list.olib");
+build($compiler, '-l', "$work/result.olib", '-l', "$work/list.olib", 'stdlib/io.opt', "$work/io.olib");
 my $original = read_all('examples/percent.opt');
 my @cases;
 sub variant {

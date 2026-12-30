@@ -25,7 +25,7 @@ async function activate(context) {
 async function deactivate() {
   const current = client;
   client = undefined;
-  await current?.dispose();
+  if (current?.needsStop()) await current.dispose();
 }
 
 module.exports = { activate, deactivate };

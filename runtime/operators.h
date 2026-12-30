@@ -129,6 +129,18 @@ static inline port string_part(port value, port count, int suffix) {
 static inline port string_take(port value, port count) { return string_part(value, count, 0); }
 static inline port string_drop(port value, port count) { return string_part(value, count, 1); }
 
+static inline port read_cstring(port value, port offset) {
+    buf *source = BUFP(value);
+    u64 start = INT(offset);
+    if (start > source->len) start = source->len;
+    const char *text = (const char *)source->d + start;
+    size_t length = strnlen(text, source->len - start);
+    buf *result = bnew(length);
+    memcpy(result->d, text, length);
+    drop(value);
+    return (port)result | BUF;
+}
+
 #define PINE_OPERATOR_LIST "operators.def"
 
 #include "io.h"

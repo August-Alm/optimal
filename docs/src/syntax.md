@@ -45,6 +45,31 @@ carry a type annotation. Use one when inference leaves a type unresolved.
 An empty parameter list still binds an argument: `def answer (): int = 42`
 defines a function of type `unit -> int`, not an integer.
 
+## Piping arguments
+
+`x |> f` means `f x`. Pipes associate to the left, so `x |> f |> g`
+means `g (f x)`. You can also start each step on a new line:
+
+```optml
+def add (a: int) (b: int): int = a + b
+def twice (n: int): int = 2 * n
+
+def main: int =
+  16 + 2
+  |> add 3
+  |> twice
+```
+
+Application, arithmetic and comparisons bind more tightly than `|>`.
+Here `add 3` takes the piped value as its last argument. The result is
+`twice (add 3 (16 + 2))`, or `42`.
+
+An inline lambda after `|>` ends at the next pipe. For example,
+`arg |> fun s => Option.bind s Int.parse |> Option.get_or 10` means
+`Option.get_or 10 ((fun s => Option.bind s Int.parse) arg)`.
+To put a pipe inside the lambda instead, parenthesize its body:
+`arg |> fun s => (f s |> g)`.
+
 ## Patterns and products
 
 `Fork l r` above takes two fields. A constructor declared with domain

@@ -89,7 +89,7 @@ let rec token ?on_doc input = match%sedlex input with
       QUALIFIED (String.sub text 0 dot, String.sub text (dot + 1) (String.length text - dot - 1))
   | "->" -> ARROW | "=>" -> FAT_ARROW
   | '"' -> STRING ""
-  | "++" -> CONCAT
+  | "++" -> CONCAT | "|>" -> PIPE
   | '+' -> PLUS | '-' -> MINUS | '/' -> SLASH | '%' -> PERCENT
   | "<=" -> LE | ">=" -> GE | "<>" | "!=" -> NE | "==" -> EQUAL_EQUAL
   | '=' -> EQUAL | ':' -> COLON | '*' -> STAR | ',' -> COMMA
@@ -125,6 +125,7 @@ type level = Root | InlineLet | Block | AlignedArms
 let supplier ?on_doc input =
   let pending = Queue.create () and levels = Stack.create () in
   let previous = ref None and after_with = ref false in
+  let after_concat = ref false in
   let do_header = ref None in
   let function_header = ref false in
   let accepts_args = ref false in
@@ -162,7 +163,9 @@ let supplier ?on_doc input =
       while Stack.length levels > 1 do close () done
     end else begin
       if Stack.is_empty levels then Stack.push (column, Root) levels;
-      let continuation = !function_header && column > top () && not declaration in
+      let continuation =
+        ((next = PIPE || !after_concat) && column >= top ()) ||
+        (!function_header && column > top () && not declaration) in
       if fresh_line && not continuation then begin
         if !after_with && next = BAR && column = top () then begin
           Stack.push (column, AlignedArms) levels;
@@ -190,6 +193,7 @@ let supplier ?on_doc input =
      | EQUAL -> function_header := false
      | _ -> ());
     after_with := next = WITH;
+    after_concat := next = CONCAT;
     accepts_args := (match next with NAME _ | RETURN | QNAME _ | TAG _ | PATH _ | QUALIFIED _ -> true | _ -> false);
     previous := Some last.pos_lnum;
     Queue.add (next, first, last) pending

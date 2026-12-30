@@ -98,9 +98,19 @@ let surface text = Optimal.Desugar.program (Optimal.Lang.parse text)
 
 let () =
 	let parse = Optimal.Lang.parse in
+	let expression body = parse ("def main: int = " ^ body) in
+	List.iter (fun body -> assert (expression body = expression "g (f x)"))
+		["x |> f |> g"; "\n  x\n  |> f\n  |> g"; "x\n  |> f\n  |> g"];
+	assert (expression "x + 1 < y |> f a |> g" = expression "g (f a (x + 1 < y))");
+	let expected = expression "Option.get_or 10 ((fun s => Option.bind s Int.parse) arg)" in
+	assert (expression "arg |> fun s => Option.bind s Int.parse |> Option.get_or 10" = expected);
+	assert (expression "\n  arg\n  |> fun s => Option.bind s Int.parse\n  |> Option.get_or 10" = expected);
 	assert (parse "// comment\r\ndef main: int = 84 / 2// end" = parse "def main: int = 84 / 2");
 	assert (parse "def main: string = \"https://example\" // comment" =
 		parse "def main: string = \"https://example\"");
+	let concat body = parse ("def main: string =\n  let s = \"a\" ++" ^ body ^ "\n  s") in
+	List.iter (fun body -> assert (concat body = concat " \"b\" ++ \"c\""))
+		["\n  \"b\" ++\n  \"c\""; " // continued\n    \"b\" ++\n    \"c\""];
 	assert (parse "def main: int =\n  do Io // action\n// ignored\n    let! x = read\n      // ignored\n    return x" =
 		parse "def main: int =\n  do Io\n    let! x = read\n    return x");
 	List.iter (fun body ->
@@ -1248,8 +1258,9 @@ def main: int =
   match err with
   | Result.Ok _ => 0
   | Result.Err n => Result.get_or 0 ok + Result.get_or 1 err + n|} "42") [Fold.Off; Fold.Full];
-	let io = build "io" [result] ~signature:(read "../stdlib/io.opti") (read "../stdlib/io.opt") in
-	let io_client stage text = link ~stage [io; result] ("import Io\n" ^ text) in
+	let lists = build "list" [options] ~signature:(read "../stdlib/list.opti") (read "../stdlib/list.opt") in
+	let io = build "io" [result; lists] ~signature:(read "../stdlib/io.opti") (read "../stdlib/io.opt") in
+	let io_client stage text = link ~stage [io; result; lists; options] ("import Io\n" ^ text) in
 	let io_main body =
 		"def main: Io.t<unit> =\n  do Io\n" ^
 		(String.split_on_char '\n' body |> List.map (fun line -> "    " ^ line) |> String.concat "\n") in

@@ -1,0 +1,13 @@
+import Io
+import List
+
+def show (args: List.t<string>): string =
+  match args with
+  | List.Nil => ""
+  | List.Cons value rest => "[" ++ value ++ "]" ++ show rest
+
+def main: Io.t<unit> =
+  do Io
+    let! first = Io.get_args
+    let! second = Io.get_args
+    return! Io.put_line (show first ++ ":" ++ show second)

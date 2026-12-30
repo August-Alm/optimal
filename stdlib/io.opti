@@ -18,6 +18,11 @@ val return<'a>: 'a -> t<'a>
 (** `bind action next` runs `next` with the result on success. A failure skips `next` and propagates the error. *)
 val bind<'a, 'b>: t<'a> -> ('a -> t<'b>) -> t<'b>
 
+(** Returns the program arguments in order, excluding the executable name,
+	graph image and runtime options. Use `--` before a leading `-s` or `--`
+	to pass it as a program argument. *)
+val get_args: t<List.t<string>>
+
 (** Creates a failing action. An error that reaches the end of the program unhandled
 	prints the operation and message to standard error and exits with status `1`. *)
 val fail<'a>: error -> t<'a>

@@ -8,7 +8,7 @@ let expected checkpoint position =
   let choices = [THEN, "`then`"; ELSE, "`else`"; WITH, "`with`"; FAT_ARROW, "`=>`";
     RPAREN, "`)`"; RBRACE, "`}`"; END, "`end`"; DEDENT, "the end of a block";
     NEWLINE, "a new line"; EQUAL, "`=`"; COLON, "`:`";
-    BAR, "`|`"; MAIN, "`main`"; NAME "value", "a name"; NUMBER 0, "a number";
+    BAR, "`|`"; PIPE, "`|>`"; MAIN, "`main`"; NAME "value", "a name"; NUMBER 0, "a number";
     LPAREN, "`(`"; TAG "Tag", "a constructor or module"; INDENT, "an indented block";
     TOTAL, "`@total`"; DEF, "`def`"; EOF, "end of input"] in
   let accepts (token, label) =
