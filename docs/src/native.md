@@ -108,6 +108,33 @@ constructors, matches, external graph calls and unverified signatures keep
 the loop in PINE. No native tree representation is involved. `--fold unfold`
 stops before this opportunity.
 
+## Parallel counted sums
+
+The outer loop need not qualify as a native function for PINE to batch
+its work. Consider this pattern, where `limit` is an integer literal:
+
+```optml
+def sum (d: int) (n: int) (acc: int): int =
+    if n <= 0 then acc else sum d (n - 1) (acc + f d)
+```
+
+When `n <= 0`, evaluating `d` could introduce divergence. PINE first checks
+the guard and only batches when the counter, accumulator and forwarded
+argument are already numbers. An ordinary graph iteration can make a
+delayed argument ready. The loader verifies the actual accumulator wiring
+and checks that `f` calls a compiler-generated unary scalar operator. In
+the binary trees example, `f` is the fused `check(make)` traversal.
+
+The caller and idle shared workers each evaluate chunks of iterations with
+private scalar sums. Combining them in completion order is exact because
+integer addition wraps modulo $2^{60}$. The initial accumulator is included
+once. The base case still runs on the graph. Single-worker and private-heap
+runs use the same scalar loop serially. Floating-point sums, arbitrary
+accumulator updates and index-dependent calls do not use this shortcut.
+
+This executes one native call per iteration. It neither hoists a repeated
+call nor splits the recursion inside a single call.
+
 ## Extracting a region without losing sharing
 
 ```optml

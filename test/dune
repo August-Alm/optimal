@@ -48,6 +48,22 @@
 
 (rule
  (alias runtest)
+ (deps native_sum.opt pine-runner)
+ (action
+	(progn
+	 (run %{exe:../bin/main.exe} --fold off native_sum.opt sum.pine)
+	 (run %{exe:../bin/main.exe} --native --fold off native_sum.opt sum.exe)
+	 (with-stdout-to sum.graph.result
+		(run perl -e "alarm 5; exec @ARGV" ./pine-runner sum.pine))
+	 (with-stdout-to sum.native.result
+		(with-stderr-to sum.profile
+		 (run perl -e "delete @ENV{grep /^PINE_/, keys %ENV}; $ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 5; exec @ARGV" ./sum.exe)))
+	 (diff sum.graph.result sum.native.result)
+	(run perl -e "die unless <> eq qq(-576460752303394796\n)" sum.native.result)
+	 (run perl -e "local $/; die unless <> =~ /native_calls=409[89] native_chunks=([0-9]+)/ && $1 > 1" sum.profile))))
+
+(rule
+ (alias runtest)
  (deps native_float.opt pine-runner ../stdlib/option.opt ../stdlib/option.opti ../stdlib/float.opt ../stdlib/float.opti)
  (action
   (progn

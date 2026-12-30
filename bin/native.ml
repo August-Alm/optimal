@@ -170,7 +170,11 @@ let build source output loops image =
         emit_group channel entries members;
         groups rest in
       groups entries;
-      List.iter (emit_wrapper channel) entries);
+      List.iter (emit_wrapper channel) entries;
+      output_string channel "#define PINE_NATIVE_SUM\nstatic port (*native_mapper(u64 code))(port, port) { switch (code) {\n";
+      List.iter (fun (code, fn) ->
+        if fn.arity = 1 then Printf.fprintf channel "case %d: return loop%d;\n" code code) entries;
+      output_string channel "default: return NULL; }}\n");
     write "loops.def" (fun channel ->
       output_string channel "#include \"runtime/operators.def\"\n";
       if List.exists (fun (_, loop) -> loop.arity > 2) entries then

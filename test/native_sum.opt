@@ -1,0 +1,17 @@
+def work (value: int): int =
+  if value <= 0 then 0 else 1 + work (value - 1)
+
+def sum (value: int) (count: int) (acc: int): int =
+  if count <= 2 then acc
+  else sum value (count - 1) (acc + work value)
+
+def forever (value: int): int = forever (value + 1)
+
+def difference (value: int) (count: int) (acc: int): int =
+  if count <= 0 then acc
+  else difference value (count - 1) (work value - acc)
+
+def main: int =
+  if sum (forever 0) (-1) 17 = 17 then
+    if difference (work 7) 103 2 = 5 then sum (work 7) 4101 576460752303423487 else 0
+  else 0

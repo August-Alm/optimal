@@ -204,6 +204,20 @@ pipelines for IO images.
 The pool stays fixed for the rest of the run. `PINE_PROFILE=1` reports
 `scheduler=0` for no pool, `1` for private heaps and `2` for the shared heap.
 
+Native builds can additionally batch a verified `acc + f d` integer sum
+with a unit countdown and an unchanged scalar `d`. Only generated unary
+callbacks are eligible. With ready inputs, 1,024 remaining iterations can
+start the automatic asynchronous shared pool outside a sample or stream.
+An existing shared pool accepts batches from 16 iterations. The caller
+participates; workers take chunks when no graph lane is runnable. Chunk
+size is at least four iterations with at most eight chunks per worker per
+batch. Single-worker, private and small runs use a serial scalar loop.
+
+`PINE_PROFILE` reports `native_calls` (iterations submitted to shared
+batches), `native_chunks` (all chunks executed) and `native_help` (chunks
+taken by idle workers). These are separate from graph tasks, interactions
+and `tail_reuses`; a batch advances the countdown frame once.
+
 While the choice is still open, 64 consecutive expansions of the same
 definition can trigger a stretch of sequential reduction. PINE skips
 scheduler probes until a slice reaches 32,768 logical interactions or a different

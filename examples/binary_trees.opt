@@ -4,9 +4,9 @@ open Stdlib
 // Depth 21, on MacBook M2 Pro (30/12 2026):
 // 
 //   Workers	Runtime
-//   1	      1.716 s
-//   4	      0.835 s
-//   8	      0.685 s
+//   1	      1.259 s
+//   4	      0.345 s
+//   8	      0.231 s
 //
 // Taken from: https://benchmarksgame-team.pages.debian.net/benchmarksgame/performance/binarytrees.html
 // The code is not true to the original problem formulation though,

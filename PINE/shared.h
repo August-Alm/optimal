@@ -667,11 +667,70 @@ static void sweep_range(unsigned index) {
     }
 }
 
+#ifdef PINE_NATIVE_SUM
+struct native_batch {
+    struct native_batch *next;
+    port (*mapper)(port, port);
+    port input, sum;
+    u64 left, grain;
+    unsigned running;
+};
+static struct native_batch *batches;
+static u64 native_chunks, native_help, native_calls;
+
+static port sum_chunk(port (*mapper)(port, port), port input, u64 count) {
+    port sum = NUMP(0);
+    while (count--) sum = NUMP(INT(sum) + INT(mapper(input, NUMP(0))));
+    return sum;
+}
+
+static void run_chunk(struct native_batch *batch) {
+    u64 size = batch->left < batch->grain ? batch->left : batch->grain;
+    batch->left -= size;
+    batch->running++;
+    if (!batch->left) {
+        struct native_batch **link = &batches;
+        while (*link != batch) link = &(*link)->next;
+        *link = batch->next;
+    }
+    pthread_mutex_unlock(&lock);
+    port sum = sum_chunk(batch->mapper, batch->input, size);
+    pthread_mutex_lock(&lock);
+    batch->sum = NUMP(INT(batch->sum) + INT(sum));
+    native_chunks++;
+    if (!--batch->running && !batch->left) pthread_cond_broadcast(&completed);
+}
+
+static port native_sum(port (*mapper)(port, port), port input, u64 count, port acc) {
+    if (choosing_pool && async_fans && count >= 1024 && !local.sample_slot && !local.stream_width)
+        shared_start();
+    if (!shared_mode || count < 16) return NUMP(INT(acc) + INT(sum_chunk(mapper, input, count)));
+    u64 grain = (count + workers * 8 - 1) / (workers * 8);
+    struct native_batch batch = {NULL, mapper, input, acc, count, grain < 4 ? 4 : grain, 0};
+    pthread_mutex_lock(&lock);
+    native_calls += count;
+    batch.next = batches;
+    batches = &batch;
+    pthread_cond_broadcast(&ready);
+    while (batch.left) run_chunk(&batch);
+    while (batch.running) pthread_cond_wait(&completed, &lock);
+    pthread_mutex_unlock(&lock);
+    return batch.sum;
+}
+#endif
+
 static void work_loop(unsigned worker) {
     for (;;) {
         if (stopping || (!worker && !remaining)) return;
         lane *job = take_lane(worker);
         if (!job) {
+#ifdef PINE_NATIVE_SUM
+            if (batches) {
+                native_help++;
+                run_chunk(batches);
+                continue;
+            }
+#endif
             pthread_cond_wait(&ready, &lock);
             continue;
         }
@@ -735,6 +794,9 @@ static void shared_start(void) {
     choosing_pool = 0;
     shared_mode = 1;
     heap = current;
+#ifdef PINE_NATIVE_SUM
+    native_chunks = native_help = native_calls = 0;
+#endif
     rounds = fan_rounds = 0;
     claims = waits = scalars = structures = 0;
     constructors = fields = deliveries = 0;
@@ -798,6 +860,10 @@ static void shared_stop(void) {
         (unsigned long long)resumes, (unsigned long long)steals,
         (unsigned long long)refills, (unsigned long long)batched, (unsigned long long)parallel_sweeps,
         (unsigned long long)serial_slices);
+#ifdef PINE_NATIVE_SUM
+    if (profiling && native_chunks) fprintf(stderr, "native_calls=%llu native_chunks=%llu native_help=%llu\n",
+        (unsigned long long)native_calls, (unsigned long long)native_chunks, (unsigned long long)native_help);
+#endif
     if (profiling && pipelines) fprintf(stderr, "pipelines=%llu transfers=%llu pipe_collections=%llu pipe_fallbacks=%llu stages=%u sample_work=%llu region_collections=%llu region_reclaimed=%llu region_traced=%llu\n",
         (unsigned long long)pipelines, (unsigned long long)transfers,
         (unsigned long long)pipe_collections, (unsigned long long)pipe_fallbacks,
