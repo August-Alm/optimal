@@ -2,7 +2,7 @@ import Stdlib
 open Stdlib
 
 type tree =
-  | Empty: tree
+  | Leaf: tree
   | Node: tree -> tree -> tree
 
 def report (s: string) (d: int) (c: int): string =
@@ -23,11 +23,11 @@ def get_max_depth: io<int> =
 
 def check (t: tree): int =
   match t with
-  | Empty => 0
-  | Node l r => 1 + check l + check r
+  | Leaf => 1
+  | Node l r => check l + check r + 1
 
 def make (d: int): tree =
-  if d = 0 then Node Empty Empty
+  if d = 0 then Leaf
   else
     let d2 = d - 1
     Node (make d2) (make d2)
