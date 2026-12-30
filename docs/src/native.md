@@ -108,29 +108,37 @@ constructors, matches, external graph calls and unverified signatures keep
 the loop in PINE. No native tree representation is involved. `--fold unfold`
 stops before this opportunity.
 
-## Parallel counted sums
+## Parallel counted reductions
 
 The outer loop need not qualify as a native function for PINE to batch
-its work. Consider this pattern, where `limit` is an integer literal:
+its work. For example, each call to `f` below receives a different index:
 
 ```optml
-def sum (d: int) (n: int) (acc: int): int =
-    if n <= 0 then acc else sum d (n - 1) (acc + f d)
+def sum (d: float) (n: int) (acc: float): float =
+    if n <= 0 then acc else sum d (n - 1) (acc + f d n)
 ```
 
-When `n <= 0`, evaluating `d` could introduce divergence. PINE first checks
-the guard and only batches when the counter, accumulator and forwarded
-argument are already numbers. An ordinary graph iteration can make a
-delayed argument ready. The loader verifies the actual accumulator wiring
-and checks that `f` calls a compiler-generated unary scalar operator. In
-the binary trees example, `f` is the fused `check(make)` traversal.
+The compiler recognizes unit countdowns to a literal limit, with `acc` as
+the base case. The update can add or multiply by `f n`, `f d` or `f d n`
+where `f` is a generated scalar function. The `f n` form needs no `d`
+parameter. In binary trees, `f d` is the fused `check(make)` traversal.
+PINE checks the counter before demanding a forwarded argument: forcing
+`d` on a zero-iteration call could introduce divergence.
 
-The caller and idle shared workers each evaluate chunks of iterations with
-private scalar sums. Combining them in completion order is exact because
-integer addition wraps modulo $2^{60}$. The initial accumulator is included
-once. The base case still runs on the graph. Single-worker and private-heap
-runs use the same scalar loop serially. Floating-point sums, arbitrary
-accumulator updates and index-dependent calls do not use this shortcut.
+The caller and idle shared workers evaluate chunks of iterations. How the
+results are combined depends on the accumulator:
+
+- **Integers:** Both addition and multiplication wrap modulo $2^{60}$.
+    Workers start with zero or one respectively and combine partial results
+    in completion order. The initial accumulator is included exactly once.
+- **Floats:** Rounding makes reassociation observable. Workers write mapped
+    values to disjoint positions in a window of at most 4,096 results. The
+    caller folds that window from the highest index down, rounding after
+    every operation just as in a serial loop. The next window continues with
+    that accumulator. Only the mapper runs in parallel.
+
+Single-worker and private-heap runs use the scalar loop serially. Other
+updates, such as `f n - acc`, keep their ordinary evaluation path.
 
 This executes one native call per iteration. It neither hoists a repeated
 call nor splits the recursion inside a single call.

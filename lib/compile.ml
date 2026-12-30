@@ -24,7 +24,10 @@ let assemble ?(io = false) ?native ~stage ~linked ~import ~export (program : Des
     Scalar.extract ?report table imports origins instances image) native;
   let after_fusion = Option.map (fun (table, imports, report) ->
     Scalar.fused ?report table imports origins) native in
-  let image = Fold.image ?after_fusion stage instances image in
+  let preserve = Option.map (fun (table, _, _) ->
+    let plans = Scalar.reductions table image in
+    fun key -> Option.is_some plans.(key)) native in
+  let image = Fold.image ?after_fusion ?preserve stage instances image in
   match native with
   | None -> image
   | Some (table, _, _) -> Scalar.regions table image

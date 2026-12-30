@@ -234,8 +234,21 @@ static int strict_call(port agent, port ref, int parallel) {
     port hint = demand_hint(ref);
     unsigned mask = hint == STRICT_HINT ? 3 : hint == UNARY_HINT ? 1 :
                     (hint & 255) == (ERA | 64) ? (hint >> 8) & 65535 : 0;
+    int reduction = 0;
+#ifdef PINE_NATIVE_REDUCTIONS
+    const struct reduction *plan = &reductions[ref >> 4];
+    if (plan->mapper) {
+        reduction = 1;
+        mask = entry[0] == 4 ? 6 : 3;
+        if (entry[0] == 4) {
+            port counter = local.waiting[local.depth - 2];
+            if (RAW(counter) == APP && RAW(local.mem[counter >> 16]) == NUM &&
+                INT(local.mem[counter >> 16]) > INT(plan->limit)) mask |= 1;
+        }
+    }
+#endif
     if (!(mask & (mask - 1))) return 0;
-    if ((local.stream_width || local.sample_slot) && !loops[ref >> 4]) return 0;
+    if ((local.stream_width || local.sample_slot) && !loops[ref >> 4] && !reduction) return 0;
     u64 wrapper = agent >> 16;
     if (local.mem[wrapper] != ERA) return 0;
     u64 slot = wrapper, left = 0, right = 0;
@@ -259,7 +272,7 @@ static int strict_call(port agent, port ref, int parallel) {
             job = second;
         }
     }
-    if (!job && entry[0] == 3 && local.budget > 1) return 0;
+    if (!job && entry[0] == 3 && local.budget > 1 && !reduction) return 0;
     local.mem[wrapper] = ((ref >> 4) << 14) | (job << 9) | (first << 4) | NUM;
     wire(OPR | (STRICT_PAIR << 4) | (wrapper << 16), local.mem[left]);
     local.mem[left] = ERA;

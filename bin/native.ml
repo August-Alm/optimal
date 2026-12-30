@@ -82,6 +82,17 @@ let emit_wrapper channel (code, fn) =
   if fn.arity > 1 then emit "args[%d] = INT(right);\n" (fn.arity - 1) else emit "(void)right;\n";
   emit "return NUMP(group%d(%d, args));\n}\n" fn.group code
 
+let emit_reductions channel loops image =
+  let emit fmt = Printf.fprintf channel fmt in
+  emit "static const struct reduction reductions[%d] = {\n" (Array.length image);
+  Array.iteri (fun key -> Option.iter (fun plan ->
+    let mode = match plan.mapping with
+      | Invariant -> "INVARIANT" | Indexed -> "INDEXED" | Indexed_pair -> "INDEXED_PAIR" in
+    emit "[%d] = {loop%d, %s, %s, NUMP(%dLL), NUMP(%dLL)},\n"
+      key plan.mapper (String.uppercase_ascii (binary plan.combine)) mode plan.limit plan.prefix))
+    (reductions loops image);
+  emit "};\n"
+
 let operators = {|#include "runtime/operators.h"
 #undef PINE_OPERATOR_LIST
 #define PINE_OPERATOR_LIST "loops.def"
@@ -171,10 +182,8 @@ let build source output loops image =
         groups rest in
       groups entries;
       List.iter (emit_wrapper channel) entries;
-      output_string channel "#define PINE_NATIVE_SUM\nstatic port (*native_mapper(u64 code))(port, port) { switch (code) {\n";
-      List.iter (fun (code, fn) ->
-        if fn.arity = 1 then Printf.fprintf channel "case %d: return loop%d;\n" code code) entries;
-      output_string channel "default: return NULL; }}\n");
+      emit_reductions channel loops image;
+      output_string channel "#define PINE_NATIVE_REDUCTIONS\n");
     write "loops.def" (fun channel ->
       output_string channel "#include \"runtime/operators.def\"\n";
       if List.exists (fun (_, loop) -> loop.arity > 2) entries then

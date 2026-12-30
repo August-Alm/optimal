@@ -62,7 +62,7 @@ let reachable ?(retain = fun _ _ -> ()) image =
     result.(number) <- freshen labels (map_ports port image.(key))) numbers;
   result, !labels
 
-let unfold image =
+let unfold ?(preserve = fun _ -> false) image =
   let edges = Array.map references image in
   let visited = Array.make (Array.length image) (-1) in
   let rec recursive key budget = function
@@ -74,7 +74,7 @@ let unfold image =
         visited.(node) <- key;
         recursive key (budget - 1) (List.rev_append edges.(node) rest) in
   let candidate = Array.mapi (fun key graph ->
-    Array.exists (function Opr (Swi, _) -> true | _ -> false) graph.slots &&
+    not (preserve key) && Array.exists (function Opr (Swi, _) -> true | _ -> false) graph.slots &&
     recursive key 512 edges.(key)) image in
   let fold original =
     let next = ref 4096 and budget = ref 512 in
@@ -102,19 +102,19 @@ let unfold image =
     if !budget <= 0 then original else result in
   Array.map fold image
 
-let image ?after_fusion stage (instances : Instance.t array) (input : Pine.image) =
+let image ?after_fusion ?(preserve = fun _ -> false) stage (instances : Instance.t array) (input : Pine.image) =
   match stage with
   | Off -> input
   | Local | Inline | Fans | Unfold | Full ->
       let local = Array.map (fun graph -> Reduce.definition graph) input in
       if stage = Local then fst (reachable local) else
       let eligible = acyclic local in
-      let fold graph =
+      let fold key graph = if preserve key then graph else
         let budget = ref 48 and next = ref 4096 in
         let expand key _node =
           let body = local.(key) in
           let cost = Array.length body.slots / 2 in
-          if not eligible.(key) || cost > 16 || cost > !budget then None
+          if not eligible.(key) || preserve key || cost > 16 || cost > !budget then None
           else begin budget := !budget - cost; Some (freshen next body) end in
         let inlined = Reduce.definition ~expand graph in
         if stage = Inline then inlined else
@@ -126,10 +126,10 @@ let image ?after_fusion stage (instances : Instance.t array) (input : Pine.image
       let retain key number =
         original.(number) <- key;
         let item = instances.(key) in shapes.(number) <- item.arity, item.dispatch in
-      let result, labels = reachable ~retain (Array.map fold local) in
+      let result, labels = reachable ~retain (Array.mapi fold local) in
       let result = if labels > 4096 then fst (reachable ~retain local) else result in
       if stage = Inline || stage = Fans then result else
-      let unfolded = unfold result in
+      let unfolded = unfold ~preserve:(fun key -> preserve original.(key)) result in
       let candidates = Hashtbl.create 8 in
       let created key source sink position =
         if source < Array.length unfolded && sink < Array.length unfolded then

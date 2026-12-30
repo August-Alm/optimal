@@ -667,25 +667,32 @@ static void sweep_range(unsigned index) {
     }
 }
 
-#ifdef PINE_NATIVE_SUM
+#ifdef PINE_NATIVE_REDUCTIONS
 struct native_batch {
     struct native_batch *next;
-    port (*mapper)(port, port);
-    port input, sum;
-    u64 left, grain;
+    const struct reduction *plan;
+    port input, acc, *values;
+    i64 first;
+    u64 count, left, grain;
     unsigned running;
 };
 static struct native_batch *batches;
 static u64 native_chunks, native_help, native_calls;
 
-static port sum_chunk(port (*mapper)(port, port), port input, u64 count) {
-    port sum = NUMP(0);
-    while (count--) sum = NUMP(INT(sum) + INT(mapper(input, NUMP(0))));
-    return sum;
+static port map_chunk(const struct reduction *plan, port input, i64 first, u64 count,
+                      port acc, port *values) {
+    for (u64 offset = 0; offset < count; offset++) {
+        port index = NUMP(first - (i64)offset);
+        port value = plan->mapper(plan->mode == INDEXED ? index : input, index);
+        if (values) values[offset] = value;
+        else acc = op(plan->combine, acc, value);
+    }
+    return acc;
 }
 
 static void run_chunk(struct native_batch *batch) {
     u64 size = batch->left < batch->grain ? batch->left : batch->grain;
+    u64 offset = batch->count - batch->left;
     batch->left -= size;
     batch->running++;
     if (!batch->left) {
@@ -694,28 +701,43 @@ static void run_chunk(struct native_batch *batch) {
         *link = batch->next;
     }
     pthread_mutex_unlock(&lock);
-    port sum = sum_chunk(batch->mapper, batch->input, size);
+    port partial = map_chunk(batch->plan, batch->input, batch->first - (i64)offset, size,
+                             NUMP(batch->plan->combine == MUL), batch->values ? batch->values + offset : NULL);
     pthread_mutex_lock(&lock);
-    batch->sum = NUMP(INT(batch->sum) + INT(sum));
+    if (!batch->values) batch->acc = op(batch->plan->combine, batch->acc, partial);
     native_chunks++;
     if (!--batch->running && !batch->left) pthread_cond_broadcast(&completed);
 }
 
-static port native_sum(port (*mapper)(port, port), port input, u64 count, port acc) {
+static port native_reduce(const struct reduction *plan, port input, i64 first, port acc) {
+    u64 count = first - INT(plan->limit);
     if (choosing_pool && async_fans && count >= 1024 && !local.sample_slot && !local.stream_width)
         shared_start();
-    if (!shared_mode || count < 16) return NUMP(INT(acc) + INT(sum_chunk(mapper, input, count)));
-    u64 grain = (count + workers * 8 - 1) / (workers * 8);
-    struct native_batch batch = {NULL, mapper, input, acc, count, grain < 4 ? 4 : grain, 0};
-    pthread_mutex_lock(&lock);
-    native_calls += count;
-    batch.next = batches;
-    batches = &batch;
-    pthread_cond_broadcast(&ready);
-    while (batch.left) run_chunk(&batch);
-    while (batch.running) pthread_cond_wait(&completed, &lock);
-    pthread_mutex_unlock(&lock);
-    return batch.sum;
+    if (!shared_mode || count < 16) return map_chunk(plan, input, first, count, acc, NULL);
+    enum { ORDERED_WINDOW = 4096 };
+    int ordered = plan->combine == FADD || plan->combine == FMUL;
+    port *values = ordered ? malloc(ORDERED_WINDOW * sizeof *values) : NULL;
+    if (ordered && !values) return map_chunk(plan, input, first, count, acc, NULL);
+    while (count) {
+        u64 size = ordered && count > ORDERED_WINDOW ? ORDERED_WINDOW : count;
+        u64 grain = (size + workers * 8 - 1) / (workers * 8);
+        struct native_batch batch = {.plan = plan, .input = input, .acc = acc, .values = values,
+            .first = first, .count = size, .left = size, .grain = grain < 4 ? 4 : grain};
+        pthread_mutex_lock(&lock);
+        native_calls += size;
+        batch.next = batches;
+        batches = &batch;
+        pthread_cond_broadcast(&ready);
+        while (batch.left) run_chunk(&batch);
+        while (batch.running) pthread_cond_wait(&completed, &lock);
+        pthread_mutex_unlock(&lock);
+        acc = batch.acc;
+        if (values) for (u64 index = 0; index < size; index++) acc = op(plan->combine, acc, values[index]);
+        first -= (i64)size;
+        count -= size;
+    }
+    free(values);
+    return acc;
 }
 #endif
 
@@ -724,7 +746,7 @@ static void work_loop(unsigned worker) {
         if (stopping || (!worker && !remaining)) return;
         lane *job = take_lane(worker);
         if (!job) {
-#ifdef PINE_NATIVE_SUM
+#ifdef PINE_NATIVE_REDUCTIONS
             if (batches) {
                 native_help++;
                 run_chunk(batches);
@@ -794,7 +816,7 @@ static void shared_start(void) {
     choosing_pool = 0;
     shared_mode = 1;
     heap = current;
-#ifdef PINE_NATIVE_SUM
+#ifdef PINE_NATIVE_REDUCTIONS
     native_chunks = native_help = native_calls = 0;
 #endif
     rounds = fan_rounds = 0;
@@ -860,7 +882,7 @@ static void shared_stop(void) {
         (unsigned long long)resumes, (unsigned long long)steals,
         (unsigned long long)refills, (unsigned long long)batched, (unsigned long long)parallel_sweeps,
         (unsigned long long)serial_slices);
-#ifdef PINE_NATIVE_SUM
+#ifdef PINE_NATIVE_REDUCTIONS
     if (profiling && native_chunks) fprintf(stderr, "native_calls=%llu native_chunks=%llu native_help=%llu\n",
         (unsigned long long)native_calls, (unsigned long long)native_chunks, (unsigned long long)native_help);
 #endif

@@ -64,6 +64,25 @@
 
 (rule
  (alias runtest)
+ (deps native_reduce.opt pine-runner)
+ (action
+	(progn
+	 (run %{exe:../bin/main.exe} --fold off native_reduce.opt reduce.pine)
+	(run %{exe:../bin/main.exe} --native native_reduce.opt reduce.exe)
+	 (with-stdout-to reduce.graph.result
+		(run perl -e "alarm 5; exec @ARGV" ./pine-runner reduce.pine))
+	 (with-stdout-to reduce.serial.result
+		(run perl -e "$ENV{PINE_WORKERS}=1; alarm 5; exec @ARGV" ./reduce.exe))
+	 (with-stdout-to reduce.parallel.result
+		(with-stderr-to reduce.profile
+		 (run perl -e "delete @ENV{grep /^PINE_/, keys %ENV}; $ENV{PINE_WORKERS}=8; $ENV{PINE_PROFILE}=1; alarm 5; exec @ARGV" ./reduce.exe)))
+	 (diff reduce.graph.result reduce.serial.result)
+	 (diff reduce.graph.result reduce.parallel.result)
+	 (run perl -e "die unless <> eq qq(143.0879869908249\n)" reduce.graph.result)
+	 (run perl -e "local $/; die unless <> =~ /native_calls=9256 /" reduce.profile))))
+
+(rule
+ (alias runtest)
  (deps native_float.opt pine-runner ../stdlib/option.opt ../stdlib/option.opti ../stdlib/float.opt ../stdlib/float.opti)
  (action
   (progn

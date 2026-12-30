@@ -13,9 +13,14 @@ typedef struct { port a, b; } pair;
 u64 pine_cap = 1ull << 28, pine_itrs;
 static port **defs, arg[16];
 static port **entries;
+struct reduction {
+    port (*mapper)(port, port);
+    unsigned combine;
+    enum { INVARIANT, INDEXED, INDEXED_PAIR } mode;
+    port limit, prefix;
+};
 static struct loop {
     port limit, delta, chain;
-    port (*mapper)(port, port);
     u64 work;
     port body[];
 } **loops;
@@ -439,30 +444,8 @@ static port *direct_entry(const port *def) {
     return entry;
 }
 
-#ifdef PINE_NATIVE_SUM
-static port native_sum(port (*mapper)(port, port), port input, u64 count, port acc);
-
-static void match_sum(struct loop *loop, port *body) {
-    if (body[0] != 5 || body[1] != 1 || loop->delta != NUMP(1)) return;
-    port *slots = body + 3, *redex = slots + 2 * body[0], *ends = redex + 2;
-    port ref = redex[0], call = redex[1];
-    if (RAW(ref) != REF || RAW(call) != APP || RAW(ends[0]) != DUP || RAW(ends[2]) != DUP) return;
-    port base = ends[1], forwarded = ends[3];
-    if (RAW(base) != VAR || base >> 17 != ends[0] >> 17 ||
-        RAW(forwarded) != VAR || forwarded >> 17 != ends[2] >> 17) return;
-    u64 wrapper = call >> 16;
-    if (slots[wrapper] != ERA || RAW(slots[wrapper + 1]) != APP) return;
-    u64 arg = slots[wrapper + 1] >> 16;
-    port add = slots[(base >> 16) ^ 1];
-    u64 sum = add >> 16;
-    if (KIND(add) != (OPR | ADD << 4) || body[2] != ((sum + 1) << 16) ||
-        slots[arg] != (forwarded ^ (1ull << 16)) || slots[arg + 1] != (sum << 16) ||
-        slots[sum] != ((arg + 1) << 16)) return;
-    port *callee = entries[ref >> 4];
-    if (!callee || callee[0] != 2 || callee[1] != 1 || callee[2] || callee[3] != (1ull << 16) ||
-        callee[4] != NUMP(0) || RAW(callee[6]) != ERA || RAW(callee[7]) != OPR) return;
-    loop->mapper = native_mapper(KIND(callee[7]) >> 4);
-}
+#ifdef PINE_NATIVE_REDUCTIONS
+static port native_reduce(const struct reduction *plan, port input, i64 first, port acc);
 #endif
 
 static struct loop *tail_loop(port *entry, u64 key) {
@@ -526,7 +509,6 @@ static struct loop *tail_loop(port *entry, u64 key) {
     loop->delta = slots[update];
     loop->work = 7 + routed;
     loop->chain = 0;
-    loop->mapper = NULL;
     if (!prefix && !routed && inputs[0] == (ERA | 16) && nodes <= 74 && entry[2] == 2) {
         u64 fan = destination >> 16;
         unsigned exit = slots[fan] == ((arms + 1) << 16);
@@ -563,9 +545,6 @@ static struct loop *tail_loop(port *entry, u64 key) {
         *next++ = slots[extra];
     }
     remap_slots(body + 2, next, index);
-#ifdef PINE_NATIVE_SUM
-    if (prefix && !routed) match_sum(loop, body);
-#endif
     free(index);
     return loop;
 }
@@ -606,26 +585,29 @@ static void enter(u64 key, port app) {
         local.direct_calls++;
         local.skipped_binders += count;
     }
+#ifdef PINE_NATIVE_REDUCTIONS
+    const struct reduction *plan = &reductions[key];
+    if (plan->mapper && local.mem[app >> 16] == ERA && local.depth < pine_cap / 2) {
+        u64 counter = local.waiting[local.depth - (count - 2)] >> 16;
+        port number = local.mem[counter];
+        port input = count == 4 ? local.mem[local.waiting[local.depth - 1] >> 16] : plan->prefix;
+        if (RAW(number) == NUM && INT(number) > INT(plan->limit) &&
+            RAW(input) == NUM && RAW(local.mem[slot]) == NUM) {
+            local.mem[slot] = native_reduce(plan, input, INT(number), local.mem[slot]);
+            local.mem[counter] = plan->limit;
+            if (profiling) local.tail_reuses++;
+            push(app, PINE_REF(key));
+            local.waiting[local.depth++] = app;
+            return;
+        }
+    }
+#endif
     struct loop *loop = loops[key];
     if (loop && local.mem[app >> 16] == ERA && local.depth < pine_cap / 2) {
         u64 left = local.waiting[local.depth - (count - 2)] >> 16;
         port number = local.mem[left];
         if (RAW(number) == NUM && INT(number) > INT(loop->limit)) {
             if (profiling) local.tail_reuses++;
-#ifdef PINE_NATIVE_SUM
-            if (loop->mapper && RAW(local.mem[slot]) == NUM) {
-                port input = local.mem[local.waiting[local.depth - 1] >> 16];
-                if (RAW(input) == NUM) {
-                    u64 iterations = INT(number) - INT(loop->limit);
-                    local.mem[slot] = native_sum(loop->mapper, input, iterations, local.mem[slot]);
-                    local.mem[left] = loop->limit;
-                    push(app, PINE_REF(key));
-                    local.waiting[local.depth++] = app;
-                    local.interactions += count + loop->work;
-                    return;
-                }
-            }
-#endif
             if (loop->chain && local.budget <= 1 && RAW(local.mem[slot]) == NUM) {
                 port next = loop->chain, value = local.mem[slot];
                 do {
@@ -937,9 +919,9 @@ void pine_load(const port *im) {
             d[j] = j > 1 && TAG(*im) == BUF ? (port)literals[*im >> 4] | BUF : *im;
         if (i) {
             entries[i] = direct_entry(d);
+            loops[i] = tail_loop(entries[i], i);
         }
     }
-    for (u64 key = 1; key < nd; key++) loops[key] = tail_loop(entries[key], key);
     max_nodes = mx;
     free(local.mem), free(local.loc);
     local.mem = calloc(pine_cap, 8), local.loc = malloc(mx * 8);

@@ -1,0 +1,33 @@
+def number (n: int): int = n + 1
+def forever (n: int): int = forever (n + 1)
+def unused (d: int) (n: int) (acc: int): int =
+  if n <= 0 then acc else unused d (n - 1) (acc + number n)
+def scale (d: int) (n: int): int = d * n
+def odd (n: int): int = 2 * n + 1
+def step (value: float): float = value + 0.001
+def term (n: int): float = if n % 2 = 0 then 0.1 else -0.03
+def factor (d: float) (n: int): float = if n % 2 = 0 then d else 2.0 - d
+
+def sum (n: int) (acc: int): int =
+  if n <= 0 then acc else sum (n - 1) (acc + number n)
+
+def product (d: int) (n: int) (acc: int): int =
+  if n <= 3 then acc else product d (n - 1) (acc * scale d n)
+
+def power (d: int) (n: int) (acc: int): int =
+  if n <= 0 then acc else power d (n - 1) (acc * odd d)
+
+def plus (n: int) (acc: float): float =
+  if n <= 0 then acc else plus (n - 1) (acc + term n)
+
+def times (d: float) (n: int) (acc: float): float =
+  if n <= 0 then acc else times d (n - 1) (acc * factor d n)
+
+def main: float =
+  if sum 1025 7 = 526857 then
+    if product (number 0) 19 (unused (forever 0) 1 1) = 60822550204416000 then
+      if power (number 0) 17 (-2) = -258280326 then
+        times (step 1.0) 4099 (plus 4099 0.125)
+      else 0.0
+    else 0.0
+  else 0.0

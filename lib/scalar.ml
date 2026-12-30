@@ -42,7 +42,7 @@ let integer_op : Pine.operator -> Primitive.op option = function
   | Rem -> Some Rem | Eq -> Some Eq | Lt -> Some Lt
   | _ -> None
 
-let read_graph ?(shared = false) ~resolve ~arity (graph : Pine.definition) =
+let read_graph ?(shared = false) ?(require_all = true) ~resolve ~arity (graph : Pine.definition) =
   let open Pine in
   let slots = graph.slots in
   let nodes = Array.length slots / 2 in
@@ -123,7 +123,7 @@ let read_graph ?(shared = false) ~resolve ~arity (graph : Pine.definition) =
       claim root;
       let body = parameters 0 (second root) in
       if not (Array.for_all Fun.id used) then reject "unrecognized graph nodes";
-      if Vars.cardinal (demand body) <> arity then reject "not all arguments are always demanded";
+      if require_all && Vars.cardinal (demand body) <> arity then reject "not all arguments are always demanded";
       body
   | _ -> reject "not a function graph"
 
@@ -142,6 +142,51 @@ let wrapper name arity =
         emit (List.fold_left (Lower.operator net (Native "$pack")) (List.hd args) (List.tl args)) last
     | [] -> assert false) output;
   Net.finish net root
+
+type mapping = Invariant | Indexed | Indexed_pair
+type reduction = { mapper : int; combine : Primitive.op; mapping : mapping; limit : int; prefix : int }
+
+let reductions table image =
+  let wrappers = Array.map (fun (graph : Pine.definition) ->
+    Array.find_map (function
+      | Pine.Opr (Native name, _) ->
+          (match Hashtbl.find_opt table name with
+           | Some (_, fn) as entry when fn.arity <= 3 && graph = wrapper name fn.arity -> entry
+           | _ -> None)
+      | _ -> None) graph.slots) image in
+  Array.mapi (fun key (graph : Pine.definition) ->
+    let resolve target =
+      if target = key then -1, 3 else match wrappers.(target) with
+      | Some (code, fn) -> code, fn.arity
+      | None -> reject "non-native mapper" in
+    try
+      let self, arity, body = match wrappers.(key) with
+        | Some (code, fn) -> code, fn.arity, fn.body
+        | None when List.exists (fun (left, right) -> left = Pine.Ref key || right = Pine.Ref key) graph.redexes ->
+            -1, 3, read_graph ~require_all:false ~resolve ~arity:3 graph
+        | None -> reject "not recursive" in
+      match body with
+      | Branch (Binary (Eq, Binary (Lt, Constant limit, Variable 1), Constant 0),
+                Variable 0, Call (target, args)) when self = target ->
+          let args = match arity, args with
+            | 3, Variable 2 :: rest -> rest
+            | 2, rest -> rest
+            | _ -> reject "changed prefix" in
+          (match args with
+           | [Binary (Sub, Variable 1, Constant 1);
+              Binary ((Add | Mul | Native ("FADD" | "FMUL")) as combine, Variable 0, Call (mapper, inputs))]
+             when mapper <> self ->
+               let mapping, prefix = match arity, inputs with
+                 | 2, [Variable 1] -> Indexed, 0
+                 | 2, [Constant value] -> Invariant, value
+                 | 2, [Constant value; Variable 1] -> Indexed_pair, value
+                 | 3, [Variable 2] -> Invariant, 0
+                 | 3, [Variable 2; Variable 1] -> Indexed_pair, 0
+                 | _ -> reject "unsupported mapper arguments" in
+               Some { mapper; combine; mapping; limit; prefix }
+           | _ -> None)
+      | _ -> None
+    with Unsupported _ -> None) image
 
 let components (instances : Instance.t array) process =
   let size = Array.length instances in
