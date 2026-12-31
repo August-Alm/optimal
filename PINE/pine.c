@@ -36,6 +36,7 @@ struct reducer {
     port *mem, *waiting;
     pair *links;
     u64 *loc, *identity, *expansions;
+    port *template_nodes;
     u64 top, fl, allocated, threshold, collections, reclaimed, interactions;
     u64 direct_calls, skipped_binders, tail_reuses;
     int round_full;
@@ -376,6 +377,8 @@ static inline port rel(port p) {
             if (profiling) local.instances[site]++;
         }
         local.identity[slot >> 1] = local.class_id[site];
+    } else if (RAW(p) == OPR && (local.budget > 1 || local.lane)) {
+        local.identity[slot >> 1] = (uintptr_t)(local.template_nodes + 2 * (p >> 17));
     }
     return (p & 0x1FFFF) | slot << 16;
 }
@@ -562,6 +565,7 @@ static inline void instantiate(port *d) {
     local.epoch++;
     u64 nn = d[0], nr = d[1];
     port *t = d + 3, *r = t + 2 * nn;
+    local.template_nodes = t;
     allocate_nodes(nn);
     for (u64 i = 0; i < nn; i++) {
         u64 slot = local.loc[i];

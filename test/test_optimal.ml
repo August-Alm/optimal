@@ -580,6 +580,38 @@ def run (factor: int): int = loop (fun x => x * factor) 3 2
 def main: int = run 2 + run 4 - 32
 |} in
 	assert (Array.exists (function Pine.Opr (Mul, _) -> true | _ -> false) captured.(2).slots);
+	let calls_from_recursive_body image =
+		Array.exists Fun.id (Array.mapi (fun index graph ->
+			let refs = List.filter_map (function Pine.Ref key, Pine.App _ -> Some key | _ -> None)
+				graph.Pine.redexes in
+			List.mem index refs && List.exists ((<>) index) refs) image) in
+	List.iter (fun callback ->
+		let image = check "42" (Printf.sprintf {|
+type list =
+  | Nil: list
+  | Cons: int -> list -> list
+def map (f: int -> int) (xs: list): list =
+  match xs with
+  | Nil => Nil
+  | Cons x rest => Cons (f x) (map f rest)
+def sum (xs: list): int =
+  match xs with
+  | Nil => 0
+  | Cons x rest => x + sum rest
+def offset (k: int) (x: int): int = k - x
+def run (k: int): int = sum (map (%s) (Cons 1 (Cons 2 Nil)))
+def main: int = run 10 + run 14
+|} callback) in
+		assert (calls_from_recursive_body image)) ["offset k"; "fun x => offset k x"];
+	let forwarded = check "42" {|
+def spin (n: int): int = spin (n + 1)
+def choose (k: int) (x: int): int = if x < 0 then k else x + 1
+def repeat (f: int -> int) (n: int) (acc: int): int = if n <= 0 then acc else repeat f (n - 1) (f acc)
+def via (f: int -> int) (n: int): int = repeat f n 40
+def run (k: int): int = via (choose (spin k)) 2
+def main: int = run 0
+|} in
+	assert (calls_from_recursive_body forwarded);
 	let mutual = check "42" {|
 def first (step: int) (n: int): int = if n <= 0 then step else second step (n - 1)
 and second (step: int) (n: int): int = if n <= 0 then step + 1 else first step (n - 1)
@@ -1307,6 +1339,12 @@ def main: int =
   let ys = List.reverse (List.filter (fun x => x > 1) xs)
   let zs = List.append (List.take 1 ys) (List.drop 2 ys)
   List.foldl (fun acc x => acc * 10 + x) 0 zs|} "42";
+		check {|
+def scale (factor: int) (x: int): int = factor * x
+def times (f: int -> int) (n: int) (acc: int): int = if n <= 0 then acc else times f (n - 1) (f acc)
+def via (f: int -> int) (n: int): int = times f n 1
+def powers (factor: int) (xs: list<int>): list<int> = List.map (via (scale factor)) xs
+def main: int = List.foldl (fun acc x => acc + x) 0 (powers 3 (List.initialize 5 (fun idx => idx)))|} "121";
 		check {|
 def main: int =
   let empty = List.initialize (-1) (fun i => i)

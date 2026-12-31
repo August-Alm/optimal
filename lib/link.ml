@@ -14,6 +14,11 @@ let build ~specialize ~resolve main =
         | Some ((Specialize.Callback target as arg), adapter) when param.callback && (fetch target).Template.parameters <> [] ->
           Some ({ param with Specialize.adapter }, arg)
         | Some (((Constant _ | Product _) as arg), Specialize.Direct) when not param.callback -> Some (param, arg)
+        | Some ((Partial target as arg), Direct) when param.callback && Specialize.uses_capture (fetch target) &&
+          (match param.fans, param.calls with
+          | [], [Pine.Slot _] -> true
+          | _ :: _, calls -> List.for_all (function Pine.App _ -> true | _ -> false) calls
+          | _ -> false) -> Some (param, arg)
         | Some ((Arithmetic _ as arg), Direct) when param.callback && param.fans <> [] &&
           List.for_all (function Pine.App _ -> true | _ -> false) param.calls -> Some (param, arg)
       | _ -> None) (parameters key) in

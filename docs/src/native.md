@@ -56,6 +56,29 @@ signature lists only the remaining parameters. Folding has not yet rewritten
 the binder and fan structures the reader relies on. All selection and C
 compilation happen ahead of time, before PINE starts.
 
+## Sharing a callback's argument
+
+Link-time specialization can also help a function that stays on the graph.
+Consider the matrix benchmark's `List.map (prod_escalar row) cols`. The
+linker knows which function to call, but `row` is only known at run time.
+Rather than share the partially applied function, a specialized `map` uses
+its callback parameter for the row. The existing fans share that row between
+`prod_escalar row col` and the recursive call. Different rows use the same
+specialized definition. The row is still lazy.
+
+This works for a named function applied to one dynamic data argument, and
+for the equivalent `fun col => prod_escalar row col`. The consumer must
+use the callback directly and pass it unchanged to recursive calls. The
+linker can also follow a simple forwarding wrapper such as `List.mapi`.
+The rule does not depend on list names. It skips an erased first argument,
+function-valued captures and general closures with multiple captures.
+
+The recursive result in `Cons (f x) (map f rest)` is already wired to the
+tail field. PINE can expose the constructor before evaluating either field.
+There is no pending operation to assemble the constructor after recursion
+returns. Traversing the entire list to fill its tail eagerly would change
+termination when a consumer only needs the head.
+
 ## Demand is part of correctness
 
 ```optml

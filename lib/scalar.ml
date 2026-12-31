@@ -275,7 +275,8 @@ let extract ?report ?products table imports origins (instances : Instance.t arra
     | Core.Arr (arg, rest) ->
         let result = remaining key (position + 1) rest in
         if removed key position then result
-        else if List.exists (fun (param, value) -> param.Specialize.position = position && Specialize.retained value)
+        else if List.exists (fun (param, value) -> param.Specialize.position = position &&
+          match value with Specialize.Arithmetic (_, None) -> true | _ -> false)
           (snd origins.(key)) then Core.Arr (Core.Int, result)
         else Core.Arr (arg, result)
     | result -> result in
@@ -291,6 +292,7 @@ let extract ?report ?products table imports origins (instances : Instance.t arra
         let callback = function
           | _, Specialize.Callback (Template.Export symbol) -> Core.display_name symbol
           | _, Callback (Local _) -> "local"
+          | _, Partial _ -> "partial"
           | _, Arithmetic (_, _) -> "arithmetic"
           | _, Product (tag, _, _) -> "constructor " ^ string_of_int tag
           | param, Constant value -> literal param.Specialize.position entry.signature value in

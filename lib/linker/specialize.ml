@@ -3,12 +3,23 @@ open Pine
 type adapter = Direct | Ignore_second
 type value =
   | Callback of Template.target
+  | Partial of Template.target
   | Constant of int
   | Product of int * port * port
   | Arithmetic of operator * int option
 type parameter = { position : int; fans : int list; calls : port list; adapter : adapter; callback : bool }
 
-let retained = function Arithmetic (_, None) -> true | _ -> false
+let retained = function Arithmetic (_, None) | Partial _ -> true | _ -> false
+
+let uses_capture (template : Template.t) =
+  let slots = template.graph.slots in
+  match template.graph.root, template.parameters with
+  | Lam root, false :: _ :: _ ->
+      (match slots.(2 * root + 1) with
+      | Lam first when slots.(2 * first) <> Era ->
+          (match slots.(2 * first + 1) with Lam _ -> true | _ -> false)
+      | _ -> false)
+  | _ -> false
 
 let arithmetic slots outer =
   match slots.(2 * outer) with
@@ -102,17 +113,34 @@ let instantiate ~choose ~owner bindings (template : Template.t) =
   let graph = template.graph in
   let refs = references template in
   let named = Hashtbl.create 8 in
+  let partials = Hashtbl.create 4 in
+  List.iter (fun (param, key) -> match param.adapter, key with
+    | Ignore_second, _ | _, Arithmetic (_, None) -> ()
+    | Direct, _ -> List.iter (fun call -> Hashtbl.add named call (key, [])) param.calls) bindings;
   List.iter (fun (key, node) -> match graph.slots.(2 * node + 1) with
     | Slot index when index mod 2 = 0 -> Hashtbl.add named (Slot index) (Callback key, [node])
-    | App _ as call -> Hashtbl.add named call (Callback key, [node])
+    | App apply as call ->
+        Hashtbl.add named call (Callback key, [node]);
+        let slots = graph.slots in
+        (match slots.(2 * apply), slots.(2 * apply + 1) with
+        | Slot _, _ when Hashtbl.mem named (Slot (2 * apply)) -> ()
+        | Slot _, Slot index when index mod 2 = 0 ->
+            Hashtbl.add partials (Slot index) (Partial key, [node; apply])
+        | Slot _, App last ->
+            (match slots.(2 * last), slots.(2 * last + 1) with
+            | Slot index, Slot output when index mod 2 = 0 && output = index + 1 ->
+                Hashtbl.add partials (Lam (index / 2)) (Partial key, [node; apply; last; index / 2])
+            | _ -> ())
+        | _ -> ())
     | _ -> ()) refs;
-  List.iter (fun (param, key) ->
-    if param.adapter = Direct && not (retained key) then
-      List.iter (fun call -> Hashtbl.add named call (key, [])) param.calls) bindings;
   let actual node position =
     let slots = graph.slots in
     Option.bind (argument slots node position) (fun input ->
-      match Hashtbl.find_opt named (Slot (2 * input)) with
+      let call = Slot (2 * input) in
+      let known = match Hashtbl.find_opt named call with
+        | Some _ as found -> found
+        | None -> Hashtbl.find_opt partials (match slots.(2 * input) with Lam _ as fn -> fn | _ -> call) in
+      match known with
       | Some (key, removed) -> Some (key, Direct, removed, Slot (2 * input))
       | None ->
           match slots.(2 * input) with
@@ -143,6 +171,7 @@ let instantiate ~choose ~owner bindings (template : Template.t) =
     let extra = List.fold_left (fun total (param, value) -> match value with
       | Constant _ | Arithmetic _ -> total
       | Product _ -> total + List.length param.calls
+      | Partial _ -> total + 2 * List.length param.calls
       | Callback _ -> total + (if param.adapter = Direct then 1 else 4) * List.length param.calls) 0 bindings in
     let slots = Array.append graph.slots (Array.make (2 * extra) Era) in
     let removed = Array.make (Array.length slots / 2) false in
@@ -178,7 +207,8 @@ let instantiate ~choose ~owner bindings (template : Template.t) =
           if retained value then begin
             let input = Option.get (argument slots node param.position) in
             match nodes with
-            | [_; operator] ->
+            | [] -> ()
+            | [_; operator] | [_; operator; _; _] ->
               Hashtbl.add moved (Slot (2 * operator)) (Slot (2 * input));
               place (2 * input) slots.(2 * operator)
             | _ -> assert false
@@ -192,7 +222,7 @@ let instantiate ~choose ~owner bindings (template : Template.t) =
         bypass root param.position;
         List.iter (fun node -> removed.(node) <- true) param.fans
       end) (List.rev bindings);
-    let operators, values = List.partition (function _, Arithmetic _ -> true | _ -> false) bindings in
+    let operators, values = List.partition (function _, (Arithmetic _ | Partial _) -> true | _ -> false) bindings in
     let applications = Hashtbl.create 8 in
     if operators <> [] then
       Array.iteri (fun index -> function App node -> Hashtbl.add applications node index | _ -> ()) slots;
@@ -207,6 +237,19 @@ let instantiate ~choose ~owner bindings (template : Template.t) =
           let product = if tag = 0 then Pair node else Tagged (tag, node) in
           (match call with Slot index -> place index product
           | _ -> Queue.add (product, call) added)
+        | Partial target ->
+          let base = !next and capture = !next + 1 in
+          next := !next + 2;
+          Queue.add (reference target [], App base) added;
+          slots.(2 * base + 1) <- App capture;
+          (match call with
+          | App apply ->
+            place (2 * capture) (Slot (Hashtbl.find applications apply));
+            slots.(2 * capture + 1) <- call
+          | Slot index ->
+            place (2 * capture) slots.(index);
+            place (2 * capture + 1) call
+          | _ -> assert false)
         | Arithmetic (op, literal) ->
             let node = match call with App node -> node | _ -> assert false in
             let input = 2 * node in

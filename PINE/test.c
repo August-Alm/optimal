@@ -60,6 +60,11 @@ static port indirect[] = { 4, 0,
     I(2), O(ADD, 5), I(3), V(5, 0), V(4, 1), V(0, 1), R(1), A(1),
     F, K(1), 6, 2, C(0), TREE(ADD), BRANCHES };
 
+static port nested_adds[] = { 2, 0,
+    6, 3, C(0), ERA, V(1, 1), V(5, 1), V(0, 1), V(4, 1), O(ADD, 1),
+    I(0), O(ADD, 2), I(0), V(2, 0), I(2), V(1, 0),
+    R(1), A(3), R(1), A(4), I(1), O(MUL, 5), K(20) };
+
 static port strings[] = { 4, 1, HELLO,
     3, 1, C(0), ERA, V(2, 1), I(12), O(LEN, 2), I(0), V(0, 1), R(1), A(1),
     F, 1, 0, C(0), ERA, PINE_BUF(0),
@@ -146,6 +151,13 @@ int main(void) {
     failed += check("strings", strings, "24576");
     if (pine_tasks != 3) {
         fprintf(stderr, "parallel string reduction did not split the tree\n");
+        failed++;
+    }
+    pine_cap = 16384;
+    setenv("PINE_SHARED", "1", 1);
+    failed += check("sites", nested_adds, "42");
+    if (pine_tasks != 1) {
+        fprintf(stderr, "failed outer addition suppressed the inner split\n");
         failed++;
     }
     return failed;

@@ -12,8 +12,13 @@ byte across implementations and worker counts.
 | --- | --- | --- |
 | `binary_trees` | Depth `21` | Build and check lazy trees, print checks by depth |
 | `sudoku` | `inputs/sudoku.txt` | Read the file and count solvable puzzles without rendering the solutions |
+| `matrix_mult` | Size `128` | Transpose the second matrix, multiply two square lists of rows and print every entry |
 
-Both programs use ordinary lazy source code. Optimizers may share or eliminate
+Both matrix programs default to size `410` when invoked without arguments.
+The runner uses `128` to stay within its time limit. Each input row is
+`[1..n]`, so column `j` (one-based) of every output row is `j * n * (n + 1) / 2`.
+
+All programs use ordinary lazy source code. Optimizers may share or eliminate
 work. These are end-to-end program
 times, not measurements of a fixed number of tree allocations.
 

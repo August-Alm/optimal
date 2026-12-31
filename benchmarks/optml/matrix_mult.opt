@@ -1,0 +1,64 @@
+import Stdlib
+open Stdlib
+
+def default_input: int = 410
+
+def add_prod (v1: list<int>) (v2: list<int>) (acc: int): int =
+  match v1 with
+  | List.Nil => acc
+  | List.Cons v vs =>
+    match v2 with
+    | List.Nil => acc
+    | List.Cons w ws => add_prod vs ws (acc + v * w)
+
+def prod_escalar (v1: list<int>) (v2: list<int>): int = add_prod v1 v2 0
+
+def mult_matrices_tr
+    (rows: list<list<int>>) (cols: list<list<int>>): list<list<int>> =
+  match rows with
+  | List.Nil => List.Nil
+  | List.Cons row rest =>
+    List.Cons (List.map (prod_escalar row) cols) (mult_matrices_tr rest cols)
+
+def split_column<'a>
+    (matrix: list<list<'a>>): option<list<'a> * list<list<'a>>> =
+  match matrix with
+  | List.Nil => Option.Some (List.Nil, List.Nil)
+  | List.Cons row rows =>
+    match row with
+    | List.Nil => Option.None
+    | List.Cons x xs =>
+      match split_column rows with
+      | Option.None => Option.None
+      | Option.Some pair =>
+        let (col, rest) = pair
+        Option.Some (List.Cons x col, List.Cons xs rest)
+
+def transpose<'a> (rows: list<list<'a>>): list<list<'a>> =
+  match rows with
+  | List.Nil => List.Nil
+  | List.Cons _ _ =>
+    match split_column rows with
+    | Option.None => List.Nil
+    | Option.Some pair =>
+      let (col, rest) = pair
+      List.Cons col (transpose rest)
+
+def m1 (size: int): list<list<int>> =
+  List.replicate size (List.initialize size (fun idx => idx + 1))
+
+def render_row (row: list<int>): string =
+  match row with
+  | List.Nil => ""
+  | List.Cons x xs => Int.to_string x ++ " " ++ render_row xs
+
+def render_matrix (matrix: list<list<int>>): string =
+  match matrix with
+  | List.Nil => ""
+  | List.Cons row rows => render_row row ++ "\n" ++ render_matrix rows
+
+def main: io<unit> =
+  do Io
+    let! args = Io.get_args
+    let n = Option.get_or default_input (Option.bind (List.head args) Int.parse)
+    return! Io.put_str (render_matrix (mult_matrices_tr (m1 n) (transpose (m1 n))))

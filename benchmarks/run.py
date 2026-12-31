@@ -13,7 +13,7 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BUILD = ROOT / "_build" / "benchmarks"
-CASES = {"binary_trees": ["21"], "sudoku": []}
+CASES = {"binary_trees": ["21"], "sudoku": [], "matrix_mult": ["128"]}
 CONFIGS = [("Haskell", 1), ("OptML", 1), ("OptML", 4), ("OptML", 8)]
 ROUNDS = 3
 

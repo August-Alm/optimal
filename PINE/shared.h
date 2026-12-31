@@ -811,7 +811,11 @@ static int pipeline_enabled(void) {
     return async_fans && (!linear || strcmp(linear, "0")) && !impure[0] && linear_image();
 }
 
+enum { RETRY_SITES = 256 };
+static struct site_retry { u64 site, until; } failed_offers[RETRY_SITES];
+
 static void shared_start(void) {
+    memset(failed_offers, 0, sizeof failed_offers);
     if (!choosing_pool) linear_enabled = pipeline_enabled();
     choosing_pool = 0;
     shared_mode = 1;
@@ -1144,8 +1148,12 @@ static void shared_offer(port agent) {
     u64 slot = agent >> 16, code = KIND(agent) >> 4;
     if (code >= SWI || TAG(local.mem[slot]) != VAR || local.epoch < local.retry_epoch[code]) return;
     if (local.allocated + workers * (max_nodes + 261) >= pine_cap / 2) return;
+    u64 site = local.identity[slot / 2];
+    struct site_retry *retry = &failed_offers[(site >> 3) % RETRY_SITES];
+    if (shared_mode && site && retry->site == site && local.epoch < retry->until) return;
     barrier_count = 0;
     if (!region(local.links[slot / 2].b, agent) || !region(local.mem[slot], slot << 16)) {
+        if (shared_mode && site) *retry = (struct site_retry){site, local.epoch + RETRY_EXPANSIONS};
         barrier_count = 0;
         return;
     }

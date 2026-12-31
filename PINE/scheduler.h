@@ -40,7 +40,8 @@ static inline int positive_aux(port agent, int second) {
 }
 
 static inline port relocate_agent(port agent, u64 slot, int positive) {
-    if (TAG(agent) == DUP) local.identity[slot >> 1] = local.identity[agent >> 17];
+    if (TAG(agent) == DUP || RAW(agent) == OPR)
+        local.identity[slot >> 1] = local.identity[agent >> 17];
     u64 tag = RAW(agent);
     if (tag == DUP || tag == SUP) tag = positive ? SUP : DUP;
     else if (tag == APP || tag == LAM) tag = positive ? LAM : APP;
