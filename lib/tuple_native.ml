@@ -74,6 +74,8 @@ let decode budget resolve require (graph : Pine.definition) inputs =
                   (match first node with
                    | Pair pair -> choice (atom test) (read (second pair)) (read (first pair))
                    | _ -> unsupported ())
+              | Opr (Native "LEN", _), left -> Scalar (Binary (Native "LEN", atom left, Constant 0))
+              | Opr (Native "GET", _), left -> Scalar (Binary (Native "GET", atom left, atom (first node)))
               | Opr (op, _), left ->
                   Scalar (Binary (operation op, atom left, atom (first node)))
               | _ -> unsupported ())
@@ -88,6 +90,14 @@ let decode budget resolve require (graph : Pine.definition) inputs =
         (match sources.(node) with
          | App _, Ref key when first node = Era -> resolve key args
          | App _, fn -> call (read (first node) :: args) fn
+         | Opr (Swi, _), test ->
+             let rec route args fn = match args, fn with
+               | [], port -> read port
+               | arg :: rest, Lam binder -> bind (2 * binder) arg; route rest (second binder)
+               | _ -> unsupported () in
+             (match first node with
+              | Pair pair -> choice (scalar (read test)) (route args (second pair)) (route args (first pair))
+              | _ -> unsupported ())
          | _ -> unsupported ())
     | _ -> unsupported () in
   let rec parameters port args = match args, port with
@@ -103,12 +113,12 @@ let rec variables = function
   | Product (left, right) -> Vars.union (variables left) (variables right)
   | _ -> unsupported ()
 
-let rec forces fields = function
+let rec forces self fields = function
   | Variable index -> Vars.mem index fields
   | Constant _ -> false
-  | Binary (_, left, right) -> forces fields left || forces fields right
-  | Call (_, args) -> List.exists (forces fields) args
-  | Branch (test, yes, no) -> forces fields test || (forces fields yes && forces fields no)
+  | Binary (_, left, right) -> forces self fields left || forces self fields right
+  | Call (target, args) -> target <> self && List.exists (forces self fields) args
+  | Branch (test, yes, no) -> forces self fields test || (forces self fields yes && forces self fields no)
   | Let _ -> unsupported ()
 
 let rec strict = function
@@ -184,6 +194,44 @@ let boundary net register env products =
         Lower.operator net Swi (emit test) branches target in
   result
 
+let rec leaves = function
+  | Scalar expr -> [expr]
+  | Product (left, right) -> leaves left @ leaves right
+  | Choice _ -> unsupported ()
+
+let check_loop code body =
+  let rec known seen expr =
+    List.mem expr seen || match expr with
+    | Constant _ -> true
+    | Binary (_, left, right) -> known seen left && known seen right
+    | _ -> false in
+  let rec remember seen expr = match expr with
+    | Binary (_, left, right) -> remember (remember (expr :: seen) left) right
+    | _ -> expr :: seen in
+  let rec check tail seen = function
+    | Call (target, args) when target = code ->
+        if not tail then unsupported ();
+        List.iter (function Variable _ -> () | arg -> if not (known seen arg) then unsupported ()) args
+    | Call (_, args) -> List.iter (check false seen) args
+    | Binary (_, left, right) -> check false seen left; check false seen right
+    | Branch (test, yes, no) ->
+        check false seen test;
+        let seen = remember seen test in
+        check tail seen yes; check tail seen no
+    | Constant _ | Variable _ -> ()
+    | Let _ -> unsupported () in
+  check true [] body
+
+let scan_frame net name env target =
+  let open Pine in
+  let pair left right port =
+    let principal, first, second = Net.pair net in
+    Net.wire net principal port;
+    left first; right second in
+  let num value = Net.wire net (Num value) in
+  let fields = Array.fold_left (fun rest field -> pair field rest) (Net.wire net Era) env in
+  Lower.operator net (Native name) (num 0) (pair (num (-1)) fields) target
+
 let create table image =
   let open Pine in
   let templates = Array.make (Array.length image) None in
@@ -197,14 +245,20 @@ let create table image =
   fun codes key (params, ty) ->
     let args, result = signature ty in
     let product = function Core.Product _ -> true | _ -> false in
+    let string = function Core.String -> true | _ -> false in
+    let recursive = List.exists (function Ref target, _ -> target = key | _ -> false) image.(key).redexes in
+    let scan = List.exists string args || (recursive && List.exists product args) in
     let uses_product = function Ref target, _ -> Option.is_some templates.(target) | _ -> false in
-    if params <> [] || args = [] || not (List.exists product (result :: args) ||
+    if params <> [] || args = [] || not (scan || List.exists product (result :: args) ||
       List.exists uses_product image.(key).redexes)
     then unsupported ();
     ignore (shape (fun () -> Scalar (Constant 0)) result);
     let arity = ref 0 in
-    let inputs = List.map (shape (fun () -> incr arity; Scalar (Variable (!arity - 1)))) args in
-    let required = ref [] and budget = ref 512 in
+    let leaf () = incr arity; Scalar (Variable (!arity - 1)) in
+    let inputs = List.map (fun ty -> if string ty then leaf () else shape leaf ty) args in
+    let code = first_code + 1 + Hashtbl.length table in
+    if scan && (!arity > 64 || code >= 2048 || product result) then unsupported ();
+    let required = ref [] and budget = ref (if scan then 4096 else 512) in
     let rec from_input value input = value == input || match input with
       | Product (left, right) -> from_input value left || from_input value right
       | _ -> false in
@@ -213,20 +267,28 @@ let create table image =
           if List.exists (from_input value) inputs then required := (head, value) :: !required
       | _ -> unsupported () in
     let rec resolve target fields = match codes.(target) with
+      | None when scan && target = key ->
+          if List.length fields <> List.length args then unsupported ();
+          List.iter2 (fun (ty, input) field ->
+            if (string ty || product ty) && field != input then unsupported ()) (List.combine args inputs) fields;
+          Scalar (Call (code, List.rev (List.concat_map leaves fields)))
       | Some code ->
           let _, (fn : Scalar.func) = Hashtbl.find table (Printf.sprintf "$scalar%d" code) in
           if List.length fields <> fn.arity then unsupported ();
           Scalar (Call (code, List.map scalar fields))
       | None ->
           (match templates.(target) with
-           | Some graph -> decode budget resolve (fun _ -> require false) graph fields
+           | Some (graph, safe) when scan && safe -> decode budget resolve (fun _ _ -> ()) graph fields
+           | Some (graph, _) when not scan -> decode budget resolve (fun _ -> require false) graph fields
+           | Some _ -> unsupported ()
            | None -> unsupported ()) in
     let body = decode budget resolve require image.(key) inputs in
     check_size budget body;
+    if scan then check_loop code (scalar body);
     let gates = List.filter_map (fun (head, value) ->
       let fields = variables value in
       match body with
-      | Scalar expr | Choice (expr, _, _) when forces fields expr -> None
+      | Scalar expr | Choice (expr, _, _) when forces code fields expr -> None
       | _ when head && List.memq value inputs -> Some value
       | _ -> unsupported ()) !required in
     let pending = Hashtbl.create 4 and label = ref !next in
@@ -260,6 +322,10 @@ let create table image =
       | _ -> unsupported () in
     Lower.abstract net (List.length args) [] (fun terms target ->
       let rec flatten remaining target = match remaining with
+        | [] when scan ->
+          let name = Printf.sprintf "$scan%d" code in
+          Hashtbl.add pending (!arity, scalar body) (name, code);
+          scan_frame net name env target
         | [] -> boundary net register env !products body target
         | (value, emit) :: rest ->
             if List.memq value gates then begin
@@ -270,7 +336,11 @@ let create table image =
                 unpack value payload (fun () -> flatten rest target)) handler
             end else unpack value emit (fun () -> flatten rest target) in
       flatten (List.combine inputs (List.rev terms)) target) output;
-    templates.(key) <- Some image.(key);
+    if not recursive then templates.(key) <- Some (image.(key), gates = []);
+    (match body with
+     | Scalar (Binary (Native ("LEN" | "GET"), Variable _, (Variable _ | Constant 0)))
+       when scan && !arity <= 2 && gates = [] -> unsupported ()
+     | _ -> ());
     if Hashtbl.length pending = 0 then unsupported ();
     let graph = Net.finish net root in
     image.(key) <- graph;

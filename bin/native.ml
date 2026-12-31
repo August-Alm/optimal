@@ -6,17 +6,28 @@ let binary = function
   | Eq -> "eq" | Ne -> "ne" | Lt -> "lt" | Le -> "le" | Gt -> "gt" | Ge -> "ge"
   | Native name -> name
 
-let emit_group channel functions members =
+let emit_group channel functions ~lazy_inputs members =
   let base = fst (List.hd members) in
   let code = Buffer.create 512 in
   let emit fmt = Printf.bprintf code fmt in
   let slot index = Printf.sprintf "current.vars[%d]" index in
   let next = ref 0 and width = ref 0 and returns = ref 0 in
   let fresh () = let index = !next in incr next; slot index in
+  let computed = ref [] in
   let rec value env = function
-    | Variable index -> List.nth env index
+    | Variable index ->
+        let var = List.nth env index in
+        if lazy_inputs then emit "if (missing_input(%s)) return %s;\n" var var;
+        var
     | Constant number -> Printf.sprintf "(%dLL)" number
-    | expr -> let dest = fresh () in compile env (Some dest) expr; dest
+    | expr ->
+        match List.assoc_opt expr !computed with
+        | Some dest -> dest
+        | None ->
+            let dest = fresh () in
+            compile env (Some dest) expr;
+            if lazy_inputs then computed := (expr, dest) :: !computed;
+            dest
   and compile env dest expr =
     let finish result = match dest with
       | None -> emit "result = %s; goto done;\n" result
@@ -32,13 +43,19 @@ let emit_group channel functions members =
         compile (local :: env) dest body
     | Branch (test, yes, no) ->
         emit "if (%s) {\n" (value env test);
+        let saved = !computed in
         compile env dest yes;
+        computed := saved;
         emit "} else {\n";
         compile env dest no;
+        computed := saved;
         emit "}\n"
     | Call (target, args) ->
-        let args = List.map (value env) args |> String.concat ", " in
         let callee = List.assoc target functions in
+        let argument = function
+          | Variable index when lazy_inputs && target = base -> List.nth env index
+          | expr -> value env expr in
+        let args = List.map argument args |> String.concat ", " in
         if callee.group <> base then
           finish (Printf.sprintf "group%d(%d, (i64[]){%s})" callee.group target args)
         else begin
@@ -117,6 +134,12 @@ static inline i64 scalar_lt(i64 left, i64 right) { return left < right; }
 static inline i64 scalar_le(i64 left, i64 right) { return left <= right; }
 static inline i64 scalar_gt(i64 left, i64 right) { return left > right; }
 static inline i64 scalar_ge(i64 left, i64 right) { return left >= right; }
+static inline int missing_input(i64 value) { return (u64)value - (u64)INT64_MIN < 64; }
+static inline i64 scalar_LEN(i64 text, i64 ignored) { (void)ignored; return BUFP((port)text)->len; }
+static inline i64 scalar_GET(i64 text, i64 idx) {
+  buf *bytes = BUFP((port)text);
+  return (u64)idx < bytes->len ? bytes->d[idx] : 0;
+}
 static inline i64 scalar_FADD(i64 left, i64 right) { return INT(fnum(flt(NUMP(left)) + flt(NUMP(right)))); }
 static inline i64 scalar_FSUB(i64 left, i64 right) { return INT(fnum(flt(NUMP(left)) - flt(NUMP(right)))); }
 static inline i64 scalar_FMUL(i64 left, i64 right) { return INT(fnum(flt(NUMP(left)) * flt(NUMP(right)))); }
@@ -173,16 +196,24 @@ let build source output loops image =
       Embedded.sources;
     write "program.pine" (fun channel -> Pine.write ~opcode:(Scalar.opcode loops) channel image);
     let entries = Hashtbl.to_seq_values loops |> List.of_seq |> List.sort compare in
+    let scan code = Hashtbl.mem loops (Printf.sprintf "$scan%d" code) in
     write "loops.h" (fun channel ->
       output_string channel operators;
       let rec groups = function
         | [] -> ()
         | (_, fn) :: _ as remaining ->
         let members, rest = List.partition (fun (_, other) -> other.group = fn.group) remaining in
-        emit_group channel entries members;
+        emit_group channel entries ~lazy_inputs:(scan fn.group) members;
         groups rest in
       groups entries;
-      List.iter (emit_wrapper channel) entries;
+      let scans, strict = List.partition (fun (code, _) -> scan code) entries in
+      List.iter (emit_wrapper channel) strict;
+      if scans <> [] then begin
+        output_string channel "#define PINE_SCANS\nstatic const struct { unsigned count; i64 (*run)(unsigned, const i64 *); } scans[2048] = {\n";
+        List.iter (fun (code, fn) ->
+          Printf.fprintf channel "[%d] = {%d, group%d},\n" code fn.arity code) scans;
+        output_string channel "};\n"
+      end;
       emit_reductions channel loops image;
       output_string channel "#define PINE_NATIVE_REDUCTIONS\n");
     write "loops.def" (fun channel ->
@@ -190,7 +221,8 @@ let build source output loops image =
       if List.exists (fun (_, loop) -> loop.arity > 2) entries then
         Printf.fprintf channel "CUSTOM(PACK_ARGS, %d, Int, Int, String, scalar_pack)\n" first_code;
       List.iter (fun (code, loop) ->
-        Printf.fprintf channel "CUSTOM(LOOP%d, %d, %s, %s, Int, loop%d)\n"
+        if scan code then Printf.fprintf channel "CUSTOM(LOOP%d, %d, Int, Ignored, Int, invalid_scan)\n" code code
+        else Printf.fprintf channel "CUSTOM(LOOP%d, %d, %s, %s, Int, loop%d)\n"
           code code (if loop.arity > 2 then "String" else "Int")
           (if loop.arity > 1 then "Int" else "Ignored") code) entries);
     write "program.c" (fun channel ->

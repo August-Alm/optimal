@@ -84,13 +84,17 @@ try_num :: Masks -> Masks -> Masks -> ByteString -> Int -> Int -> Int -> Int -> 
 try_num rows cols boxes rest idx used num bit =
   if num > 9 then Nothing
   else if used `rem` 4 == 0 then
-    let next_rows = mark rows (idx `quot` 9) bit
-        next_cols = mark cols (idx `rem` 9) bit
-        next_boxes = mark boxes (box idx) bit
-    in case search next_rows next_cols next_boxes rest of
-         Nothing -> try_num rows cols boxes rest idx (used `quot` 4) (num + 1) (bit * 4)
-         Just tail_moves -> Just (Move idx num tail_moves)
+    attempt rows cols boxes rest idx used num bit
   else try_num rows cols boxes rest idx (used `quot` 4) (num + 1) (bit * 4)
+
+attempt :: Masks -> Masks -> Masks -> ByteString -> Int -> Int -> Int -> Int -> Maybe Moves
+attempt rows cols boxes rest idx used num bit =
+  let next_rows = mark rows (idx `quot` 9) bit
+      next_cols = mark cols (idx `rem` 9) bit
+      next_boxes = mark boxes (box idx) bit
+  in case search next_rows next_cols next_boxes rest of
+       Nothing -> try_num rows cols boxes rest idx (used `quot` 4) (num + 1) (bit * 4)
+       Just tail_moves -> Just (Move idx num tail_moves)
 
 seed :: Masks -> Int -> Int -> Masks
 seed units idx bit =

@@ -98,16 +98,21 @@ end = struct
       (used: int) (num: int) (bit: int): option<moves> =
     if num > 9 then Option.None
     else if used % 4 = 0 then
-      let next_rows = mark rows (idx / 9) bit
-      let next_cols = mark cols (idx % 9) bit
-      let next_boxes = mark boxes (box idx) bit
-      match search next_rows next_cols next_boxes rest with
-      | Option.None =>
-        try_num rows cols boxes rest idx (used / 4) (num + 1) (bit * 4)
-      | Option.Some tail =>
-        Option.Some (Move idx num tail)
+      attempt rows cols boxes rest idx used num bit
     else
       try_num rows cols boxes rest idx (used / 4) (num + 1) (bit * 4)
+
+  and attempt
+      (rows: masks) (cols: masks) (boxes: masks) (rest: string) (idx: int)
+      (used: int) (num: int) (bit: int): option<moves> =
+    let next_rows = mark rows (idx / 9) bit
+    let next_cols = mark cols (idx % 9) bit
+    let next_boxes = mark boxes (box idx) bit
+    match search next_rows next_cols next_boxes rest with
+    | Option.None =>
+      try_num rows cols boxes rest idx (used / 4) (num + 1) (bit * 4)
+    | Option.Some tail =>
+      Option.Some (Move idx num tail)
 
   def seed (units: masks) (idx: int) (bit: int): masks =
     if mask units idx / bit % 4 = 0 then mark units idx bit else units

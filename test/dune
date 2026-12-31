@@ -49,14 +49,14 @@
 	(run perl -e "die unless <> eq qq(42\\n)" native.result))))
 
 (rule
- (alias runtest)
+ (aliases runtest native-int)
  (deps native_int.opt pine-runner (glob_files ../stdlib/compiled/*.olib))
  (action
   (progn
 	(run %{exe:../bin/main.exe} --fold off -l ../stdlib/compiled/stdlib.olib native_int.opt int.pine)
 	(with-stderr-to int.report
 	 (run %{exe:../bin/main.exe} --native --report --fold off -l ../stdlib/compiled/stdlib.olib native_int.opt int.exe))
-	(run perl -e "local $/; my ($native) = split /Graph:/, <>; die unless $native =~ /1 region kernel/; for (qw(gcd lcm max min Int.gcd Int.lcm Int.max Int.min)) { die $_ unless $native =~ /^ +\\Q$_\\E\\s+int -> int -> int$/m } for (qw(parts pick adjust)) { die $_ unless $native =~ /^ +$_\\s+/m }" int.report)
+	(run perl -e "local $/; my ($native, $graph) = split /Graph:/, <>; die unless $native =~ /1 region kernel/; for (qw(gcd lcm max min Int.gcd Int.lcm Int.max Int.min)) { die $_ unless $native =~ /^ +\\Q$_\\E\\s+int -> int -> int$/m } for (qw(parts pick adjust scan repeat_pair[66] bounds String.is_empty)) { die $_ unless $native =~ /^ +\\Q$_\\E\\s+/m } die unless $graph =~ /^ +skipped\\s+/m" int.report)
 	(with-stdout-to int.graph.result
 	 (run perl -e "alarm 5; exec @ARGV" ./pine-runner int.pine))
 	(with-stdout-to int.native.result

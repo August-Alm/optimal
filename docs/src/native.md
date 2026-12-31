@@ -114,8 +114,39 @@ its fields is needed.
 
 For tuples, `Native` in `--report` therefore means that scalar work was
 extracted, not that the whole function is strict. Composition is bounded
-and works across acyclic calls. Unsupported matches, recursive tuple groups
-and some shared initializers stay on the graph.
+and works across acyclic calls. Unsupported matches, mutually recursive
+tuple groups and some shared initializers stay on the graph.
+
+## Read-only loops
+
+A scalar-result worker can borrow a string for `String.length` and
+`String.get`. Helpers such as `String.is_empty` can be expanded into the
+worker. The bytes stay in PINE's buffer. Reads use byte offsets and return
+zero outside the buffer, just like the graph operators.
+
+For example, `Sudoku.choose_cell` scans a string of empty positions. Its
+three mask tuples and the string do not change across tail calls. The
+compiler expands the tuple helpers, calls native scalar workers directly
+and compiles the recursive call as a jump. The changing position and
+current best choice stay in the worker. The search still returns ordinary
+algebraic data on the graph.
+
+An invariant field is not necessarily demanded. PINE holds the inputs in
+a graph frame and passes a marker outside the scalar range for each missing
+value. When the worker first reads one, it returns the marker. PINE evaluates
+that input, caches it in the frame and retries the pure worker from entry.
+Forwarding a variable to the next iteration does not read it. This can
+repeat part of a scan, but an unused field can diverge without blocking it.
+
+This path accepts up to 64 flattened inputs. It requires invariant tuple
+and string arguments, tail recursion, and safe scalar updates. A computed
+update must already be available from a test on that path or be obtainable
+by primitive arithmetic on available values. Other loops keep their graph
+implementation.
+
+PINE also handles a common graph branch directly. When the alternatives of
+an `if` are already a plain pair, it wires the selected arm to the result
+and erases the other. Otherwise it uses the ordinary selector.
 
 ## Crossing the boundary
 

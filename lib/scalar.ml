@@ -271,6 +271,14 @@ let extract ?report ?products table imports origins (instances : Instance.t arra
       | String -> reject "string result"
       | _ -> reject "non-scalar result" in
     signature 0 0 entry.signature in
+  let rec remaining key position = function
+    | Core.Arr (arg, rest) ->
+        let result = remaining key (position + 1) rest in
+        if removed key position then result
+        else if List.exists (fun (param, value) -> param.Specialize.position = position && Specialize.retained value)
+          (snd origins.(key)) then Core.Arr (Core.Int, result)
+        else Core.Arr (arg, result)
+    | result -> result in
   let describe emit outcome key =
     let entry = member key in
     match outcome, snd origins.(key) with
@@ -286,13 +294,8 @@ let extract ?report ?products table imports origins (instances : Instance.t arra
           | _, Arithmetic (_, _) -> "arithmetic"
           | _, Product (tag, _, _) -> "constructor " ^ string_of_int tag
           | param, Constant value -> literal param.Specialize.position entry.signature value in
-        let rec signature position = function
-          | Types.Arr (_, rest) when removed key position -> signature (position + 1) rest
-          | Arr (arg, rest) -> Core.Arr (signature 0 arg, signature (position + 1) rest)
-          | Int -> Core.Int | Float -> Float | Bool -> Bool
-          | _ -> assert false in
         let label = name key ^ "[" ^ String.concat ", " (List.map callback bindings) ^ "]" in
-        emit label (signature 0 entry.signature) None
+        emit label (remaining key 0 (snd entry.dependent)) None
     | _ -> emit (name key) (snd entry.dependent) outcome in
   components instances (fun keys ->
     let base = first_code + 1 + Hashtbl.length table in
@@ -318,11 +321,13 @@ let extract ?report ?products table imports origins (instances : Instance.t arra
     with Unsupported reason ->
       List.iter (fun key -> codes.(key) <- None) keys;
         match keys, products with
-        | [key], Some extract when snd origins.(key) = [] ->
+        | [key], Some extract when List.for_all (function
+            | _, Specialize.Constant _ -> true | _ -> false) (snd origins.(key)) ->
           (try
              let entry = member key in
              if not entry.tuple_only then reject reason;
-             extract codes key entry.dependent; None
+             let params, ty = entry.dependent in
+             extract codes key (params, remaining key 0 ty); None
            with Unsupported _ -> Some reason)
         | _ -> Some (if List.length keys > 1 then "recursive group: " ^ reason else reason) in
     Option.iter (fun emit -> List.iter (describe emit outcome) keys) report)

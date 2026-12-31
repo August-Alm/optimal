@@ -23,6 +23,26 @@ def adjust (pair: int * int) (flag: bool): int * int =
   let (left, right) = pair
   if flag then (left + 1, right) else (left, right - 1)
 
+def lookup (values: int * int) (idx: int): int =
+  let (first, second) = values
+  if idx = 65 then first + 1 else second + 1
+
+def scan (values: int * int) (text: string) (pos: int): int =
+  if pos = String.length text then 0
+  else if String.get text pos = 0 then scan values text (pos + 1)
+  else lookup values (String.get text pos)
+
+def repeat_pair (values: int * int) (remaining: int) (acc: int): int =
+  if remaining = 0 then lookup values acc
+  else repeat_pair values (remaining - 1) acc
+
+def bounds (text: string) (pos: int): int =
+  if String.is_empty text then 7 else String.get text pos + 1
+
+def skipped (text: string) (pos: int) (unused: int): int =
+  if pos = String.length text then 42
+  else skipped text (pos + 1) (forever unused)
+
 def main: int =
   let (first, second) = shared 7
   let (left, right) = adjust (2, 8) false
@@ -51,4 +71,12 @@ def main: int =
   else if Int.pow 3 4 != 81 then 22
   else if pick (parts 21) true != 42 then 23
   else if left * 10 + right != 27 then 24
+  else if scan (41, forever 0) (String.byte 0 ++ "A") 0 != 42 then 25
+  else if scan (forever 0, 8) "B" 0 != 9 then 26
+  else if scan (forever 0, forever 1) "" 0 != 0 then 27
+  else if repeat_pair (forever 0, 41) 10000 66 != 42 then 28
+  else if bounds "" (forever 0) != 7 then 29
+  else if bounds "A" (-1) + bounds "A" 1 != 2 then 30
+  else if bounds (String.byte 255) 0 != 256 then 31
+  else if skipped "a" 0 0 != 42 then 32
   else 42

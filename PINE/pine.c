@@ -252,6 +252,13 @@ static inline port float_to_int(port number) {
 
 #ifdef PINE_EXTENSIONS
 #include PINE_EXTENSIONS
+#ifdef PINE_SCANS
+static port invalid_scan(port left, port right) {
+    (void)left; (void)right;
+    die("scan without argument frame");
+    return ERA;
+}
+#endif
 #define BUILTIN(name, code, left, right, result) _Static_assert(name == code, "wrong builtin code");
 #define CUSTOM(name, code, left, right, result, fn) \
     _Static_assert(code >= 64 && code < FLIP, "invalid custom opcode"); enum { name = code };
@@ -672,6 +679,39 @@ static int shared_reserve(void);
 // Each slot is read just before it is linked: an earlier link may have changed it.
 enum { SERIAL_STREAK = 64, SERIAL_SLICE = 32768 };
 
+#ifdef PINE_SCANS
+static void scan_step(port agent, port value, port state, unsigned code, int shared) {
+    u64 header = state >> 16, node = agent >> 16, slots[64];
+    i64 args[64];
+    unsigned count = scans[code].count, pending = INT(local.mem[header]);
+    port fields = local.mem[header + 1];
+    for (unsigned index = 0; index < count; index++) {
+        u64 slot = fields >> 16;
+        slots[index] = slot;
+        if (index == pending) local.mem[slot] = value;
+        port field = local.mem[slot];
+        args[index] = TAG(field) == NUM ? INT(field) : TAG(field) == BUF ? (i64)field : INT64_MIN + (i64)index;
+        fields = local.mem[slot + 1];
+    }
+    i64 result = scans[code].run(code, args);
+    if (missing_input(result)) {
+        unsigned index = result - INT64_MIN;
+        port source = local.mem[slots[index]];
+        local.mem[slots[index]] = ERA;
+        local.mem[header] = NUMP(index);
+        wire(agent, source);
+    } else {
+        wire(NUMP(result), local.mem[node + 1]);
+        for (unsigned index = 0; index < count; index++) {
+            wire(ERA, local.mem[slots[index]]);
+            release_node(slots[index], shared);
+        }
+        release_node(header, shared);
+        release_node(node, shared);
+    }
+}
+#endif
+
 static inline __attribute__((always_inline)) port reduce_loop(u64 root, int parallel, port repeat) {
     u64 it = 0, started = local.interactions;
     port previous = 0;
@@ -828,15 +868,29 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
         } else if (RAW(a) == OPR && ISVAL(b)) {
             u64 o = a >> 4 & 0x7FF;
             port c = local.mem[x];
+#ifdef PINE_SCANS
+            if (scans[o].count) {
+                scan_step(a, b, c, o, parallel == 2);
+                continue;
+            }
+#endif
             if (parallel && o == PUBLISH) {
                 publish(c, b);
                 wire(b, local.mem[x + 1]);
                 release_node(x, parallel == 2);
             } else if (o == SWI) {
-                u64 k = b >> 4 != 0, u = allocate_node(parallel == 2);
-                local.mem[u + !k] = ERA;
-                wire((u + k) << 16, local.mem[x + 1]);
-                wire(SELECT | u << 16, local.mem[x]);
+                u64 side = b >> 4 != 0;
+                if (KIND(c) == PAIR) {
+                    u64 arms = c >> 16;
+                    wire(ERA, local.mem[arms + !side]);
+                    wire(local.mem[arms + side], local.mem[x + 1]);
+                    release_node(arms, parallel == 2);
+                } else {
+                    u64 split = allocate_node(parallel == 2);
+                    local.mem[split + !side] = ERA;
+                    wire((split + side) << 16, local.mem[x + 1]);
+                    wire(SELECT | split << 16, c);
+                }
                 release_node(x, parallel == 2);
             } else if (ISVAL(c)) {
                 wire(a & FLIP << 4 ? op(o, c, b) : op(o, b, c), local.mem[x + 1]);
