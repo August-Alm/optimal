@@ -34,7 +34,7 @@ let group ?(families = Fun.id) mapping symbols entry =
     let implementation = item.implementation in
     let dependencies = Array.map target implementation.dependencies in
     let params, dependent = item.dependent in
-    { name = symbols item.name; signature = ty item.signature; reduction;
+    { item with name = symbols item.name; signature = ty item.signature; reduction;
       dependent = params, annotation dependent;
       implementation = { implementation with dependencies } } in
   let scheme = entry.scheme in

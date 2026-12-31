@@ -3,6 +3,7 @@ type member = {
   name : string;
   dependent : string list * Core.ty;
   signature : Types.ty;
+  tuple_only : bool [@default false];
   implementation : Template.t;
 }
 [@@deriving yojson]

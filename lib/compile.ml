@@ -21,7 +21,8 @@ let assemble ?(io = false) ?native ~stage ~linked ~import ~export (program : Des
   let origins, instances = Link.instances ~resolve:fetch main in
   let image = Emit.image instances in
   Option.iter (fun (table, imports, report) ->
-    Scalar.extract ?report table imports origins instances image) native;
+    let products = Tuple_native.create table image in
+    Scalar.extract ?report ~products table imports origins instances image) native;
   let after_fusion = Option.map (fun (table, imports, report) ->
     Scalar.fused ?report table imports origins) native in
   let preserve = Option.map (fun (table, _, _) ->

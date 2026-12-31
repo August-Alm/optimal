@@ -212,6 +212,57 @@ let () =
 	assert (eligible "if count <= 0 then value else 1 + step (count - 1) value")
 
 let () =
+	let open Optimal in
+	let extracted body main =
+		let program = Lang.parse ("def diverge (n: int): int = diverge n\n" ^
+			"def step (used: int) (digits: int): int = if digits = 0 then 0 else " ^ body ^
+			"\ndef main: int =\n  " ^ main) in
+		let native = ref false in
+		let report name _ reason = if name = "step" then native := Option.is_none reason in
+		ignore (Compile.client ~loops:(Hashtbl.create 2) ~report (Imports.create []) program);
+		!native in
+	let count = "(if used % 4 = 0 then 1 else 0) + step (used / 4) (digits - 1)" in
+	assert (extracted count "step 42 9");
+	assert (not (extracted count "step (diverge 0) 0"));
+	assert (not (extracted count "step 42 9 + step (diverge 0) 0"));
+	assert (not (extracted count "step 42 (diverge 0)"));
+	assert (not (extracted count "let partial = step 42\n  partial 9 + partial 0"));
+	assert (not (extracted "step used (digits - 1)" "step (diverge 0) 9"));
+	assert (not (extracted "used + step (diverge used) (digits - 1)" "step 42 1"))
+
+let () =
+	let open Optimal in
+	let native text =
+		let names = ref [] in
+		let report name _ reason = if Option.is_none reason then names := name :: !names in
+		ignore (Compile.client ~loops:(Hashtbl.create 4) ~report (Imports.create []) (Lang.parse text));
+		!names in
+	let names = native ("type named =\n  | Named: int -> int -> named\n" ^ {|
+type triple = int * (int * int)
+def sum (parts: triple): int =
+  let (first, (second, third)) = parts
+  first + second + third
+def add (parts: named): int =
+  match parts with
+  | Named first second => first + second
+def internal (parts: int * int): int =|} ^
+		"\n  let (a, b) = parts\n  match Named a b with\n  | Named first second => first - second" ^ {|
+def main: int = sum (10, (12, 13)) + add (Named 3 4) + internal (5, 4)|}) in
+	assert (List.mem "sum" names && not (List.mem "add" names || List.mem "internal" names));
+	let loops = Hashtbl.create 4 in
+	ignore (Compile.client ~loops (Imports.create []) (Lang.parse {|
+def produce (x: int): int * int = (x + 1, x - 2)
+def consume (parts: int * int): int =
+  let (a, b) = parts
+  a * b
+def combined (x: int): int = consume (produce x)
+def main: int = combined 5|}));
+	assert (Hashtbl.to_seq_values loops |> Seq.exists (fun (_, (fn : Scalar.func)) ->
+		match fn.body with
+		| Binary (Mul, Binary (Add, Variable 0, Constant 1), Binary (Sub, Variable 0, Constant 2)) -> true
+		| _ -> false))
+
+let () =
 	let source = In_channel.with_open_text "native.opt" In_channel.input_all in
 	let functions = Hashtbl.create 16 in
 	ignore (Optimal.Compile.client ~loops:functions (Optimal.Imports.create []) (Optimal.Lang.parse source));

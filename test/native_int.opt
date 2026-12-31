@@ -10,8 +10,22 @@ def shared (n: int): int * int =
   let value = (n * 3 + 1) % 17
   (value + 2, value * 5)
 
+def forever (n: int): int = forever n
+
+def parts (n: int): int * (int * int) =
+  (n + 1, (n - 1, forever n))
+
+def pick (values: int * (int * int)) (flag: bool): int =
+  let (first, (second, third)) = values
+  first + (if flag then second else third)
+
+def adjust (pair: int * int) (flag: bool): int * int =
+  let (left, right) = pair
+  if flag then (left + 1, right) else (left, right - 1)
+
 def main: int =
   let (first, second) = shared 7
+  let (left, right) = adjust (2, 8) false
   let lowest = -576460752303423487 - 1
   if gcd (-54) 24 != 6 then 1
   else if gcd 0 0 != 0 then 2
@@ -35,4 +49,6 @@ def main: int =
   else if Int.pow (-1) (-3) != 1 then 20
   else if Int.pow (-1) lowest != 1 then 21
   else if Int.pow 3 4 != 81 then 22
+  else if pick (parts 21) true != 42 then 23
+  else if left * 10 + right != 27 then 24
   else 42

@@ -1,7 +1,6 @@
 import Stdlib
 open Stdlib
 
-//
 // Constraint masks:
 //  Nine integers encode all 27 row, column and box constraints using
 //  base-4 arithmetic, without requiring new bitwise primitives.
@@ -13,14 +12,6 @@ open Stdlib
 // Lazy solutions:
 //   Successful placements are accumulated separately. The final board
 //   is constructed only when demanded.
-//
-// 100 puzzles, MacBook 2 Pro (31/12 2026)
-//
-//   Workers    Runtime
-//   1          1.455 s
-//   4          0.459 s
-//   8          0.253 s
-//
 
 module Sudoku: sig
 
@@ -44,25 +35,22 @@ end = struct
     let d = String.get board (9 * row + col) - 48
     if d < 1 then 0 else if d > 9 then 0 else d
 
-  type masks =
-    | Masks: int -> int -> int -> masks
+  type masks = int * int * int
 
   def unit_scale (idx: int): int =
     if idx % 3 = 0 then 1 else if idx % 3 = 1 then 262144 else 68719476736
 
   def mask (units: masks) (idx: int): int =
-    match units with
-    | Masks a b c =>
-      let group = if idx < 3 then a else if idx < 6 then b else c
-      group / unit_scale idx % 262144
+    let (a, b, c) = units
+    let group = if idx < 3 then a else if idx < 6 then b else c
+    group / unit_scale idx % 262144
 
   def mark (units: masks) (idx: int) (bit: int): masks =
-    match units with
-    | Masks a b c =>
-      let delta = bit * unit_scale idx
-      if idx < 3 then Masks (a + delta) b c
-      else if idx < 6 then Masks a (b + delta) c
-      else Masks a b (c + delta)
+    let (a, b, c) = units
+    let delta = bit * unit_scale idx
+    if idx < 3 then (a + delta, b, c)
+    else if idx < 6 then (a, b + delta, c)
+    else (a, b, c + delta)
 
   def box (idx: int): int = idx / 27 * 3 + idx % 9 / 3
 
@@ -152,7 +140,7 @@ end = struct
       String.byte value ++ render cells moves (idx + 1)
 
   def solve (board: board): option<board> =
-    let blank = Masks 0 0 0
+    let blank = (0, 0, 0)
     match prepare board 80 blank blank blank "" with
     | Option.None => Option.None
     | Option.Some moves => Option.Some (render board moves 0)
@@ -185,10 +173,10 @@ def count_lines (text: string) (start: int): int =
 
 def run: io<unit> =
   do Io
-    let! puzzles = Io.read_file "inputs.txt"
+    let! puzzles = Io.read_file "sudoku.txt"
     return! Io.put_line (Int.to_string (count_lines puzzles 0))
 
 def no_puzzles (err: Io.error): io<unit> =
-  Io.put_line "No puzzles in inputs.txt\n0"
+  Io.put_line "No puzzles in sudoku.txt\n0"
 
 def main: io<unit> = Io.catch run no_puzzles

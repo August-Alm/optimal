@@ -13,6 +13,16 @@ let build ?main name available items =
   let all = Tuples.merge (imports.declarations @ declarations) in
   let core = Indices.create all and globals = ref [] in
   let families = Imports.family_names all in
+  let tuples = Array.of_list (List.map (String.starts_with ~prefix:"$tuple") families) in
+  let rec tuple_only = function
+    | Terms.Con (family, _, _, fields) -> tuples.(family) && List.for_all tuple_only fields
+    | CasesOnData (value, _, arms, family) ->
+        tuples.(family) && tuple_only value && List.for_all tuple_only arms
+    | Lam (_, _, body) -> tuple_only body
+    | Binary (_, left, right) | App (left, right) | Bind (_, _, left, right) ->
+        tuple_only left && tuple_only right
+    | If (test, yes, no) -> tuple_only test && tuple_only yes && tuple_only no
+    | Impossible | Literal _ | Var _ | Ref _ | Recur _ -> true in
   let identity = Array.init (List.length families) Fun.id in
   let decls, _, ty, _ = Desugar.resolve [] all [] in
   let context = Array.of_list decls in
@@ -40,7 +50,7 @@ let build ?main name available items =
         let result = Types.Infer.instantiate state [] signature in
         let scheme = Scheme.capture state [] [result] in
         register { scheme; members = [{ name = value.symbol; dependent = [], expected; reduction = None;
-                                        signature; implementation }] }
+                                        signature; tuple_only = false; implementation }] }
     | Plan.Parameter value ->
         ignore (Indices.annotation { core with params = value.parameters } value.ty);
         globals := (value.symbol, (value.parameters, value.ty)) :: !globals;
@@ -72,6 +82,7 @@ let build ?main name available items =
         let member (source : Core.ty Core.member) (definition : Terms.definition) =
           { name = source.name; dependent = parameters, source.signature; signature = definition.signature;
             reduction = Hashtbl.find_opt core.totals source.name;
+            tuple_only = tuple_only definition.body;
             implementation = Lower.template context target definition.body } in
           register { scheme; members = List.map2 member source.members group.members }
   in

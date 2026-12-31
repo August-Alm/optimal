@@ -80,6 +80,7 @@ Other editors can run `opam exec -- dune exec optml-lsp` over stdio. See
 | [runtime](runtime/) | OptML-specific primitive operators and I/O handlers for PINE |
 | [stdlib](stdlib/) | Standard library implementations (`.opt`) and public interfaces (`.opti`) |
 | [examples](examples/) | Example programs, libraries and benchmark scripts |
+| [benchmarks](benchmarks/) | Paired OptML and Haskell programs, shared inputs and [benchmark runner](benchmarks/README.md) |
 | [test](test/) | Compiler, native code and runtime integration tests |
 | [editors/vscode](editors/vscode/) | VS Code extension, packaging and LSP protocol tests |
 | [docs](docs/) | Book chapters, theme, reference generation and publishing instructions |

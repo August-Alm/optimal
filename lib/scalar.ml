@@ -19,18 +19,47 @@ let rec total = function
   | Branch (test, yes, no) -> total test && total yes && total no
   | Call _ -> false
 
-let rec demand = function
+let rec demand ?guarded expr =
+  let demand = demand ?guarded in
+  match expr with
   | Variable index -> Vars.singleton index
   | Constant _ -> Vars.empty
   | Binary (_, left, right) -> Vars.union (demand left) (demand right)
   | Branch (condition, yes, no) ->
       Vars.union (demand condition) (Vars.inter (demand yes) (demand no))
+  | Call (code, args) when guarded = Some code ->
+      if not (List.for_all total args) then reject "recursive argument may be skipped";
+      Vars.empty
   | Call (_, args) -> List.fold_left (fun vars arg -> Vars.union vars (demand arg)) Vars.empty args
   | Let (value, body) ->
       let uses = demand body and inputs = demand value in
       let outer = Vars.map pred (Vars.remove 0 uses) in
       if Vars.mem 0 uses then Vars.union inputs outer
       else if total value then outer else reject "a local call may be skipped"
+
+let specialized_demand image callers key code arity body =
+  let open Pine in
+  match body with
+  | Branch (Binary (Eq, Variable index, Constant literal), yes, no) ->
+      let strict branch =
+        Vars.cardinal (Vars.add index (demand ~guarded:code branch)) = arity in
+      let on_equal = strict yes and on_other = strict no in
+      let rec arguments slots node position =
+        if position = arity then true else match slots.(2 * node + 1) with
+        | App next ->
+            (position <> arity - index - 1 ||
+              match slots.(2 * next) with
+              | Num value -> if value = literal then on_equal else on_other
+              | _ -> false) && arguments slots next (position + 1)
+        | _ -> false in
+      let safe caller =
+        let graph : Pine.definition = image.(caller) in
+        graph.root <> Ref key && not (Array.mem (Ref key) graph.slots) &&
+        List.for_all (function
+          | Ref target, App node when target = key -> arguments graph.slots node 0
+          | left, right -> left <> Ref key && right <> Ref key) graph.redexes in
+      (on_equal || on_other) && callers <> [] && List.for_all safe callers
+  | _ -> false
 
 let scalar_operator (op : Operators.t) = match op.left, op.right, op.result with
   | Float, (Float | Int | Ignored), (Float | Bool | Int)
@@ -41,6 +70,13 @@ let integer_op : Pine.operator -> Primitive.op option = function
   | Add -> Some Add | Sub -> Some Sub | Mul -> Some Mul | Div -> Some Div
   | Rem -> Some Rem | Eq -> Some Eq | Lt -> Some Lt
   | _ -> None
+
+let operation : Pine.operator -> Primitive.op = function
+  | Native name ->
+      (match Operators.find_opt name with
+       | Some op when scalar_operator op -> Native name
+       | _ -> reject ("external operator " ^ name))
+  | op -> (match integer_op op with Some op -> op | None -> reject "non-scalar operator")
 
 let read_graph ?(shared = false) ?(require_all = true) ~resolve ~arity (graph : Pine.definition) =
   let open Pine in
@@ -76,13 +112,7 @@ let read_graph ?(shared = false) ?(require_all = true) ~resolve ~arity (graph : 
                 | Pair pair -> claim pair; Branch (read test, read (second pair), read (first pair))
                 | _ -> reject "non-scalar switch")
             | Opr (op, _), left ->
-                let op : Primitive.op = match op with
-                  | Native name ->
-                      (match Operators.find_opt name with
-                      | Some operator when scalar_operator operator -> Native name
-                      | _ -> reject ("external operator " ^ name))
-                  | _ -> (match integer_op op with Some op -> op | None -> reject "non-scalar operator") in
-                Binary (op, read left, read (first node))
+                Binary (operation op, read left, read (first node))
             | App _, Lam binder ->
                 claim binder;
                 let init = read (first node) in
@@ -129,18 +159,21 @@ let read_graph ?(shared = false) ?(require_all = true) ~resolve ~arity (graph : 
 
 let first_code = List.fold_left (fun next (op : Operators.t) -> max next (op.code + 1)) 64 Operators.all
 
+let invoke net name args =
+  let emit = Lower.operator net (Pine.Native name) in
+  match args with
+  | [arg] -> emit arg (Pine.Net.wire net (Pine.Num 0))
+  | last :: rest ->
+      let args = List.rev rest in
+      emit (List.fold_left (Lower.operator net (Pine.Native "$pack")) (List.hd args) (List.tl args)) last
+  | [] -> assert false
+
 let wrapper name arity =
   let open Pine in
   let net = Net.create ~fresh_label:(fun () -> assert false) in
   let root, input, output = Net.lam net in
   Net.wire net input Era;
-  let emit = Lower.operator net (Native name) in
-  Lower.abstract net arity [] (function
-    | [arg] -> emit arg (Net.wire net (Num 0))
-    | last :: rest ->
-        let args = List.rev rest in
-        emit (List.fold_left (Lower.operator net (Native "$pack")) (List.hd args) (List.tl args)) last
-    | [] -> assert false) output;
+  Lower.abstract net arity [] (invoke net name) output;
   Net.finish net root
 
 type mapping = Invariant | Indexed | Indexed_pair
@@ -211,12 +244,16 @@ let components (instances : Instance.t array) process =
     end in
   visit 0
 
-let extract ?report table imports origins (instances : Instance.t array) (image : Pine.image) =
+let extract ?report ?products table imports origins (instances : Instance.t array) (image : Pine.image) =
   let member key = match fst origins.(key) with
     | Some (Template.Export name) -> Imports.member imports name
     | _ -> reject "local graph" in
   let name key = Core.display_name (member key).name in
   let codes = Array.make (Array.length instances) None in
+  let callers = Array.make (Array.length instances) [] in
+  Array.iteri (fun caller (instance : Instance.t) ->
+    Array.iter (fun target ->
+      if caller <> target then callers.(target) <- caller :: callers.(target)) instance.references) instances;
   let removed key position =
     List.exists (fun (param, value) -> param.Specialize.position = position && not (Specialize.retained value)) (snd origins.(key)) in
   let check key =
@@ -268,7 +305,10 @@ let extract ?report table imports origins (instances : Instance.t array) (image 
           match codes.(target) with
           | Some code -> code, instances.(target).arity
           | None -> reject ("call to graph function " ^ name target) in
-        let body = read_graph ~resolve ~arity image.(key) in
+          let body = read_graph ~require_all:false ~resolve ~arity image.(key) in
+          if Vars.cardinal (demand body) <> arity &&
+             not (List.length keys = 1 && specialized_demand image callers.(key) key base arity body)
+          then reject "not all arguments are always demanded";
         key, base + offset, { group = base; arity; body }) keys in
       List.iter (fun (key, code, fn) ->
         let symbol = Printf.sprintf "$scalar%d" code in
@@ -277,7 +317,14 @@ let extract ?report table imports origins (instances : Instance.t array) (image 
       None
     with Unsupported reason ->
       List.iter (fun key -> codes.(key) <- None) keys;
-      Some (if List.length keys > 1 then "recursive group: " ^ reason else reason) in
+        match keys, products with
+        | [key], Some extract when snd origins.(key) = [] ->
+          (try
+             let entry = member key in
+             if not entry.tuple_only then reject reason;
+             extract codes key entry.dependent; None
+           with Unsupported _ -> Some reason)
+        | _ -> Some (if List.length keys > 1 then "recursive group: " ^ reason else reason) in
     Option.iter (fun emit -> List.iter (describe emit outcome) keys) report)
 
 let fused ?report table imports origins image (key, (source, sink, position)) =

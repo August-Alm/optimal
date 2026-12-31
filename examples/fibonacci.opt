@@ -1,9 +1,10 @@
 import Stdlib
 open Stdlib
 
-def fibs: list<int> =
-  let fs = fibs
-  Cons 0 (Cons 1 (List.map2 Int.add fs (List.tail fs)))
+def unroll (a: int) (b: int): list<int> =
+  Cons a (unroll b (a + b))
+
+def fibs: list<int> = unroll 0 1
 
 def main: int =
   Option.get_or 0 (List.get 10 fibs)

@@ -64,17 +64,58 @@ def choose (flag: bool) (x: int): int = if flag then x else 0
 
 All types are scalar, yet `choose false expensive` need never evaluate
 `expensive`. If it diverges, a strict C call would change the program's
-termination behavior. `Scalar.extract` requires every argument on every
+termination behavior. `Scalar.extract` normally requires every argument on every
 path, possibly through another strict call. A skippable local initializer
 must be provably terminating; the current test accepts call-free expressions.
 Every member of a recursive group has to pass.
 
-Eligible functions are monomorphic, take one or more `int`, `bool` or `float`
-arguments and return a scalar. The compiler visits strongly connected
+For a single function with a leading equality test against a literal, the
+compiler can also prove demand at the call sites. In the Sudoku benchmark,
+`count_candidates used digits` ignores `used` when `digits = 0`. Every
+external call supplies `9`, so the first iteration always needs `used`.
+The native loop can then compute `used / 4` even on the last iteration:
+it is terminating arithmetic on values already available.
+
+This specialization requires every external use of the linked instance to
+be fully applied with a literal selecting a branch that demands all inputs.
+Forwarding a parameter to the recursive call does not establish demand.
+Recursive arguments must be call-free, since evaluating a skipped call
+could diverge. If the proof fails, the original graph remains available.
+
+Ordinary scalar workers are monomorphic, take one or more `int`, `bool` or
+`float` arguments and return a scalar. The compiler visits strongly connected
 components of the reachable call graph, callees first. A fully applied call
 can target an already accepted function or another member of the current
 component. If one member fails, none of that component's provisional native
 calls are emitted. Callers can still use its original graphs.
+
+## Scalar tuples
+
+`Tuple_native` also accepts finite, nested products of those three types.
+A type alias such as `type masks = int * int * int` qualifies. A named
+datatype with one constructor and three integer fields does not. The compiler
+records whether a definition uses named constructors or matches before the
+graph loses that distinction.
+
+```optml
+def parts (x: int): int * int = (x + 1, x - 2)
+def multiply (pair: int * int): int =
+    let (a, b) = pair
+    a * b
+def combined (x: int): int = multiply (parts x)
+```
+
+The worker for `combined` computes `(x + 1) * (x - 2)` without allocating
+the pair. At a graph boundary, `parts` instead returns an ordinary PINE pair
+whose fields can be evaluated independently. If a branch chooses which
+field to read, PINE can make that choice before entering a strict worker.
+Matching a tuple must still demand its outer constructor, even when none of
+its fields is needed.
+
+For tuples, `Native` in `--report` therefore means that scalar work was
+extracted, not that the whole function is strict. Composition is bounded
+and works across acyclic calls. Unsupported matches, recursive tuple groups
+and some shared initializers stay on the graph.
 
 ## Crossing the boundary
 
@@ -93,7 +134,7 @@ runtime is needed to run the resulting executable.
 
 ## A second opportunity after fusion
 
-In `examples/binary_trees.opt`, `make : int -> tree` produces a tree and
+In `benchmarks/optml/binary_trees.opt`, `make : int -> tree` produces a tree and
 `check : tree -> int` consumes one. Neither signature permits a native call.
 Full graph optimization can turn `check (make d)` into a single recursive
 function. Its arguments are the consumer's remaining parameters followed by
