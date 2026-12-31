@@ -6,12 +6,12 @@ type expr =
   | Literal of Primitive.literal
   | Binary of Primitive.op * expr * expr
   | If of expr * expr * expr
-  | Var of int
+  | Var of int * origin option
   | Ref of int * int * ty list
   | Recur of int
-  | Lam of ty * expr
+  | Lam of origin option * ty * expr
   | App of expr * expr
-  | Bind of ty * expr * expr
+  | Bind of origin option * ty * expr * expr
   | Con of int * ty list * int * expr list
   | CasesOnData of expr * ty * expr list * int
 
@@ -22,22 +22,28 @@ let no_imports _ _ _ = raise (Error "unknown group")
 type scope = { state : state; params : typ list; recursive : typ list; imports : group list;
                linked : importer }
 type mode = Global | Local
-type entry = Binder of mode * typ | Restrict of typ
+type entry = Binder of mode * typ * origin option | Restrict of (typ * Ranks.restriction)
 type context = entry list
 
-let variable state (ctx : context) index =
-  let rec find thresholds index = function
+let variable state (ctx : context) index origin =
+  let rec find thresholds names index = function
     | [] -> raise (Error "unbound variable")
-    | Restrict threshold :: rest -> find (threshold :: thresholds) index rest
-    | Binder (mode, ty) :: rest ->
-        if index <> 0 then find thresholds (index - 1) rest
+    | Restrict threshold :: rest -> find (threshold :: thresholds) names index rest
+    | Binder (mode, ty, binder) :: rest ->
+        if index <> 0 then
+          let names = match binder with None -> names | Some name -> (ty.id, name) :: names in
+          find thresholds names (index - 1) rest
         else begin
           if mode = Local then
-            List.iter (fun threshold -> Ranks.le state.ranks threshold.id ty.id) thresholds;
+            List.iter (fun (threshold, restriction) ->
+              let reason = match origin with
+                | None -> Ranks.Structural
+                | Some use -> Ranks.Capture (use, restriction, names) in
+              Ranks.le ~reason state.ranks threshold.id ty.id) thresholds;
           ty
         end
   in
-  find [] index ctx
+  find [] [] index ctx
 
 let rec select library index = match library with
   | [] -> raise (Error "unknown group")
@@ -46,11 +52,11 @@ let rec select library index = match library with
 let annotation scope = instantiate scope.state scope.params
 
 let rec check scope mode ctx expr expected = match expr, expected.shape with
-  | Lam (ann, body), Arrow (dom, cod) ->
+  | Lam (origin, ann, body), Arrow (dom, cod) ->
       unify scope.state (annotation scope ann) dom;
-      check scope mode (Binder (mode, dom) :: ctx) body cod
-  | Bind (ann, value, body), _ ->
-      let ctx = bind scope mode ctx ann value in
+        check scope mode (Binder (mode, dom, origin) :: ctx) body cod
+      | Bind (origin, ann, value, body), _ ->
+        let ctx = bind scope mode ctx origin ann value in
       check scope mode ctx body expected
   | Con (family, args, tag, fields), Slot _ ->
       unify scope.state (annotation scope (Data (family, args))) expected;
@@ -82,13 +88,13 @@ and infer scope mode ctx = function
       let condition = infer scope mode ctx condition in
       (match condition.shape with Boolean -> () | _ -> raise (Error "if requires bool"));
       let threshold = fresh scope.state Atom in
-      let branches = Restrict threshold :: ctx in
+      let branches = Restrict (threshold, Conditional) :: ctx in
       let result = infer scope Local branches yes in
       Ranks.equal scope.state.ranks threshold.id result.id;
-      Ranks.le scope.state.ranks result.id condition.id;
+      Ranks.le ~reason:Condition scope.state.ranks result.id condition.id;
       check scope Local branches no result;
       result
-  | Var index -> variable scope.state ctx index
+  | Var (index, origin) -> variable scope.state ctx index origin
   | Recur member -> lookup "unknown recursive member" scope.recursive member
   | Ref (index, member, args) ->
       let params = List.map (annotation scope) args in
@@ -98,16 +104,16 @@ and infer scope mode ctx = function
         | _ :: older -> resolve (offset - 1) older
       in
       lookup "unknown member" (resolve index scope.imports) member
-  | Lam (ann, body) ->
+  | Lam (origin, ann, body) ->
       let dom = annotation scope ann in
-      let cod = infer scope mode (Binder (mode, dom) :: ctx) body in
+      let cod = infer scope mode (Binder (mode, dom, origin) :: ctx) body in
       arrow scope.state dom cod
   | App (fn, arg) ->
       (match (infer scope mode ctx fn).shape with
-       | Arrow (dom, cod) -> restricted scope ctx arg dom; cod
+      | Arrow (dom, cod) -> restricted scope ctx Ranks.Argument arg dom; cod
        | _ -> raise (Error "expected function"))
-  | Bind (ann, value, body) ->
-      let ctx = bind scope mode ctx ann value in
+    | Bind (origin, ann, value, body) ->
+      let ctx = bind scope mode ctx origin ann value in
       infer scope mode ctx body
   | Con (family, args, tag, fields) ->
       let ty = annotation scope (Data (family, args)) in
@@ -119,25 +125,25 @@ and infer scope mode ctx = function
       if slot.family <> family then raise (Error "match family");
       if List.length branches <> Array.length slot.rows then raise (Error "branch count");
       let result = annotation scope ann in
-      Ranks.le scope.state.ranks result.id data.id;
+      Ranks.le ~reason:Scrutinee scope.state.ranks result.id data.id;
       List.iteri (fun tag branch ->
         let fields = row scope.state data tag in
-        let ctx = List.fold_left (fun ctx ty -> Binder (Local, ty) :: ctx)
-            (Restrict result :: ctx) fields in
+        let ctx = List.fold_left (fun ctx ty -> Binder (Local, ty, None) :: ctx)
+          (Restrict (result, Match) :: ctx) fields in
         if branch <> Impossible then check scope Local ctx branch result) branches;
       result
 
-and restricted scope ctx expr ty = check scope Local (Restrict ty :: ctx) expr ty
+and restricted scope ctx reason expr ty = check scope Local (Restrict (ty, reason) :: ctx) expr ty
 
-and bind scope mode ctx ann value =
+and bind scope mode ctx origin ann value =
   let ty = annotation scope ann in
-  restricted scope ctx value ty;
-  Binder (mode, ty) :: ctx
+  restricted scope ctx (Ranks.Initializer origin) value ty;
+  Binder (mode, ty, origin) :: ctx
 
 and fields_at scope ctx ty tag fields =
   let types = row scope.state ty tag in
   if List.length fields <> List.length types then raise (Error "field count");
-  List.iter2 (restricted scope ctx) fields types
+  List.iter2 (restricted scope ctx Ranks.Field) fields types
 
 and instance ?(linked = no_imports) state imports group params =
   if List.length params <> group.arity then raise (Error "group arity");
@@ -185,18 +191,18 @@ let rec eval fuel { expr; env } =
       (match run env condition with
        | Scalar (Bool selected) -> run env (if selected then yes else no)
        | _ -> raise (Error "if requires bool"))
-  | Var index -> eval (fuel - 1) (lookup "unbound variable" env.locals index)
+  | Var (index, _) -> eval (fuel - 1) (lookup "unbound variable" env.locals index)
   | Ref (index, member, _) ->
       let group, older = select env.older index in
       enter group.members older member
   | Recur member -> enter env.owner env.older member
-  | Lam (_, body) -> Closure (body, env)
+  | Lam (_, _, body) -> Closure (body, env)
   | App (fn, arg) ->
       (match run env fn with
        | Closure (body, captured) ->
            run { captured with locals = delay arg :: captured.locals } body
       | _ -> raise (Error "expected function"))
-  | Bind (_, value, body) -> run { env with locals = delay value :: env.locals } body
+  | Bind (_, _, value, body) -> run { env with locals = delay value :: env.locals } body
   | Con (family, _, tag, fields) -> Constructor (family, tag, List.map delay fields)
   | CasesOnData (scrutinee, _, branches, family) ->
       (match run env scrutinee with

@@ -135,10 +135,13 @@ parameter:
 
 lambda_parameter:
   | param=parameter { lambdas [param] }
-  | name=NAME { fun body -> Lambda ((if name = "_" then "$unused" else name), body) }
+  | name=local_name { fun body -> Lambda ((if name = "_" then "$unused" else name), body) }
+
+local_name:
+  | name=NAME { Source.identifier name $startpos $endpos }
 
 pattern:
-  | name=NAME { Pattern.variable name }
+  | name=local_name { Pattern.variable name }
   | fields=tuple_pattern { Pattern.Tuple fields }
 
 tuple_pattern:
@@ -146,10 +149,11 @@ tuple_pattern:
 
 type_alias:
   | TYPE key=NAME parameters=angles(PARAM) binders=fields(binder) EQUAL
-    target=identifier args=angles(PARAM) indices=fields(NAME)
-    { if args <> parameters || indices <> List.map fst binders then
-        raise (Types.Error "a type alias must forward its parameters and indices in order");
-      { key; parameters; binders; target } }
+    target=alias_body { { key; parameters; binders; target } }
+
+alias_body:
+  | target=ty { target }
+  | INDENT target=ty DEDENT { target }
 
 declaration:
   | TYPE family=NAME params=angles(PARAM) indices=fields(binder) EQUAL rows=block(alternative)
@@ -190,7 +194,10 @@ angles(item):
 
 ty:
   | LPAREN pair=binder RPAREN ARROW cod=ty { let name, dom = pair in Pi (Relevant, name, dom, cod) }
-  | LBRACE pair=binder RBRACE ARROW cod=ty { let name, dom = pair in Pi (Erased, name, dom, cod) }
+  | LBRACE fields=record_fields(binder) RBRACE ARROW cod=ty
+    { match fields with
+      | [name, dom] -> Pi (Erased, name, dom, cod)
+      | _ -> raise (Types.Error "an erased function domain requires one binder") }
   | domain=product_ty { domain }
   | dom=product_ty ARROW cod=ty { Arr (dom, cod) }
 
@@ -345,7 +352,7 @@ atomic:
   | bits=FLOAT { Literal (Float bits) }
   | TRUE { Literal (Sys.opaque_identity (Primitive.Bool true)) }
   | FALSE { Literal (Sys.opaque_identity (Primitive.Bool false)) }
-  | name=identifier args=angles(ty) { Name (name, args) }
+  | name=identifier args=angles(ty) { Name (Source.identifier name $startpos(name) $endpos(name), args) }
   | tag=tag args=angles(ty) indices=constructor_indices { Con (tag, args, indices, []) }
   | LPAREN value=expr RPAREN { value }
   | LPAREN first=expr COMMA rest=separated_nonempty_list(COMMA, expr) RPAREN

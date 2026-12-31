@@ -61,9 +61,35 @@ dependencies are recorded. Rebuild dependents after changing a library.
 Qualified names work for types and constructors too: `Boxes.box<int>`,
 `Boxes.Box<int> 21` or `Boxes.box.Box<int> 21`. Imports and opens are
 lexical. To re-export a module, declare `module Alias = Math` in the
-implementation and its public signature. A type alias such as `type t = int`
-or `type list<'a> = List.t<'a>` preserves type identity and constructor
-visibility. Forward all parameters and indices in order.
+implementation and its public signature.
+
+## Type aliases
+
+An alias gives a type expression a shorter name. It does not introduce a
+constructor or a new runtime representation. Use `*` for a tuple and `->`
+for a function:
+
+```optml
+type masks = int * int * int
+type combine<'a> = 'a -> 'a -> 'a
+
+def fold (op: combine<int>) (units: masks): int =
+  let (a, b, c) = units
+  op a (op b c)
+```
+
+The right-hand side can use earlier aliases, repeat or reorder parameters,
+and refer to declared indices. For example, with `Stdlib` open:
+
+```optml
+type pair<'a> = 'a * 'a
+type readings = option<pair<int>>
+type aligned<'a, 'b>(n: nat) = vector<'a>(n) * vector<'b>(n)
+```
+
+To make an alias public, include its definition in the signature. Direct
+aliases such as `type list<'a> = List.t<'a>` that forward all parameters
+and indices in order also preserve the original constructor visibility.
 
 ## Sealing and functors
 

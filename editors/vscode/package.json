@@ -9,6 +9,13 @@
   "main": "./extension.js",
   "capabilities": { "untrustedWorkspaces": { "supported": false } },
   "contributes": {
+    "configurationDefaults": {
+      "[optml]": {
+        "editor.insertSpaces": true,
+        "editor.tabSize": 2,
+        "editor.detectIndentation": false
+      }
+    },
     "languages": [{
       "id": "optml", "aliases": ["OptML", "optml"], "extensions": [".opt", ".opti"],
       "configuration": "./language-configuration.json"

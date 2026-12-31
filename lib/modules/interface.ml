@@ -1,7 +1,7 @@
 open Ast
 
 type value = { symbol : string; parameters : string list; ty : ty }
-and family = { declaration : data_decl; abstract : bool }
+and family = { declaration : data_decl; abstract : bool; expansion : ty option [@default None] }
 and t = {
   values : (string * value) list;
   types : (string * family) list;
@@ -45,7 +45,8 @@ let map_entries fn = List.map (fun (name, entry) -> name, fn entry)
 let rec rename symbols families scope =
   { values = map_entries (fun value -> { value with symbol = symbols value.symbol;
       ty = map_ty ~symbol:symbols families value.ty }) scope.values;
-    types = map_entries (fun entry -> { entry with declaration = map_decl families entry.declaration }) scope.types;
+    types = map_entries (fun entry -> { entry with declaration = map_decl families entry.declaration;
+      expansion = Option.map (map_ty ~symbol:symbols families) entry.expansion }) scope.types;
     modules = map_entries (rename symbols families) scope.modules;
     signatures = map_entries (rename symbols families) scope.signatures;
     application = Option.map (fun (arg, prefix, result) ->

@@ -7,6 +7,8 @@ let build ?main name available items =
   let parameters = List.filter_map (function
     | Plan.Parameter value | World (value, _) -> Some value.ty | _ -> None) plan.steps in
   let definitions = List.filter_map (function Plan.Define group -> Some group | _ -> None) plan.steps in
+  let main = Option.map (fun (result, body) -> Source.definition "main" (fun () ->
+    Names.ty scope result, Names.expression scope body)) main in
   let declarations = declarations @ Tuples.layouts ?main declarations parameters definitions in
   let all = Tuples.merge (imports.declarations @ declarations) in
   let core = Indices.create all and globals = ref [] in
@@ -78,14 +80,14 @@ let build ?main name available items =
   let groups = List.take (List.length !groups - List.length imported) !groups in
   let library = { name; interface; signature_text = ""; requires = imports.requires; declarations;
                   families = Array.of_list families; groups } in
-  library, scope, imports, core, !globals
+  library, scope, imports, core, !globals, main
 
 let library ?signature_file ~name ~signature:Lang.{ spec = signature; text = signature_text } imports source =
   let name = String.capitalize_ascii name in
   if name = "" || name.[0] < 'A' || name.[0] > 'Z' || List.mem_assoc name imports.Imports.requires ||
       not (String.for_all (function 'A'..'Z' | 'a'..'z' | '0'..'9' | '_' -> true | _ -> false) name)
   then Desugar.fail "invalid library name %s" name;
-  let library, scope, dependencies, core, _ = build name imports source in
+  let library, scope, dependencies, core, _, _ = build name imports source in
   let imported = List.filter_map (function
     | Ast.Import key ->
         let lib = List.find (fun (lib : Artifact.t) -> lib.name = key) dependencies.libraries in

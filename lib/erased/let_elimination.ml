@@ -5,14 +5,14 @@ type binding = Bound of int | Inline of (int -> expr)
 let expression decls expression =
   let rec visit counts = function
     | (Impossible | Literal _ | Ref _ | Recur _) as leaf -> fun _ _ -> leaf
-    | Var index ->
+    | Var (index, origin) ->
         let uses = Types.lookup "unbound variable" counts index in
         incr uses;
         fun depth env ->
           (match List.nth env index with
-           | Bound level -> Var (depth - level - 1)
+           | Bound level -> Var (depth - level - 1, origin)
            | Inline emit -> emit depth)
-    | Bind (ann, value, body) ->
+    | Bind (origin, ann, value, body) ->
         let uses = ref 0 in
         let body = visit (uses :: counts) body in
         if !uses = 0 then
@@ -23,10 +23,10 @@ let expression decls expression =
             fun depth env -> body depth (Inline (fun inner -> value inner env) :: env)
           else
             fun depth env ->
-              Bind (ann, value depth env, body (depth + 1) (Bound depth :: env))
-    | Lam (ann, body) ->
+              Bind (origin, ann, value depth env, body (depth + 1) (Bound depth :: env))
+    | Lam (origin, ann, body) ->
         let body = visit (ref 0 :: counts) body in
-        fun depth env -> Lam (ann, body (depth + 1) (Bound depth :: env))
+        fun depth env -> Lam (origin, ann, body (depth + 1) (Bound depth :: env))
     | App (fn, arg) ->
         let fn = visit counts fn and arg = visit counts arg in
         fun depth env -> App (fn depth env, arg depth env)

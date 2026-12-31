@@ -1,33 +1,33 @@
 (** Counts bytes, not Unicode characters. *)
 val length: string -> int
 (** `get text index` reads a byte (`0` to `255`) at a zero-based offset.
-	A negative index or one at or beyond the length returns `0`, just like a NUL byte.
-	Check `length` first if you need to distinguish these cases. *)
+  A negative index or one at or beyond the length returns `0`, just like a NUL byte.
+  Check `length` first if you need to distinguish these cases. *)
 val get: string -> int -> int
 (** `index_of_byte byte text` returns the first zero-based byte offset, or `-1`
-	if the byte is absent or outside `0` to `255`. *)
+  if the byte is absent or outside `0` to `255`. *)
 val index_of_byte: int -> string -> int
 (** `index_of_slice needle text` returns the first zero-based byte offset of `needle`,
-	or `-1` if absent. An empty needle matches at `0`, even in an empty string. *)
+  or `-1` if absent. An empty needle matches at `0`, even in an empty string. *)
 val index_of_slice: string -> string -> int
 (** Builds a one-byte string from the low eight bits of the integer. For example, `byte 256` is a NUL byte. *)
 val byte: int -> string
 (** Compares unsigned bytes lexicographically, returning `-1`, `0` or `1`.
-	A proper prefix sorts before the longer string. *)
+  A proper prefix sorts before the longer string. *)
 val compare: string -> string -> int
 (** `take text count` returns the first `count` bytes. Nonpositive counts give `""`;
-	counts at least the length give the entire string. *)
+  counts at least the length give the entire string. *)
 val take: string -> int -> string
 (** `drop text count` skips the first `count` bytes. Nonpositive counts skip nothing;
-	counts at least the length give `""`. *)
+  counts at least the length give `""`. *)
 val drop: string -> int -> string
 val append: string -> string -> string
 val is_empty: string -> bool
 (** Compares two strings byte for byte, without case folding or Unicode normalization. *)
 val equal: string -> string -> bool
 (** `slice start count text` takes up to `count` bytes from zero-based offset `start`.
-	Negative starts become `0`. A nonpositive count or a start at or beyond the end
-	gives `""`. The slice stops at the end and may split a UTF-8 character. *)
+  Negative starts become `0`. A nonpositive count or a start at or beyond the end
+  gives `""`. The slice stops at the end and may split a UTF-8 character. *)
 val slice: int -> int -> string -> string
 (** `starts_with prefix text` tests for an exact byte prefix. The empty prefix always matches. *)
 val starts_with: string -> string -> bool

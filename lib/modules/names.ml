@@ -21,24 +21,55 @@ let symbol scope name =
   let context, key = owner scope name in
   (find "value" key context.values).symbol
 
-let ty scope = map_ty ~symbol:(symbol scope) (type_name scope)
+let ty scope =
+  let expand name args indices =
+    let key = type_name scope name in
+    match primitive key with
+    | Some scalar ->
+        Desugar.arity name 0 args;
+        Desugar.arity name 0 indices;
+        scalar
+    | None ->
+        let entry = family scope name in
+        match entry.expansion with
+        | None -> if indices = [] then Data (key, args) else Indexed (key, args, indices)
+        | Some body ->
+            let decl = entry.declaration in
+            let params = Indices.zip name decl.params args in
+            let env = Indices.zip name (List.map fst decl.indices) indices in
+            let serial = ref 0 in
+            let binder _ = incr serial; "$alias" ^ string_of_int !serial in
+            Substitution.apply ~params ~binder env body in
+  Substitution.apply ~symbol:(symbol scope) ~expand []
 
-let alias scope (alias : Ast.alias) =
-  let entry = match primitive alias.target with
-    | Some _ when not (List.mem_assoc alias.target scope.types) ->
-        { abstract = true; declaration = { family = alias.target; params = []; indices = [];
-                                           labels = []; constructors = [] } }
-    | _ -> family scope alias.target in
+let alias scope prefix (alias : Ast.alias) =
   Desugar.distinct "parameter" alias.parameters;
   Desugar.distinct "index" (List.map fst alias.binders);
-  Desugar.arity alias.target (List.length entry.declaration.params) alias.parameters;
-  let sorts = List.map (fun (_, sort) -> ty scope sort) alias.binders in
-  if sorts <> List.map snd entry.declaration.indices then
-    Desugar.fail "index mismatch for alias %s" alias.key;
-  entry
+  let binders = map_entries (ty scope) alias.binders in
+  let body = ty scope alias.target in
+  let declaration = { family = join prefix alias.key; params = alias.parameters;
+                      indices = binders; labels = []; constructors = [] } in
+  let structural () = { abstract = true; declaration; expansion = Some body } in
+  let forward name args indices =
+    if args <> List.map (fun key -> Param key) alias.parameters ||
+       indices <> List.map (fun (key, _) -> Variable key) binders then structural ()
+    else match primitive name with
+      | Some _ when not (List.mem_assoc name scope.types) ->
+          { abstract = true; declaration = { declaration with family = name }; expansion = None }
+      | _ ->
+          let entry = family scope name in
+          Desugar.arity name (List.length entry.declaration.params) args;
+          if List.map snd binders <> List.map snd entry.declaration.indices then
+            Desugar.fail "index mismatch for alias %s" alias.key;
+          if entry.expansion = None then entry else structural () in
+  match alias.target with
+  | Data (name, args) -> forward name args []
+  | Indexed (name, args, indices) -> forward name args indices
+  | _ -> structural ()
 
 let declaration scope decl =
-  map_decl (fun name -> if name = decl.family then name else type_name scope name) decl
+  { decl with indices = map_entries (ty scope) decl.indices;
+              constructors = map_entries (ty scope) decl.constructors }
 
 let constructor ~pattern scope explicit tags =
   if pattern && tags = [] && explicit = None then Desugar.fail "empty match requires a family";

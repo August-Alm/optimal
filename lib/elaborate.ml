@@ -38,14 +38,14 @@ let run ?(on_group = fun _ _ -> ()) libraries prefix items =
               let view = evaluate scope (join prefix key) expr in
               extend { empty with modules = [key, view] }
             | Alias alias ->
-              extend { empty with types = [alias.key, Names.alias scope alias] }
+              extend { empty with types = [alias.key, Names.alias scope prefix alias] }
           | Declaration _ ->
               let rec collect acc = function
                 | Declaration decl :: tail -> collect (decl :: acc) tail
                 | tail -> List.rev acc, tail in
               let decls, remaining = collect [] (item :: rest) in
               let types = List.map (fun decl -> decl.family,
-                { abstract = false; declaration = { decl with family = join prefix decl.family } }) decls in
+                { abstract = false; expansion = None; declaration = { decl with family = join prefix decl.family } }) decls in
               let env = overlay { empty with types } scope in
               let types = map_entries (fun entry ->
                 let declaration = Names.declaration env entry.declaration in

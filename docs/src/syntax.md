@@ -22,6 +22,11 @@ def main: tree<int> =
 
 ## Binders and layout
 
+Use spaces for indentation and alignment. Literal tabs are not allowed
+anywhere in `.opt` or `.opti` files, including comments and strings.
+Write `\t` in a string to include a tab in its value. The OptML VS Code
+extension defaults to two spaces per indentation level.
+
 `def f (x: A) (y: B): C = body` is shorthand for a definition of type
 `A -> B -> C` with body `fun (x: A) (y: B) => body`. Arrows associate right,
 application left. `f ()` passes the sole inhabitant of `unit`. Definitions

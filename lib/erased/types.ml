@@ -12,6 +12,8 @@ type table = layout array
 
 exception Error of string
 
+type origin = { spelling : string; location : Information.span; owner : string option }
+
 let lookup what items index =
   if index < 0 then raise (Error what);
   match List.nth_opt items index with Some item -> item | None -> raise (Error what)
@@ -56,7 +58,13 @@ let table_ok decls table =
 
 module Ranks = struct
   type var = int
-  type t = { mutable size : int; mutable edges : (var * var * int) list }
+  type restriction = Initializer of origin option | Argument | Field | Conditional | Match
+  type reason =
+    | Structural | Domain | Codomain | Equality | DataField | Condition | Scrutinee | Imported
+    | Capture of origin * restriction * (var * origin) list
+  type edge = var * var * int * reason
+  type t = { mutable size : int; mutable edges : edge list }
+  exception Cycle of edge list
 
   let create () = { size = 0; edges = [] }
   let fresh graph =
@@ -64,16 +72,45 @@ module Ranks = struct
     graph.size <- index + 1;
     index
 
-  let le ?(strict = false) graph smaller larger =
-    graph.edges <- (smaller, larger, Bool.to_int strict) :: graph.edges
+  let le ?(strict = false) ?(reason = Structural) graph smaller larger =
+    graph.edges <- (smaller, larger, Bool.to_int strict, reason) :: graph.edges
 
   let equal graph left right =
-    le graph left right;
-    le graph right left
+    le ~reason:Equality graph left right;
+    le ~reason:Equality graph right left
+
+  let reject graph component src dst =
+    let fallback () = raise (Error "strict rank cycle") in
+    let inside node = component.(node) = component.(src) in
+    if not (List.exists (function
+      | from, into, _, Capture _ -> inside from && inside into
+      | _ -> false) graph.edges) then fallback ();
+    let successors = Array.make graph.size [] in
+    List.iter (fun ((from, into, _, _) as edge) ->
+      if inside from && inside into then successors.(from) <- edge :: successors.(from)) graph.edges;
+    let strict = List.find (fun (_, into, weight, _) -> into = dst && weight > 0) successors.(src) in
+    let previous = Array.make graph.size None and pending = Queue.create () in
+    previous.(dst) <- Some strict;
+    Queue.add dst pending;
+    while previous.(src) = None && not (Queue.is_empty pending) do
+      List.iter (fun ((_, into, _, _) as edge) ->
+        if previous.(into) = None then begin
+          previous.(into) <- Some edge;
+          Queue.add into pending
+        end) successors.(Queue.take pending)
+    done;
+    let rec path node edges =
+      if node = dst then strict :: edges else match previous.(node) with
+      | None -> fallback ()
+      | Some ((from, _, _, _) as edge) -> path from (edge :: edges)
+    in
+    let cycle = path src [] in
+    if List.exists (function _, _, _, Capture _ -> true | _ -> false) cycle then raise (Cycle cycle);
+    fallback ()
 
   let solve graph =
     let outgoing = Array.make graph.size [] and incoming = Array.make graph.size [] in
-    List.iter (fun (src, dst, weight) ->
+    List.iter (fun (src, dst, weight, _) ->
       outgoing.(src) <- (dst, weight) :: outgoing.(src);
       incoming.(dst) <- src :: incoming.(dst)) graph.edges;
     let seen = Array.make graph.size false and order = ref [] in
@@ -105,7 +142,7 @@ module Ranks = struct
           values.(node) <- value;
           List.iter (fun (dst, weight) ->
             if component.(dst) = root then begin
-              if weight > 0 then raise (Error "strict rank cycle")
+              if weight > 0 then reject graph component node dst
             end else values.(dst) <- max values.(dst) (value + weight)) outgoing.(node)) members
       end) !order;
     values
@@ -148,8 +185,8 @@ module Infer = struct
   let fresh state shape = { id = Ranks.fresh state.ranks; shape }
   let arrow state dom cod =
     let result = fresh state (Arrow (dom, cod)) in
-    Ranks.le ~strict:true state.ranks dom.id result.id;
-    Ranks.le state.ranks cod.id result.id;
+    Ranks.le ~strict:true ~reason:Domain state.ranks dom.id result.id;
+    Ranks.le ~reason:Codomain state.ranks cod.id result.id;
     result
 
   let data state family args =
@@ -205,7 +242,7 @@ module Infer = struct
     | None ->
         let annotations = List.nth (decl state slot.family).constructors tag in
         let fields = List.map (instantiate state slot.args) annotations in
-        List.iter (fun field -> Ranks.le state.ranks field.id ty.id) fields;
+        List.iter (fun field -> Ranks.le ~reason:DataField state.ranks field.id ty.id) fields;
         slot.rows.(tag) <- Some fields;
         fields
 
@@ -276,7 +313,7 @@ module Infer = struct
       List.iteri (fun tag annotations ->
         if Option.is_none slot.rows.(tag) then begin
           let fields = List.map (minimal slot.args) annotations in
-          List.iter (fun field -> Ranks.le state.ranks field.id ty.id) fields;
+          List.iter (fun field -> Ranks.le ~reason:DataField state.ranks field.id ty.id) fields;
           slot.rows.(tag) <- Some fields
         end) (decl state slot.family).constructors
     done

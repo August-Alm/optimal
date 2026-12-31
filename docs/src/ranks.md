@@ -13,6 +13,16 @@ OptML rejects this definition with `E0401`. The branches are mutually
 exclusive, but `apply` has two syntactic uses. The compiler must find a
 valid rank assignment for the shared binding before graph optimization.
 
+Here the diagnostic points to the use of `x` in `f x`, labels the binding
+`apply`, and shows the cycle:
+
+```text
+rank(apply) > rank(f) > rank(x) >= rank(apply)
+```
+
+The compiler reports one conflicting cycle. When some steps have no source
+name, it can still explain the two conflicting requirements on a capture.
+
 ## Reading the constraints
 
 Think of ranks as nonnegative integers attached to **occurrences of types**.

@@ -1,6 +1,6 @@
 include Core
 
-type alias = { key : string; parameters : string list; binders : binder list; target : string }
+type alias = { key : string; parameters : string list; binders : binder list; target : ty }
 [@@deriving yojson]
 
 type specification =

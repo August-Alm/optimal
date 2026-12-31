@@ -72,6 +72,52 @@ let transfer expr result =
 
 exception Resolution of string
 
+let rank_cycle cycle =
+  let open Types.Ranks in
+  let rec split before = function
+    | (_, _, _, Capture (use, restriction, names)) :: rest ->
+        use, restriction, names, rest @ List.rev before
+    | edge :: rest -> split (edge :: before) rest
+    | [] -> assert false in
+  let use, restriction, names, path = split [] cycle in
+  let context, threshold, labels = match restriction with
+    | Initializer (Some binding) ->
+        "the initializer of `" ^ binding.spelling ^ "`", "`" ^ binding.spelling ^ "`",
+        [binding.location, "shared local binding"]
+    | Initializer None -> "a local initializer", "the local binding", []
+    | Argument -> "a function argument", "the argument", []
+    | Field -> "a constructor field", "the field", []
+    | Conditional -> "an `if` branch", "the result of the `if`", []
+    | Match -> "a `match` branch", "the result of the `match`", [] in
+  let variable = "`" ^ use.spelling ^ "`" in
+  let rec chain previous acc = function
+    | [] -> Some acc
+    | (_, _, _, Equality) :: rest -> chain previous acc rest
+    | (src, dst, _, Domain) :: rest ->
+        (match previous with
+         | None -> chain (Some dst) acc rest
+         | Some last ->
+             let param = match List.assoc_opt src names with
+               | Some _ as name -> name | None -> List.assoc_opt last names in
+             match param with
+             | Some name -> chain (Some dst) (name.spelling :: acc) rest
+             | None -> None)
+    | _ -> None in
+  let conflict = match restriction, chain None [] path with
+    | Initializer (Some binding), Some params ->
+        let ranks = binding.spelling :: params @ [use.spelling] in
+        let rank name = "rank(" ^ name ^ ")" in
+        String.concat " > " (List.map rank ranks) ^ " >= " ^ rank binding.spelling
+    | _ -> Printf.sprintf "The other constraints require %s to rank strictly above %s." threshold variable in
+  let notes = ["A function must have a strictly higher rank than its argument.";
+    Printf.sprintf "Capturing %s requires it to rank at least as high as %s." variable threshold;
+    conflict] in
+  let help = match restriction with
+    | Initializer _ -> "try passing " ^ variable ^ " explicitly instead of capturing it in the shared binding"
+    | _ -> "try moving the use of " ^ variable ^ " outside " ^ context in
+  Information.fail ~code:"E0401" ~span:use.location ?definition:use.owner ~labels ~notes ~help
+    (Printf.sprintf "strict rank cycle: %s is captured in %s" variable context)
+
 let protect ?span ?definition ?(labels = []) ?(code = "E0300") run =
   if not (active ()) then run () else
   let enrich info =
@@ -80,6 +126,7 @@ let protect ?span ?definition ?(labels = []) ?(code = "E0300") run =
   Information.context enrich (fun () ->
     try run () with
     | Resolution message -> Information.fail ~code:"E0200" message
+    | Types.Ranks.Cycle cycle -> rank_cycle cycle
     | Types.Error "strict rank cycle" ->
         Information.fail ~code:"E0401" ~labels
           ~notes:["A function must have a strictly higher rank than its argument.";

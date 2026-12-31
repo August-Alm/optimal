@@ -48,14 +48,25 @@ static port pack_peer(cut *part, port peer, u64 slot) {
     return 0;
 }
 
-static int receive(task *work, int release) {
+static int receive(unsigned *position, int release) {
     pthread_mutex_lock(&lock);
+    task *work = local.outstanding[*position];
     if (!work->done && local.worker_id) {
         local.blocked = work;
         pthread_mutex_unlock(&lock);
         return 0;
     }
-    while (!work->done) pthread_cond_wait(&completed, &lock);
+    while (!work->done) {
+        if (!release) {
+            for (unsigned index = *position + 1; index < local.pending; index++) {
+                if (!local.outstanding[index]->done) continue;
+                *position = index;
+                work = local.outstanding[index];
+                break;
+            }
+        }
+        if (!work->done) pthread_cond_wait(&completed, &lock);
+    }
     local.mem[work->slot] = work->result;
     drop(work->published);
     work->published = 0;
@@ -70,11 +81,12 @@ static int receive(task *work, int release) {
 static task *reserve_task(void) {
     task *work;
     if (local.stream_width && local.pending == local.stream_base + local.stream_width) {
-        work = local.outstanding[local.stream_base];
-        if (!receive(work, 0)) return NULL;
-        memmove(local.outstanding + local.stream_base, local.outstanding + local.stream_base + 1,
-                (local.stream_width - 1) * sizeof work);
+        unsigned pos = local.stream_base;
+        if (!receive(&pos, 0)) return NULL;
+        work = local.outstanding[pos];
         local.pending--;
+        memmove(local.outstanding + pos, local.outstanding + pos + 1,
+            (local.pending - pos) * sizeof work);
         if (local.nested_stream) local.stream_width += work->workers - 1;
         return work;
     } else {
@@ -501,6 +513,21 @@ static int stream_nested(port agent, u64 parent) {
     return 1;
 }
 
+static int buffered_recursion(port edge) {
+    int buffered = 0;
+    for (unsigned depth = 0; depth < 17 && RAW(edge) == VAR && (edge >> 16 & 1); depth++) {
+        pair link = local.links[edge >> 17];
+        if (RAW(link.a) != APP) return 0;
+        if (RAW(local.mem[(edge >> 16) - 1]) == BUF) buffered = 1;
+        edge = link.b;
+    }
+    if (!buffered || RAW(edge) != REF || impure[edge >> 4]) return 0;
+    port *def = defs[edge >> 4];
+    for (u64 index = 2; index < 3 + 2 * (def[0] + def[1]); index++)
+        if (def[index] == edge) return 1;
+    return 0;
+}
+
 static void offer(port agent) {
     u64 slot = agent >> 16, code = KIND(agent) >> 4;
     if (code >= SWI || TAG(local.mem[slot]) != VAR) return;
@@ -537,7 +564,8 @@ static void offer(port agent) {
     if (local.sample_slot && (local.stream_right || slot == local.sample_slot ||
                               local.epoch - local.sample_epoch >= SAMPLE_EXPANSIONS)) return;
     if (local.epoch < local.retry_epoch[code]) return;
-    if (choosing_pool && async_fans && impure[0] && !local.sample_slot && !local.stream_width) {
+    if (choosing_pool && async_fans && impure[0] && !local.sample_slot && !local.stream_width &&
+        !buffered_recursion(local.mem[slot])) {
         shared_offer(agent);
         if (shared_mode) return;
     }
@@ -619,7 +647,7 @@ static int join_operand(u64 slot) {
     task *work = local.outstanding[pos];
     if (work->slot != slot) return 1;
     unsigned returned = work->workers;
-    if (!receive(work, 1)) return 0;
+    if (!receive(&pos, 1)) return 0;
     local.pending--;
     if (pos < local.pending) memmove(local.outstanding + pos, local.outstanding + pos + 1,
                                      (local.pending - pos) * sizeof work);

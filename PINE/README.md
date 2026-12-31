@@ -201,6 +201,13 @@ World tokens, `PUSH`, `CALL` and impure references cannot cross the cut.
 The IO continuation stays on the caller. This does not enable linear
 pipelines for IO images.
 
+One exception to this shared-first policy is a direct, pure self-recursive
+call on the right of a strict operator with a ready byte buffer among its
+arguments. In automatic mode this offer goes through the private scheduler
+instead. This lets independent records from one input use separate heaps
+and collect independently. The usual isolation and transfer checks still
+apply; the buffer alone does not authorize dispatch.
+
 The pool stays fixed for the rest of the run. `PINE_PROFILE=1` reports
 `scheduler=0` for no pool, `1` for private heaps and `2` for the shared heap.
 
@@ -427,8 +434,10 @@ not a substitute for the isolation checks. The `FLIP` bit preserves arithmetic
 order when the demand order changes, even for subtraction.
 
 A sample costing at least 32 expansions enables streaming for that operator.
-At most N-1 tasks are outstanding with N workers; the caller receives the
-oldest stream result before reusing its slot. Once the stream drains, the
+At most N-1 tasks are outstanding with N workers. When the window fills,
+the caller can reuse any completed task descriptor, so a slow early item
+does not stall later work. Each result goes to its original operand slot;
+demanded joins still wait for that particular operand. Once the stream drains, the
 caller regains its pre-stream budget. The cumulative `tasks` count can thus
 greatly exceed the number of workers.
 The fold itself still retains its pending operators until it reaches the end.

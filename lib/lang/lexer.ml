@@ -3,6 +3,8 @@ open Parser
 exception Error of Lexing.position * string
 
 let fail pos message = raise (Error (pos, message))
+let reject_tab input =
+  fail (fst (Sedlexing.lexing_positions input)) "tabs are not allowed; use spaces or escape a tab as \\t in a string"
 let lower = [%sedlex.regexp? 'a'..'z' | '_']
 let name = [%sedlex.regexp? lower, Star (lower | '0'..'9')]
 let tag = [%sedlex.regexp? 'A'..'Z', Star (lower | 'A'..'Z' | '0'..'9')]
@@ -40,26 +42,29 @@ let string_literal input =
         let code = int_of_string ("0x" ^ String.sub text 3 (String.length text - 4)) in
         if not (Uchar.is_valid code) then escape_error ();
         Buffer.add_utf_8_uchar bytes (Uchar.of_int code); read ()
-    | Plus (Compl ('"' | '\\' | '\n' | '\r')) ->
+    | '\t' -> reject_tab input
+    | Plus (Compl ('"' | '\\' | '\n' | '\r' | '\t')) ->
         Buffer.add_string bytes (Sedlexing.Utf8.lexeme input); read ()
     | '\\' -> escape_error ()
     | _ -> fail (fst (Sedlexing.lexing_positions input)) "unterminated string literal" in
   read ()
 
-let line_comment = [%sedlex.regexp? "//", Star (Compl ('\r' | '\n'))]
+let line_comment = [%sedlex.regexp? "//", Star (Compl ('\r' | '\n' | '\t'))]
 let digits = [%sedlex.regexp? Plus ('0'..'9')]
 let exponent = [%sedlex.regexp? ('e' | 'E'), Opt ('+' | '-'), digits]
 
 let rec doc_comment input start buffer = match%sedlex input with
   | "*)" -> ()
   | eof -> fail start "unterminated documentation comment"
-  | Plus (Compl '*') | '*' ->
+  | '\t' -> reject_tab input
+  | Plus (Compl ('*' | '\t')) | '*' ->
       Option.iter (fun text -> Buffer.add_string text (Sedlexing.Utf8.lexeme input)) buffer;
       doc_comment input start buffer
   | _ -> assert false
 
 let rec token ?on_doc input = match%sedlex input with
-  | Plus (' ' | '\t' | '\r' | '\n') -> token ?on_doc input
+  | '\t' -> reject_tab input
+  | Plus (' ' | '\r' | '\n') -> token ?on_doc input
   | line_comment -> token ?on_doc input
   | "(**" ->
       let start, _ = Sedlexing.lexing_positions input in
@@ -100,13 +105,13 @@ let rec token ?on_doc input = match%sedlex input with
   | eof -> EOF
   | _ -> fail (fst (Sedlexing.lexing_positions input)) "unexpected character"
 
-let gap = [%sedlex.regexp? Star (' ' | '\t')]
+let gap = [%sedlex.regexp? Star ' ']
 let type_head = [%sedlex.regexp? gap, Star ('(', gap), Opt '\'', Opt (path, '.'), name, gap]
 
 let starts_arguments input =
   let found = match%sedlex input with
     | type_head, Star (')', gap), ('>' | '<' | ',' | '(' | '*' | "->"),
-      Star (name | tag | '.' | '\'' | ' ' | '\t' | '(' | ')' | ',' | '<' | '*' | "->"), '>' -> true
+      Star (name | tag | '.' | '\'' | ' ' | '(' | ')' | ',' | '<' | '*' | "->"), '>' -> true
     | type_head, Star (')', gap), '>' -> true
     | _ -> false
   in
@@ -115,7 +120,7 @@ let starts_arguments input =
 
 let starts_record input =
   let found = match%sedlex input with
-    | Star (' ' | '\t' | '\r' | '\n' | line_comment), name, gap, '=' -> true
+    | Star (' ' | '\r' | '\n' | line_comment), name, gap, '=' -> true
     | _ -> false in
   Sedlexing.rollback input;
   found

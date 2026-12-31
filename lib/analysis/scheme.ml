@@ -38,7 +38,8 @@ let capture (state : state) params exports =
   let exports = List.map visit exports in
   let obligations = List.map (fun (name, args, result) ->
     name, List.map visit args, visit result) state.obligations in
-  { arity = List.length params; nodes; edges = state.ranks.edges; exports; obligations }
+  let edges = List.map (fun (src, dst, weight, _) -> src, dst, weight) state.ranks.edges in
+  { arity = List.length params; nodes; edges; exports; obligations }
 
 let defer (state : state) name args result =
   state.obligations <- (name, args, result) :: state.obligations
@@ -67,6 +68,6 @@ let instantiate ?(require = defer) families scheme state params =
         Array.iteri (fun tag fields -> slot.rows.(tag) <- Option.map (List.map get) fields) rows
     | _ -> ()) scheme.nodes;
   List.iter (fun (smaller, larger, weight) ->
-    Ranks.le ~strict:(weight = 1) state.ranks (get smaller).id (get larger).id) scheme.edges;
+    Ranks.le ~strict:(weight = 1) ~reason:Imported state.ranks (get smaller).id (get larger).id) scheme.edges;
   List.iter (fun (name, args, result) -> require state name (List.map get args) (get result)) scheme.obligations;
   List.map get scheme.exports

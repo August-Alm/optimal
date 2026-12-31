@@ -1,4 +1,4 @@
 (** Supplies a type `t` and a consistent total ordering `compare` for sets and dictionaries.
-	Return a negative integer for less, zero for equivalent keys and a positive integer for greater.
-	The collections use comparison with zero to decide key equality. *)
+  Return a negative integer for less, zero for equivalent keys and a positive integer for greater.
+  The collections use comparison with zero to decide key equality. *)
 signature COMPARABLE

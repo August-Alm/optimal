@@ -166,8 +166,8 @@ let expression initial (globals : globals) recursive value expected =
     | Inst (fn, arg) ->
         let fn, ty = visit fn in
         (match ty with
-         | Pi (Erased, key, dom, cod) -> Inst (fn, arg), Substitution.apply [key, term env dom arg] cod
-         | _ -> fail "expected an erased product")
+        | Pi (Erased, key, dom, cod) -> Inst (fn, arg), Substitution.apply [key, term env dom arg] cod
+        | _ -> fail "expected an erased product")
     | App _ ->
         let rec spine args = function
           | App (fn, arg) -> spine (arg :: args) fn
@@ -198,12 +198,12 @@ let expression initial (globals : globals) recursive value expected =
               apply arrow args
             | _ -> fail "expected a function" in
         (match spine [] expr with
-         | Con (tag, types, indices, fields), args ->
-             elaborate expected env (Con (tag, types, indices, fields @ args))
-         | fn, args ->
-           let fn, ty = visit fn in
-           let values, pending, result = apply ty args in
-           List.fold_left (fun fn arg -> App (fn, arg)) fn values, close env pending result)
+        | Con (tag, types, indices, fields), args ->
+            elaborate expected env (Con (tag, types, indices, fields @ args))
+        | fn, args ->
+          let fn, ty = visit fn in
+          let values, pending, result = apply ty args in
+          List.fold_left (fun fn arg -> App (fn, arg)) fn values, close env pending result)
     | Bind (name, ty, value, body) ->
         let value, domain = infer ?expected:(Option.map ann ty) env value in
         let key = fresh env "$" in
@@ -317,10 +317,10 @@ let expression initial (globals : globals) recursive value expected =
           let reachable = try
             List.iter2 (unify ~refine:true local) produced indices;
             (match scrutinee with
-             | Name (name, []) when indices = [] && List.mem_assoc name env.locals ->
-                 let _, _, value = List.assoc name env.locals in
-                 unify ~refine:true local value (Constructor (tag, variables))
-             | _ -> ());
+            | Name (name, []) when indices = [] && List.mem_assoc name env.locals ->
+                let _, _, value = List.assoc name env.locals in
+                unify ~refine:true local value (Constructor (tag, variables))
+            | _ -> ());
             true
           with Clash -> false in
           let key = Some family, tag in

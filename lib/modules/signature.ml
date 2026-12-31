@@ -41,7 +41,7 @@ let rec resolve ?(imported = []) scope prefix = function
             | _ -> env in
           { current with modules = bind key (path env target) current.modules }
         | Export_alias alias ->
-          { current with types = bind alias.key (Names.alias env alias) current.types }
+          { current with types = bind alias.key (Names.alias env prefix alias) current.types }
         | Value (key, parameters, annotation) ->
             Desugar.distinct "parameter" parameters;
           let symbol = join prefix key in
@@ -57,7 +57,7 @@ let rec resolve ?(imported = []) scope prefix = function
               | Abstract (family, params, indices) -> { family; params; indices; labels = []; constructors = [] }, true
               | Manifest decl -> decl, false
               | _ -> assert false in
-            let entry = { declaration = { decl with family = join prefix decl.family }; abstract } in
+            let entry = { declaration = { decl with family = join prefix decl.family }; abstract; expansion = None } in
             let env = { env with types = (decl.family, entry) :: env.types } in
             let entry = { entry with declaration = Names.declaration env entry.declaration } in
             { current with types = bind decl.family entry current.types }
@@ -66,12 +66,13 @@ let rec resolve ?(imported = []) scope prefix = function
 
 let normalize params = Substitution.normalize params []
 
-let check_aliases scope expected actual = function
+let check_aliases _scope expected actual = function
   | Sig specs -> List.iter (function
       | Export_alias alias ->
           let entry = find "required type" alias.key actual.types in
-          if entry.declaration.family <> Names.type_name scope alias.target then
-            Desugar.fail "type %s is not an alias of %s" alias.key alias.target
+          let required = find "type" alias.key expected.types in
+          if required.expansion = None && entry.declaration.family <> required.declaration.family then
+            Desugar.fail "type %s is not an alias of %s" alias.key required.declaration.family
       | Export_module (key, target) ->
           if find "required module" key actual.modules <> find "module" key expected.modules then
             Desugar.fail "module %s is not an alias of %s" key target
@@ -84,6 +85,11 @@ let rec validate context view =
     List.concat_map (fun (_, child) -> declarations child) view.modules in
   let context = Indices.extend context (declarations view) in
   let rec visit view =
+    List.iter (fun (_, entry) -> Option.iter (fun body ->
+      let decl = entry.declaration in
+      let env = List.fold_left (fun env (name, sort) ->
+        Indices.bind env name Erased sort (Variable name)) { context with params = decl.params } decl.indices in
+      ignore (Indices.annotation env body)) entry.expansion) view.types;
     List.iter (fun (_, value) ->
       ignore (Indices.annotation { context with params = value.parameters } value.ty)) view.values;
     List.iter (fun (_, child) -> visit child) view.modules;
@@ -123,6 +129,12 @@ let rec matching expected actual =
       end) spec.values;
     List.iter (fun (key, entry) ->
       let item = find "required type" key impl.types in
+      let expansion entry =
+        let decl = entry.declaration in
+        let env = List.mapi (fun index (name, _) -> name, Variable (string_of_int index)) decl.indices in
+        Option.map (Substitution.normalize decl.params env) entry.expansion in
+      if Option.map (map_ty ~symbol:(lookup values) (lookup types)) (expansion entry) <> expansion item then
+        Desugar.fail "type alias mismatch for %s" key;
       let rows (decl : data_decl) = List.map (fun (tag, signature) ->
         tag, normalize decl.params signature) decl.constructors in
       let sorts (decl : data_decl) = List.map (fun (_, ty) -> normalize decl.params ty) decl.indices in

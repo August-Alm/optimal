@@ -2,26 +2,26 @@ type t<'key, 'value>
 
 val empty<'key, 'value>: t<'key, 'value>
 (** Builds a balanced tree in linear time. Keys **must be strictly increasing**
-	under the ordering used for lookup. This function neither checks the order
-	nor removes duplicates. Use `from_list` for unsorted or repeated keys. *)
+  under the ordering used for lookup. This function neither checks the order
+  nor removes duplicates. Use `from_list` for unsorted or repeated keys. *)
 val from_sorted_list<'key, 'value>: List.t<'key * 'value> -> t<'key, 'value>
 (** Sorts entries by key and builds a balanced tree. When keys compare equal,
-	the last key and value in the input win. Use the same ordering for later operations. *)
+  the last key and value in the input win. Use the same ordering for later operations. *)
 val from_list<'key, 'value>: ('key -> 'key -> int) -> List.t<'key * 'value> -> t<'key, 'value>
 val is_empty<'key, 'value>: t<'key, 'value> -> bool
 (** Returns the cached entry count in constant time. *)
 val size<'key, 'value>: t<'key, 'value> -> int
 (** Inserts a binding. If the key compares equal to an existing key, replaces both
-	the stored key and its value without changing the size. *)
+  the stored key and its value without changing the size. *)
 val insert<'key, 'value>: ('key -> 'key -> int) -> 'key -> 'value -> t<'key, 'value> -> t<'key, 'value>
 (** Returns the value whose key compares equal to the query, or `None` if absent. *)
 val find<'key, 'value>: ('key -> 'key -> int) -> 'key -> t<'key, 'value> -> Option.t<'value>
 (** Removes the binding whose key compares equal to the query. A missing key leaves the contents unchanged. *)
 val remove<'key, 'value>: ('key -> 'key -> int) -> 'key -> t<'key, 'value> -> t<'key, 'value>
 (** Right-folds entries in ascending key order. For `a < b`, the result is
-	`f a va (f b vb seed)`. An empty tree gives `seed`. *)
+  `f a va (f b vb seed)`. An empty tree gives `seed`. *)
 val foldr<'key, 'value, 'acc>: ('key -> 'value -> 'acc -> 'acc) -> 'acc -> t<'key, 'value> -> 'acc
 (** `fold_map mapper combine identity tree` combines mapped entries in ascending key order.
-	Tree shape determines grouping. Use an associative `combine` with a two-sided
-	`identity` for empty subtrees. Commutativity is not required. *)
+  Tree shape determines grouping. Use an associative `combine` with a two-sided
+  `identity` for empty subtrees. Commutativity is not required. *)
 val fold_map<'key, 'value, 'acc>: ('key -> 'value -> 'acc) -> ('acc -> 'acc -> 'acc) -> 'acc -> t<'key, 'value> -> 'acc

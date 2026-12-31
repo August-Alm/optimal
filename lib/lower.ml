@@ -87,10 +87,10 @@ let binary net (op : Primitive.op) left right =
 
 let definition ~io ~float_result net decls resolve expression =
   let rec uses index : Terms.expr -> int = function
-    | Var pos -> Bool.to_int (index = pos)
+    | Var (pos, _) -> Bool.to_int (index = pos)
     | Impossible | Literal _ | Recur _ | Ref _ -> 0
-    | Lam (_, body) -> uses (index + 1) body
-    | Bind (_, init, body) -> uses index init + uses (index + 1) body
+    | Lam (_, _, body) -> uses (index + 1) body
+    | Bind (_, _, init, body) -> uses index init + uses (index + 1) body
     | Binary (_, left, right) | App (left, right) -> uses index left + uses index right
     | If (test, yes, no) -> uses index test + uses index yes + uses index no
     | Con (_, _, _, fields) -> List.fold_left (fun sum field -> sum + uses index field) 0 fields
@@ -131,16 +131,16 @@ let definition ~io ~float_result net decls resolve expression =
             arm (fun locs -> lower locs no) zero;
             arm (fun locs -> lower locs yes) nonzero in
           operator net Swi (emit condition) branches) target
-    | Terms.Var index -> List.nth env index target
+    | Terms.Var (index, _) -> List.nth env index target
     | Recur member -> reference None member
     | Ref (group, member, _) -> reference (Some group) member
     | Lam _ ->
         let rec parameters fields = function
-          | Terms.Lam (ty, body) -> parameters (ty :: fields) body
+          | Terms.Lam (_, ty, body) -> parameters (ty :: fields) body
           | body -> bind env fields body in
         parameters [] expr target
     | App (fn, arg) -> apply net (emit fn) (emit arg) target
-    | Bind (ty, value, body) -> apply net (bind env [ty] body) (emit value) target
+    | Bind (_, ty, value, body) -> apply net (bind env [ty] body) (emit value) target
     | Con (family, _, tag, fields) ->
         let count = List.length decls.(family).Types.constructors in
         layout count;
@@ -193,11 +193,11 @@ let template ?(io = false) ?(float_result = false) decls target expression =
   let fresh_label () = let index = !fans in incr fans; index in
   let graph = definition ~io ~float_result (Net.create ~fresh_label) decls resolve expression in
   let rec parameters = function
-    | Terms.Lam (domain, body) -> (match domain with Types.Arr _ -> true | _ -> false) :: parameters body
+    | Terms.Lam (_, domain, body) -> (match domain with Types.Arr _ -> true | _ -> false) :: parameters body
     | _ -> [] in
   let rec dispatch = function
-    | Terms.Lam (_, body) -> dispatch body
-    | CasesOnData (Var 0, _, _, family) -> List.map List.length decls.(family).Types.constructors
+    | Terms.Lam (_, _, body) -> dispatch body
+    | CasesOnData (Var (0, _), _, _, family) -> List.map List.length decls.(family).Types.constructors
     | _ -> [] in
   Template.{ dependencies = Array.of_seq (Queue.to_seq ordered); parameters = parameters expression;
              dispatch = dispatch expression;

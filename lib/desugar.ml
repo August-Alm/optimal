@@ -73,7 +73,9 @@ let resolve imports declarations groups =
     | [] -> fail "no family matches %s" description
     | _ -> fail "ambiguous %s: specify the family" description
   in
-  let expression params recursive imports =
+  let expression ?owner params recursive imports =
+    let origin spelling = Option.map (fun location -> { Types.spelling; location; owner })
+        (Source.identifier_span spelling) in
     let annotation = ty params in
     let rec reference name args offset = function
       | [] -> fail "unbound name %s" name
@@ -98,15 +100,15 @@ let resolve imports declarations groups =
           Terms.If (expr locals condition, expr locals yes, expr locals no)
       | Name (name, args) ->
           (match index locals name with
-          | Some position -> arity name 0 args; Terms.Var position
+          | Some position -> arity name 0 args; Terms.Var (position, origin name)
           | None ->
               match index recursive name with
               | Some member -> arity name 0 args; Terms.Recur member
               | None -> reference name args 0 imports)
-      | Lam (name, dom, body) -> Terms.Lam (annotation dom, expr (name :: locals) body)
+      | Lam (name, dom, body) -> Terms.Lam (origin name, annotation dom, expr (name :: locals) body)
       | App (fn, arg) -> Terms.App (expr locals fn, expr locals arg)
       | Bind (name, ann, value, body) ->
-          Terms.Bind (annotation ann, expr locals value, expr (name :: locals) body)
+          Terms.Bind (origin name, annotation ann, expr locals value, expr (name :: locals) body)
         | Tuple (Product types, fields) ->
           let number, _ = family (Tuples.family (List.length fields)) in
           Terms.Con (number, List.map annotation types, 0, List.map (expr locals) fields)
@@ -145,8 +147,8 @@ let resolve imports declarations groups =
     let names = List.map (fun member -> member.name) group.members in
     distinct "member" names;
     distinct "parameter" group.params;
-    let body = expression group.params names imports in
     let definition member : Terms.definition =
+      let body = expression ~owner:(display_name member.name) group.params names imports in
       { signature = ty group.params member.signature; body = body member.body }
     in
     let count = List.length group.params in

@@ -37,13 +37,12 @@ let executable ?(stage = Fold.Full) program =
   assemble ~stage ~linked:Terms.no_imports ~import:missing ~export:missing program
 
 let client ?(stage = Fold.Full) ?loops ?report imports (source : Ast.program) =
-  let unit_, scope, selected, core, globals =
+  let unit_, _, selected, core, globals, entry =
     Package.build ~main:(source.result, source.main) "$client" imports source.items in
   let imports = Imports.create (unit_ :: selected.libraries) in
   Source.definition "main" (fun () ->
   let _, _, _, finish = Desugar.resolve imports.names imports.declarations [] in
-  let result = Names.ty scope source.result in
-  let main = Names.expression scope source.main in
+  let result, main = Option.get entry in
   let io, main, result = match result with
     | Core.Data ("Io.t", [Unit]) ->
         let world = Core.Data ("Io.world", []) in
