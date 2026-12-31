@@ -38,7 +38,7 @@ struct reducer {
     u64 *loc, *identity, *expansions;
     port *template_nodes;
     u64 top, fl, allocated, threshold, collections, reclaimed, interactions;
-    u64 direct_calls, skipped_binders, tail_reuses;
+    u64 direct_calls, skipped_binders, tail_reuses, packed_calls;
     int round_full;
     u64 depth, labels, epoch;
     u64 credit, tail;
@@ -109,6 +109,30 @@ static int expose_fan(port agent, port value);
 #include "scheduler.h"
 
 static unsigned char *impure;
+enum { PACKED_APP = APP | (4095 << 4) };
+static int packed_entries;
+
+static inline port packed_ref(pair link) {
+    return KIND(link.a) == PACKED_APP && packed_entries ? PINE_REF(KIND(link.b) >> 4) : 0;
+}
+
+typedef struct {
+    port callee;
+    u64 slots[3];
+    unsigned count;
+} call_view;
+
+static inline call_view inspect_app(pair link) {
+    port ref = packed_ref(link);
+    u64 last = link.a >> 16, first = link.b >> 16;
+    if (!ref) return (call_view){link.b, {last}, 1};
+    switch (entries[ref >> 4][0]) {
+    case 2: return (call_view){ref, {last}, 1};
+    case 3: return (call_view){ref, {first, last}, 2};
+    default: return (call_view){ref, {first, first + 1, last}, 3};
+    }
+}
+
 typedef struct {
     u64 source[CUT_LIMIT], count;
     u64 copy_left;
@@ -131,6 +155,8 @@ static int include_peer(cut *part, port peer, port boundary) {
     if (node == boundary >> 17) return peer == boundary;
     if (local.lane && frozen(node)) return 0;
     if (!node || !local.links[node].a) return 0;
+    port ref = packed_ref(local.links[node]);
+    if (ref && !include_peer(part, ref, boundary)) return 0;
     if (TAG(local.links[node].a) == OPR) {
         u64 code = (KIND(local.links[node].a) >> 4) & 0x7ff;
         if (code == PUSH || code == CALL) return 0;
@@ -561,6 +587,82 @@ static struct loop *tail_loop(port *entry, u64 key) {
     return loop;
 }
 
+static void pack_calls(port *entry) {
+    u64 nodes = entry[1], pairs = entry[2];
+    port *slots = entry + 4, *edges = slots + 2 * nodes;
+    u64 *index = NULL;
+    for (port *edge = edges; edge < edges + 2 * pairs; edge += 2) {
+        if (RAW(edge[0]) != REF || KIND(edge[1]) != APP) continue;
+        u64 key = edge[0] >> 4;
+        if (!key || key >= definitions || key >= 4096 || loops[key]) continue;
+#ifdef PINE_NATIVE_REDUCTIONS
+        if (reductions[key].mapper) continue;
+#endif
+        port *callee = entries[key];
+        if (!callee || callee[0] > 4 || RAW(callee[4 + 2 * (callee[1] + callee[2])]) != ERA) continue;
+        u64 spine[4] = {edge[1] >> 16}, count = 1;
+        if (slots[spine[0]] != ERA) continue;
+        while (count < callee[0]) {
+            port next = slots[spine[count - 1] + 1];
+            if (KIND(next) != APP) break;
+            spine[count++] = next >> 16;
+        }
+        if (count != callee[0]) continue;
+        if (!index) {
+            index = malloc(2 * nodes * sizeof *index);
+            if (!index) die("call packing allocation failed");
+            for (u64 slot = 0; slot < 2 * nodes; slot++) index[slot] = slot;
+        }
+        index[spine[0]] = UINT64_MAX;
+        edge[1] = PACKED_APP | (spine[count - 1] << 16);
+        if (count > 2) {
+            edge[0] = PAIR | (key << 4) | (spine[1] << 16);
+            slots[spine[1] + 1] = count == 4 ? slots[spine[2]] : ERA;
+            if (count == 4) index[spine[2]] = spine[1] + 1;
+        }
+    }
+    if (!index) return;
+    u64 kept = 0;
+    for (u64 slot = 0; slot < 2 * nodes; slot += 2) {
+        if (index[slot] != slot) continue;
+        index[slot] = kept;
+        index[slot + 1] = kept + 1;
+        slots[kept++] = slots[slot];
+        slots[kept++] = slots[slot + 1];
+    }
+    u64 trailing = 2 * pairs + entry[0];
+    memmove(slots + kept, edges, trailing * sizeof *edges);
+    entry[1] = kept / 2;
+    for (port *value = entry + 3; value < slots + kept + trailing; value++) {
+        if (RAW(*value) && RAW(*value) < LAM) continue;
+        u64 slot = *value >> 16, target = index[slot];
+        if (target == UINT64_MAX) die("unexpected edge into erased wrapper");
+        if (!(slot & 1) && (target & 1)) target = index[target];
+        *value = KIND(*value) | (target << 16);
+    }
+    free(index);
+}
+
+static void select_entries(int compact) {
+    if (packed_entries == compact) return;
+    if (compact) {
+        for (u64 key = 0; key < definitions; key++) {
+            port *def = defs[key];
+            for (u64 pos = 2; pos < 3 + 2 * (def[0] + def[1]); pos++)
+                if (KIND(def[pos]) == PACKED_APP || KIND(def[pos]) == (LAM | (4095 << 4))) return;
+        }
+    }
+    for (u64 key = 1; key < definitions; key++) {
+        if (!entries[key] || loops[key]) continue;
+        if (compact) pack_calls(entries[key]);
+        else {
+            free(entries[key]);
+            entries[key] = direct_entry(defs[key]);
+        }
+    }
+    packed_entries = compact;
+}
+
 static inline void instantiate(port *d) {
     local.epoch++;
     u64 nn = d[0], nr = d[1];
@@ -582,6 +684,52 @@ static inline void instantiate(port *d) {
 static void call(port *d, port a) {
     instantiate(d);
     wire(rel(d[2]), a);
+}
+
+static port unpack_call(call_view call) {
+    if (local.depth + call.count > pine_cap / 2) die("demand: path overflow");
+    port outer = APP | (call.slots[call.count - 1] << 16);
+    local.waiting[local.depth++] = outer;
+    for (unsigned pos = call.count - 1; pos; pos--) {
+        u64 slot = call.slots[pos - 1];
+        if (slot & 1) {
+            u64 moved = mk();
+            wire(moved << 16, local.mem[slot]);
+            slot = moved;
+        }
+        wire((slot + 1) << 16, outer);
+        outer = APP | (slot << 16);
+        local.waiting[local.depth++] = outer;
+    }
+    u64 wrapper = mk();
+    local.mem[wrapper] = ERA;
+    wire((wrapper + 1) << 16, outer);
+    port app = APP | (wrapper << 16);
+    push(app, call.callee);
+    return app;
+}
+
+static inline void enter_packed(port app, port peer) {
+    u64 key = KIND(peer) >> 4, last = app >> 16;
+    port *entry = entries[key], *body = entry + 1;
+    port *inputs = body + 3 + 2 * (body[0] + body[1]);
+    if (profiling) {
+        local.expansions[key]++;
+        local.packed_calls++;
+        local.direct_calls++;
+        local.skipped_binders += entry[0];
+    }
+    instantiate(body);
+    if (entry[0] > 2) {
+        u64 first = peer >> 16;
+        wire(local.mem[first], rel(inputs[1]));
+        if (entry[0] == 4) wire(local.mem[first + 1], rel(inputs[2]));
+        rm(first);
+    }
+    wire(local.mem[last], rel(inputs[entry[0] - 1]));
+    wire(rel(body[2]), local.mem[last + 1]);
+    rm(last);
+    local.interactions += entry[0];
 }
 
 static void enter(u64 key, port app) {
@@ -752,6 +900,8 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
             if (!resolve_future(a, b)) break;
             continue;
         }
+        port packed = packed_ref(next);
+        if (packed) b = packed;
         if (TAG(b) == REF) {
             if (repeat && b != repeat) {
                 if (TAG(a) != VAR) {
@@ -761,9 +911,12 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
                 break;
             }
             if (parallel == 2) local.recent[local.epoch & 15] = b;
-            if (strict_call(a, b, parallel)) continue;
-            if (profiling) local.expansions[b >> 4]++;
-            enter(b >> 4, a);
+            if (strict_call(a, b, parallel, packed != 0)) continue;
+            if (packed) enter_packed(a, next.b);
+            else {
+                if (profiling) local.expansions[b >> 4]++;
+                enter(b >> 4, a);
+            }
             if (parallel == 1 && choosing_pool && !local.sample_slot && !local.stream_width) {
                 streak = b == previous ? streak + 1 : 1;
                 previous = b;
@@ -960,6 +1113,7 @@ void pine_load(const port *im) {
     u64 nd = *im++, nb = *im++, mx = 0;
     if (pine_cap < 4 || pine_cap % 2) die("invalid heap size");
     definitions = nd;
+    packed_entries = 0;
     profiling = getenv("PINE_PROFILE") != NULL;
     prepare_demand(nd);
     literal_count = nb;
@@ -1007,6 +1161,8 @@ port pine_run(void) {
     local.mem[n] = TOK, local.mem[n + 1] = 0, local.mem[0] = (n + 1) << 16;
     push(REF, APP | n << 16);
     local.interactions = 0;
+    const char *packing = getenv("PINE_PACK");
+    select_entries(!packing || strcmp(packing, "0"));
     start_workers();
     run(0);
     stop_workers();

@@ -864,6 +864,7 @@ static void shared_stop(void) {
         struct reducer *state = &lanes[index].state;
         if (profiling) {
             local.direct_calls += state->direct_calls;
+            local.packed_calls += state->packed_calls;
             local.skipped_binders += state->skipped_binders;
             local.tail_reuses += state->tail_reuses;
             for (u64 key = 0; key < definitions; key++) local.expansions[key] += state->expansions[key];
@@ -951,6 +952,8 @@ static int linear_region(port outer, port inner, unsigned char *seen, u64 *stack
         u64 node = stack[--count];
         pair link = local.links[node];
         if (!link.a) return 0;
+        port ref = packed_ref(link);
+        if (ref && impure[ref >> 4]) return 0;
         port edges[] = {link.b, local.mem[2 * node], local.mem[2 * node + 1]};
         for (unsigned pin = link.a == inner; pin < 3; pin++) {
             port edge = edges[pin];

@@ -214,6 +214,9 @@ static int share_operand(port agent) {
             path[count++] = link.b;
             path[count++] = local.mem[link.a >> 16];
         }
+        if (packed_ref(link) && RAW(link.b) == REF && (edge >> 16 & 1) &&
+            demand_hint(link.b) == UNARY_HINT && count < 32)
+            path[count++] = local.mem[link.a >> 16];
         if (TAG(link.a) == CON && (edge >> 16 & 1) && TAG(link.b) == VAR &&
             (link.b >> 16 & 1) && count < 32) {
             pair wrapper = local.links[link.b >> 17];
@@ -240,9 +243,9 @@ static int share_operand(port agent) {
     return 0;
 }
 
-static int strict_call(port agent, port ref, int parallel) {
+static int strict_call(port agent, port ref, int parallel, int packed) {
     port *entry = entries[ref >> 4];
-    if (!entry || RAW(agent) != APP || local.depth < entry[0] - 1 || entry[0] > 17) return 0;
+    if (!entry || RAW(agent) != APP || (!packed && local.depth < entry[0] - 1) || entry[0] > 17) return 0;
     port hint = demand_hint(ref);
     unsigned mask = hint == STRICT_HINT ? 3 : hint == UNARY_HINT ? 1 :
                     (hint & 255) == (ERA | 64) ? (hint >> 8) & 65535 : 0;
@@ -262,29 +265,38 @@ static int strict_call(port agent, port ref, int parallel) {
     if (!(mask & (mask - 1))) return 0;
     if ((local.stream_width || local.sample_slot) && !loops[ref >> 4] && !reduction) return 0;
     u64 wrapper = agent >> 16;
-    if (local.mem[wrapper] != ERA) return 0;
+    call_view call;
+    if (packed) call = inspect_app(local.links[wrapper / 2]);
+    else if (local.mem[wrapper] != ERA) return 0;
     u64 slot = wrapper, left = 0, right = 0;
     unsigned first = 0, second = 0;
     for (unsigned pos = 1; pos < entry[0]; pos++, mask >>= 1) {
-        port outer = local.waiting[local.depth - pos];
-        if (RAW(outer) != APP || local.mem[slot + 1] != outer) return 0;
-        slot = outer >> 16;
+        if (packed) slot = call.slots[pos - 1];
+        else {
+            port outer = local.waiting[local.depth - pos];
+            if (RAW(outer) != APP || local.mem[slot + 1] != outer) return 0;
+            slot = outer >> 16;
+        }
         if (!(mask & 1) || RAW(local.mem[slot]) != VAR) continue;
         if (!first) first = pos, left = slot;
         else if (!second) second = pos, right = slot;
     }
     if (!first) return 0;
     unsigned job = 0;
+    cut part;
     if (second && parallel == 1 && !shared_mode && local.budget > 1 && !local.stream_width &&
         !local.sample_slot && !local.split_branch && !quadratic) {
-        cut part;
         if (isolate(&part, local.mem[left], left << 16) && part.first_ref && !has_pending_input(&part) &&
-            isolate(&part, local.mem[right], right << 16) && part.first_ref && !has_pending_input(&part)) {
-            dispatch(reserve_task(), &part, right, 0);
+            isolate(&part, local.mem[right], right << 16) && part.first_ref && !has_pending_input(&part))
             job = second;
-        }
     }
     if (!job && entry[0] == 3 && local.budget > 1 && !reduction) return 0;
+    if (packed) {
+        wrapper = unpack_call(call) >> 16;
+        left = local.waiting[local.depth - first] >> 16;
+        if (job) right = local.waiting[local.depth - job] >> 16;
+    }
+    if (job) dispatch(reserve_task(), &part, right, 0);
     local.mem[wrapper] = ((ref >> 4) << 14) | (job << 9) | (first << 4) | NUM;
     wire(OPR | (STRICT_PAIR << 4) | (wrapper << 16), local.mem[left]);
     local.mem[left] = ERA;
@@ -448,12 +460,17 @@ static port copy_data(cut *copy, port value, unsigned *constructors, unsigned li
 static port branch_cut(cut *part, port right, u64 parent) {
     if (local.allocated + CUT_LIMIT + max_nodes >= pine_cap / 2) return 0;
     u64 input = (right >> 16) - 1;
-    port callee = local.links[input / 2].b;
+    call_view call = inspect_app(local.links[input / 2]);
+    for (unsigned pos = 1; pos < call.count; pos++)
+        separate_argument(local.mem[call.slots[call.count - 1 - pos]]);
+    port callee = call.callee;
     for (unsigned depth = 0; depth < 16 && RAW(callee) == VAR && (callee >> 16 & 1); depth++) {
         pair link = local.links[callee >> 17];
         if (RAW(link.a) != APP) return 0;
-        separate_argument(local.mem[link.a >> 16]);
-        callee = link.b;
+        call = inspect_app(link);
+        for (unsigned pos = call.count; pos; pos--)
+            separate_argument(local.mem[call.slots[pos - 1]]);
+        callee = call.callee;
     }
     if (RAW(callee) != REF || impure[callee >> 4]) return 0;
     expose_product(input);
@@ -488,9 +505,13 @@ static int stream_nested(port agent, u64 parent) {
     for (unsigned depth = 0; depth < 16 && TAG(edge) == VAR && (edge >> 16 & 1); depth++) {
         pair link = local.links[edge >> 17];
         if (RAW(link.a) != APP) break;
-        expose_product(link.a >> 16);
-        separate_argument(local.mem[link.a >> 16]);
-        edge = link.b;
+        call_view call = inspect_app(link);
+        for (unsigned pos = call.count; pos; pos--) {
+            u64 input = call.slots[pos - 1];
+            expose_product(input);
+            separate_argument(local.mem[input]);
+        }
+        edge = call.callee;
     }
     cut head;
     if (!isolate(&head, left, agent) || !head.first_ref || has_pending_input(&head)) return 0;
@@ -518,8 +539,10 @@ static int buffered_recursion(port edge) {
     for (unsigned depth = 0; depth < 17 && RAW(edge) == VAR && (edge >> 16 & 1); depth++) {
         pair link = local.links[edge >> 17];
         if (RAW(link.a) != APP) return 0;
-        if (RAW(local.mem[(edge >> 16) - 1]) == BUF) buffered = 1;
-        edge = link.b;
+        call_view call = inspect_app(link);
+        for (unsigned pos = 0; pos < call.count; pos++)
+            if (RAW(local.mem[call.slots[pos]]) == BUF) buffered = 1;
+        edge = call.callee;
     }
     if (!buffered || RAW(edge) != REF || impure[edge >> 4]) return 0;
     port *def = defs[edge >> 4];
@@ -538,7 +561,7 @@ static void offer(port agent) {
         for (unsigned depth = 0; depth < 16 && RAW(callee) == VAR && (callee >> 16 & 1); depth++) {
             pair link = local.links[callee >> 17];
             if (RAW(link.a) != APP) return;
-            callee = link.b;
+            callee = inspect_app(link).callee;
         }
         if (callee != local.split_branch) return;
     }
@@ -764,6 +787,7 @@ static void finish_task(struct reducer *state) {
     coordinator->interactions += local.interactions;
     if (profiling && local.mem) {
         coordinator->direct_calls += local.direct_calls;
+        coordinator->packed_calls += local.packed_calls;
         coordinator->skipped_binders += local.skipped_binders;
         coordinator->tail_reuses += local.tail_reuses;
         coordinator->collections += local.collections;

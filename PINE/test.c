@@ -27,6 +27,13 @@ static port saturated[] = { 2, 0,
     4, 1, C(0), ERA, V(3, 1), ERA, A(2), I(49), A(3), I(7), V(0, 1), R(1), A(1),
     4, 0, C(1), V(3, 0), V(3, 1), ERA, C(2), O(SUB, 3), C(0), V(0, 0), V(0, 1) };
 
+static port packed[] = { 3, 0,
+    3, 1, C(0), ERA, V(2, 1), ERA, A(2), I(7), V(0, 1), R(1), A(1),
+    6, 1, C(0), ERA, C(1), V(3, 0), V(5, 1), ERA, A(4), V(1, 0), A(5),
+    I(50), A(3), I(1), V(1, 1), R(2), A(2),
+    6, 0, C(0), ERA, C(1), O(SUB, 4), C(2), V(4, 0), C(3), V(5, 0), V(5, 1),
+    V(2, 0), O(SUB, 5), V(3, 0), V(3, 1) };
+
 static port matching[] = { 1, 0,
     6, 1, C(0), ERA, V(1, 1), P(2), V(0, 1), ERA, C(3),
     PINE_NOD(SELECT, 0, 4), V(4, 1), ERA, V(3, 1), I(7), I(42),
@@ -115,12 +122,33 @@ static int check(const char *name, const port *im, const char *want) {
     return bad;
 }
 
+static int check_jobs(const char *name, port hint, port token, u64 expected) {
+    port image[] = { 4, 0,
+        3, 1, C(0), ERA, V(2, 1), ERA, A(2), I(1), V(0, 1), R(1), A(1),
+        12, 3, C(0), ERA, C(1), V(11, 0), V(11, 1),
+        ERA, A(3), I(20), A(4), I(0), V(9, 0),
+        ERA, A(6), I(21), A(7), I(0), V(10, 0),
+        ERA, A(9), V(4, 1), A(10), V(7, 1), A(11), V(1, 0), V(1, 1),
+        R(2), A(2), R(2), A(5), R(3), A(8),
+        4, 1, C(0), ERA, C(1), O(ADD, 3), C(2), V(3, 0), V(3, 1), V(2, 0), V(2, 1),
+        token, ERA,
+        6, 0, C(0), hint, C(1), O(ADD, 4), C(2), V(4, 0), C(3), V(5, 0), V(5, 1),
+        V(2, 0), O(ADD, 5), V(3, 0), V(3, 1) };
+    int failed = check(name, image, "42");
+    if (pine_tasks == expected) return failed;
+    fprintf(stderr, "%s dispatched %llu tasks, expected %llu\n", name,
+            (unsigned long long)pine_tasks, (unsigned long long)expected);
+    return 1;
+}
+
 int main(void) {
     pine_cap = 128;
     pine_ffi[63] = make_nested;
     int failed = check("case", matching, "42");
     failed += check("entry", saturated, "42");
     if (pine_itrs != 7) failed++;
+    failed += check("pack", packed, "42");
+    if (pine_itrs != 12) failed++;
     failed += check("gc", nested, "(! (42 (\"x\" 7)))");
     if (shared->rc != 1) {
         fprintf(stderr, "gc: expected one surviving buffer reference\n");
@@ -154,7 +182,12 @@ int main(void) {
         failed++;
     }
     pine_cap = 16384;
+    setenv("PINE_SHARED", "0", 1);
+    failed += check_jobs("strict", ERA | 16, I(0), 1);
+    failed += check_jobs("private token", ERA | 16, TOK, 0);
     setenv("PINE_SHARED", "1", 1);
+    failed += check_jobs("packed jobs", ERA, I(0), 1);
+    failed += check_jobs("shared token", ERA, TOK, 0);
     failed += check("sites", nested_adds, "42");
     if (pine_tasks != 1) {
         fprintf(stderr, "failed outer addition suppressed the inner split\n");

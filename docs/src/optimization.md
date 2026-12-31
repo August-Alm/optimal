@@ -103,6 +103,48 @@ The producer must match its last argument or return an `if` result. The
 pass requires direct self-recursion, considers at most 64 distinct pairs
 and rejects a fused body larger than the two inputs together.
 
+## Compacting suspended calls
+
+Consider `f a b c` in the tail of a list. The tail might never be read,
+but building the list cell normally allocates four `APP` nodes: one for
+the definition's erased wrapper and one for each argument. Even when
+PINE can skip the lambda binders at call time, it has already paid for
+those applications.
+
+PINE can instead store the suspended call in two nodes
+inside a direct-entry template. The horizontal wire joins their principal
+ports. The label on `PAIR` identifies `f`; the mark on `APP` distinguishes
+this interaction from ordinary application. `r` is the destination of the
+result, here the tail of the list cell.
+
+```text
+	PAIR[f] ----- APP[packed]
+	 /   \         /   \
+	a     b       c     r
+```
+
+Why is this legitimate? Suppose `f` expands, after its unused wrapper,
+to `fun x => fun y => fun z => B`. Each ordinary `LAM`-`APP` interaction
+connects one argument to its binder and exposes the next application.
+After three interactions the wires join `a` to `x`, `b` to `y`, `c` to `z`,
+and the result of `B` to `r`. The packed rule makes exactly those four
+connections to a fresh instance of the same body. Any duplicators or
+erasers at the binders are still there. No argument has to be evaluated,
+and if nobody demands the tail, the body need never be instantiated.
+
+For two arguments the second `PAIR` field is unused; for one, a `REF`
+meets the marked `APP` directly. Packing requires a known definition,
+an erased wrapper and an uninterrupted application for every binder.
+Partial calls keep their ordinary representation.
+
+Both parallel schedulers can read the callee and argument locations from
+the packed call. In particular, a definition that performs I/O must not
+look pure just because its `REF` has become a `PAIR` label. Copying a task
+preserves the label and both nodes. Only when the strict-argument rule
+needs to suspend the caller does PINE rebuild the application chain: the
+rule stores its continuation in the erased wrapper. Rebuilding restores
+the same argument wires and result destination without evaluating them.
+
 ## Inferring demand
 
 OptML is non-strict. An argument may be evaluated early when the compiler
