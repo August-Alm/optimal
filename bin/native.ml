@@ -176,6 +176,7 @@ int main(int argc, char **argv) {
 |}
 
 let build source output loops image =
+  Option.iter (Path_demand.report image) (Sys.getenv_opt "OPTIMAL_MODAL_PATHS");
   (match Sys.getenv_opt "OPTIMAL_MODAL" with
   | Some (("1" | "sites") as mode) -> Modal.report ~sites:(mode = "sites") image
   | _ -> ());
@@ -229,6 +230,48 @@ let build source output loops image =
           code code (if loop.arity > 2 then "String" else "Int")
           (if loop.arity > 1 then "Int" else "Ignored") code) entries);
     write "program.c" (fun channel ->
+      if Sys.getenv_opt "OPTIMAL_MODAL_TRANSITIONS" = Some "1" then begin
+        let rules = Path_demand.Transitions.compile image in
+        output_string channel "#define PINE_TRANSITIONS 1\n";
+        let emit_rules name rules =
+          Printf.fprintf channel "static const unsigned char %s[%d][7] = {\n" name (Array.length rules);
+          Array.iteri (fun key -> function
+            | None -> ()
+            | Some Path_demand.Transitions.{tags; fields} ->
+              let arity = Array.length tags in
+              Printf.fprintf channel "[%d]={%d" key arity;
+              Array.iteri (fun position tag -> Printf.fprintf channel ",%d,%d" tag fields.(position)) tags;
+              output_string channel "},\n") rules;
+          output_string channel "};\n" in
+          emit_rules "demand_rules" rules;
+          emit_rules "demand_forward" (Path_demand.Transitions.forwarded image rules);
+          Printf.fprintf channel "static const struct distribution { unsigned splitter, outer, inner, output; } distributions[%d] = {\n" (Array.length image);
+          Array.iteri (fun key -> function
+            | None -> ()
+            | Some Path_demand.Transitions.{splitter; outer; inner; output} ->
+              Printf.fprintf channel "[%d]={%d,%d,%d,%d},\n" key splitter outer inner output)
+            (Path_demand.Transitions.distributions image);
+          output_string channel "};\n";
+        let transfers = Path_demand.Transitions.transfers image in
+        Printf.fprintf channel "static const unsigned char demand_transfer[%d][2][8] = {\n" (Array.length transfers);
+        Array.iteri (fun key parameters -> Array.iteri (fun formal branches ->
+          Array.iteri (fun branch Path_demand.Transitions.{root; on_field} ->
+            Printf.fprintf channel "[%d][%d]={%d,%d" key branch (formal + 1) root;
+            Array.iter (Printf.fprintf channel ",%d") on_field;
+            output_string channel "},\n") branches) parameters) transfers;
+        output_string channel "};\n";
+        let steps = Path_demand.Transitions.recursive image transfers in
+        Printf.fprintf channel "static const struct demand_step { unsigned consume, tag, side, recurse; } demand_steps[%d][2][2] = {\n" (Array.length steps);
+        Array.iteri (fun key branches -> Array.iteri (fun branch fields ->
+          Array.iteri (fun side step ->
+            let emit = Printf.fprintf channel "[%d][%d][%d]={%u,%u,%u,%u},\n" key branch side in
+            match step with
+            | Path_demand.Transitions.Stop -> ()
+            | Consume target -> emit (target + 1) 0 0 0
+            | Return (tag, field, recursive) ->
+              emit 0 tag (if field = Path_demand.First then 0 else 1) (Bool.to_int recursive)) fields) branches) steps;
+        output_string channel "};\n"
+      end;
       output_string channel "#include <time.h>\n#define PINE_EXTENSIONS \"loops.h\"\n#include \"PINE/pine.c\"\nstatic const port image[] = {\n";
       In_channel.with_open_bin (path "program.pine") (fun input ->
         let bytes = Bytes.create 8 in

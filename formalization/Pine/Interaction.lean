@@ -52,7 +52,10 @@ inductive Commute : Agent → Agent → (Side → Agent) → (Side → Agent) �
   | app (label : Nat) : Commute .app (.sup label)
       (fun side => match side with | .first => .dup label | .second => .sup label)
       (fun _ => .app)
-    | opr (op : Op) (flipped : Bool) (label : Nat) : Commute (.opr op flipped) (.sup label)
+  | swi (label : Nat) : Commute .swi (.sup label)
+      (fun side => match side with | .first => .dup label | .second => .sup label)
+      (fun _ => .swi)
+  | opr (op : Op) (flipped : Bool) (label : Nat) : Commute (.opr op flipped) (.sup label)
       (fun side => match side with | .first => .dup label | .second => .sup label)
       (fun _ => .opr op flipped)
 

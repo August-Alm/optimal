@@ -1,0 +1,25 @@
+import Stdlib
+open Stdlib
+
+def guard (n: int): int = if n == 100 then guard n else n
+
+def rebuild (xs: list<int>): list<int> =
+  match xs with
+  | List.Nil => List.Nil
+  | List.Cons x rest => List.Cons x (rebuild rest)
+
+def inspect (xs: list<int>): int =
+  match xs with
+  | List.Nil => 0
+  | List.Cons x rest => (x + guard x) + inspect rest
+
+def twice (xs: list<int>): int =
+  let first = inspect (rebuild xs)
+  if first == 0 then 0 else first + inspect (rebuild xs)
+
+def main: io<unit> =
+  do Io
+    let! args = Io.get_args
+    let n = Option.get_or 98 (Option.bind (List.head args) Int.parse)
+    let result = if n == 0 then 0 else twice (List.Cons n (List.Cons 2 (List.Cons (n + 1) List.Nil)))
+    return! Io.put_str (Int.to_string result)

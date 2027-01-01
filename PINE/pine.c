@@ -54,6 +54,9 @@ struct reducer {
     port sample_left, sample_right;
     unsigned stream_base, stream_width, stream_right, nested_stream;
     port split_branch;
+#ifdef PINE_TRANSITIONS
+    struct { u64 slots[3]; unsigned tags[3], pending, fields; } observation;
+#endif
     struct task *outstanding[MAX_WORKERS];
     struct task *blocked;
     int remote;
@@ -62,6 +65,23 @@ struct reducer {
 static _Thread_local struct reducer primary, *current;
 #define local (*current)
 
+#ifdef PINE_TRANSITIONS
+enum { CASE_SITES = 65536 };
+static _Atomic u64 case_sites[CASE_SITES];
+static port *observed_heap;
+static u64 projections[5], producer_vetoes;
+static int modal_gated;
+
+static inline void forget_guard(u64 slot) {
+    if (observed_heap == local.mem)
+        atomic_store_explicit(&case_sites[(slot >> 1) % CASE_SITES], 0, memory_order_relaxed);
+    if (!local.observation.pending) return;
+    for (unsigned pos = 0; pos < 3; pos++)
+        if ((local.observation.pending & (1u << pos)) && local.observation.slots[pos] == slot)
+            local.observation.pending = 0;
+}
+#endif
+
 static void die(const char *s) { fprintf(stderr, "pine: %s\n", s); exit(1); }
 
 static inline u64 allocate_node(int reserved) {
@@ -69,11 +89,17 @@ static inline u64 allocate_node(int reserved) {
     if (local.fl) {
         u64 n = local.fl;
         local.fl = local.mem[n];
+    #ifdef PINE_TRANSITIONS
+        forget_guard(n);
+    #endif
         if (reserved) local.credit--;
         return n;
     }
     if (reserved) die("shared allocation exceeded reservation");
     if (local.top == pine_cap) die("out of memory");
+#ifdef PINE_TRANSITIONS
+    forget_guard(local.top);
+#endif
     return (local.top += 2) - 2;
 }
 
@@ -685,6 +711,9 @@ static inline void instantiate(port *d) {
     allocate_nodes(nn);
     for (u64 i = 0; i < nn; i++) {
         u64 slot = local.loc[i];
+    #ifdef PINE_TRANSITIONS
+        forget_guard(slot);
+    #endif
         port first = rel(t[2 * i]);
         port second = rel(t[2 * i + 1]);
         local.mem[slot] = first;
@@ -723,6 +752,54 @@ static port unpack_call(call_view call) {
     return app;
 }
 
+#ifdef PINE_TRANSITIONS
+static _Atomic u64 transition_hits, transition_stops, transition_entries, transition_fields;
+static u64 first_advance_hits, last_advance_hits;
+
+static void observe_entry(u64 key, u64 arity, const port *inputs, port result) {
+    if (key >= sizeof demand_rules / sizeof *demand_rules) return;
+    if (observed_heap == local.mem && RAW(result) == VAR &&
+        (demand_transfer[key][0][0] || demand_transfer[key][1][0])) {
+        u64 node = local.loc[result >> 17] >> 1;
+        atomic_store_explicit(&case_sites[node % CASE_SITES], (node << 32) | (key + 1), memory_order_release);
+    }
+    if (!profiling) return;
+    const unsigned char *rule = demand_rules[key];
+    if (!arity || arity != rule[0]) return;
+    atomic_fetch_add_explicit(&transition_entries, 1, memory_order_relaxed);
+    local.observation.pending = 0;
+    unsigned fields = 0, pending = 0;
+    for (unsigned pos = 0; pos < arity; pos++) {
+        unsigned tag = rule[1 + 2 * pos];
+        if (!tag) continue;
+        port input = inputs[pos + 1];
+        if (KIND(input) != (CASE | 2 << 4)) return;
+        local.observation.slots[pos] = local.loc[input >> 17];
+        local.observation.tags[pos] = tag;
+        pending |= 1u << pos;
+        fields |= rule[2 + 2 * pos] << (2 * pos);
+    }
+    local.observation.fields = fields;
+    local.observation.pending = pending;
+}
+
+static inline void observe_case(u64 slot, u64 tag) {
+    if (!local.observation.pending) return;
+    for (unsigned pos = 0; pos < 3; pos++) {
+        unsigned bit = 1u << pos;
+        if (!(local.observation.pending & bit) || local.observation.slots[pos] != slot) continue;
+        if (tag != local.observation.tags[pos]) {
+            local.observation.pending = 0;
+            atomic_fetch_add_explicit(&transition_stops, 1, memory_order_relaxed);
+        } else if (!(local.observation.pending &= ~bit)) {
+            atomic_fetch_add_explicit(&transition_hits, 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&transition_fields, __builtin_popcount(local.observation.fields), memory_order_relaxed);
+        }
+        return;
+    }
+}
+#endif
+
 static inline void enter_packed(port app, port peer) {
     u64 key = KIND(peer) >> 4, last = app >> 16;
     port *entry = entries[key], *body = entry + 1;
@@ -734,6 +811,9 @@ static inline void enter_packed(port app, port peer) {
         local.skipped_binders += entry[0];
     }
     instantiate(body);
+#ifdef PINE_TRANSITIONS
+    observe_entry(key, entry[0] - 1, inputs, body[2]);
+#endif
     if (entry[0] > 2) {
         u64 first = peer >> 16;
         wire(local.mem[first], rel(inputs[1]));
@@ -813,6 +893,9 @@ static void enter(u64 key, port app) {
         }
     }
     instantiate(body);
+#ifdef PINE_TRANSITIONS
+    observe_entry(key, count - 1, inputs, body[2]);
+#endif
     slot = app >> 16;
     for (u64 pos = 0; pos < count; pos++) {
         wire(local.mem[slot], rel(inputs[pos]));
@@ -840,6 +923,20 @@ static void shared_stop(void);
 static int pipeline_enabled(void);
 static void try_shared_fan(port agent);
 static int shared_reserve(void);
+static void start_tracking(const char *modal) {
+    modal_start(modal);
+#ifdef PINE_TRANSITIONS
+    local.observation.pending = 0;
+    transition_hits = transition_stops = transition_entries = transition_fields = 0;
+    observed_heap = (profiling || modal_gated) && modal_advance ? local.mem : NULL;
+    if (observed_heap) {
+        for (unsigned index = 0; index < CASE_SITES; index++) atomic_store(&case_sites[index], 0);
+        memset(projections, 0, sizeof projections);
+        producer_vetoes = 0;
+    }
+#endif
+}
+
 #include "parallel.h"
 
 // Each slot is read just before it is linked: an earlier link may have changed it.
@@ -893,6 +990,10 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
             }
             if (local.credit < max_nodes + 4 && !shared_reserve()) break;
         } else if (local.allocated >= local.threshold) sweep(1);
+    #ifdef PINE_TRANSITIONS
+        if (parallel == 1 && modal_gated && modal_state.depth && local.depth <= modal_state.depth)
+            modal_state.depth = 0;
+    #endif
         pair next = demand(root, parallel);
         port a = next.a, b = next.b;
         if (!b) break;
@@ -975,7 +1076,15 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
         }
         u64 blocked_ticket = 0;
         if (modal_advance && parallel == 1 && shared_mode && !local.lane && !local.worker_id &&
-            RAW(a) == DUP && RAW(b) == PAIR && modal_retry(a, &b, &blocked_ticket)) continue;
+            RAW(a) == DUP && RAW(b) == PAIR && modal_retry(a, &b, &blocked_ticket)) {
+#ifdef PINE_TRANSITIONS
+            if (profiling) {
+                last_advance_hits = atomic_load_explicit(&transition_hits, memory_order_relaxed);
+                if (modal_state.advances == 1) first_advance_hits = last_advance_hits;
+            }
+#endif
+            continue;
+        }
         if (RAW(a) != DUP && modal_handle(b)) b = modal_open(b, parallel == 2);
         if (RAW(b) >= CON && TAG(a) < TAG(b)) { port t = a; a = b; b = t; }
         u64 x = a >> 16, y = b >> 16;
@@ -984,6 +1093,9 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
             if (RAW(a) == CASE && RAW(b) == PAIR) {
                 u64 count = KIND(a) >> 4, tag = KIND(b) >> 4;
                 if (!count || tag > count || (!tag && count != 1)) die("invalid constructor tag");
+#ifdef PINE_TRANSITIONS
+                observe_case(x, tag);
+#endif
                 if (tag) tag--;
                 port handlers = local.mem[x];
                 while (count > 1) {
@@ -1188,10 +1300,19 @@ port pine_run(void) {
     select_entries(!packing || strcmp(packing, "0"));
     const char *modal = getenv("PINE_MODAL");
     modal_admission = modal && !strcmp(modal, "1");
-    modal_start(modal);
-    start_workers();
+    start_workers(modal);
     run(0);
     stop_workers();
+#ifdef PINE_TRANSITIONS
+    if (profiling) fprintf(stderr, "transitions entries=%llu hits=%llu stops=%llu fields=%llu\n",
+        atomic_load(&transition_entries), atomic_load(&transition_hits), atomic_load(&transition_stops), atomic_load(&transition_fields));
+    if (profiling && modal_state.advances)
+        fprintf(stderr, "transition-hits-at-advance first=%llu last=%llu\n", first_advance_hits, last_advance_hits);
+    if (profiling && observed_heap)
+        fprintf(stderr, "projection direct=%llu downstream=%llu guarded=%llu recursive=%llu unknown=%llu vetoed=%llu\n",
+            projections[1], projections[2], projections[3], projections[4], projections[0], producer_vetoes);
+    observed_heap = NULL;
+#endif
     if (profiling && modal_state.arena)
         fprintf(stderr, "modal=%s snapshots=%llu conversions=%llu advances=%llu deferred=%llu cells=%llu floor=%llu\n",
                 modal, modal_state.snapshots, modal_state.conversions, modal_state.advances,

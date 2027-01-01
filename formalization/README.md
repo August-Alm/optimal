@@ -443,6 +443,224 @@ import Pine.Observation
 queries at either output, including any tracked reduct of that output.
 It does not require storing or even naming an immutable handle.
 
+### Demand before observation
+
+`Pine.Demand` asks when a pure query may probe a field path before running.
+`Query.before_iff` gives the exact criterion for a fixed partial reader:
+whenever the original query succeeds, the probe must succeed too. A probe
+exposes the layer at the path, not the entire subtree. Here `none` denotes
+an unavailable layer or failed observation, not a timeout in a running VM.
+
+`Query.requiresPath` gives a sufficient test independent of the reader.
+Take the union of requirements at arithmetic and the intersection across
+tag alternatives. Descending through a field requires that particular
+side. `Query.advance` proves equality with ordinary `Query.run` when this
+test succeeds. The examples show why the converse fails for a known tag
+and why probing an unused sibling can lose an otherwise successful read.
+
+`Pine.Prefix` distinguishes visiting a site from returning an equal value.
+`Query.visits` records sites in the left-to-right order of `Query.run`.
+`Query.visits_required` proves that on success the endpoint of every
+required path occurs in this trace. `Prefix.no_unconditional_advancement`
+refutes the same statement without success: if the left operand is
+unavailable, a defined right operand need not be visited. Even on success
+the right probe is not an ordered prefix (`Prefix.not_prefix`), although
+the partial results agree (`Prefix.same_result`). These are finite query
+results, not a simulation theorem for the native scheduler.
+
+The query must itself be demanded. A blocked certificate does not provide
+such a query. These results do not cover effects, reordering failures,
+mapping a graph residual to a path, or termination of the C demand stack.
+
+### Termination under reordering
+
+`Pine.Schedule` makes the work behind a layer explicit. A producer can
+finish or request another site and branch on the returned layer. The
+program can contain cycles. `Built` records finite successful publications
+starting from an empty cache; it does not require every producer to finish.
+`Request` uses the current cache, required paths, known constructors and
+either strict arithmetic operand. It cannot pick an unknown alternative.
+
+`Schedule.from_empty` proves that every maximal publication schedule
+returns the ordinary word. Each publication removes a missing entry from
+the ordinary witness. `Schedule.Refines.termination` lifts this to machines
+whose intervening steps preserve the logical cache and decrease a local
+measure. The measure may reset after a publication.
+
+`Pine.Chase` instantiates this result. Starting a request, chasing one
+dependency and publishing a layer are distinct moves. `earlier` proves
+that every missing dependency occurs strictly earlier in the ordinary
+construction. Only the proof measure uses that order, never `Move`.
+`Schedule.chase_terminates` needs no fuel, fairness or termination premise
+for the reordered run. This is a pure logical-site evaluator, not a proof
+that C rewiring, compiled demand projections and fused calls implement it.
+
+### Backward demand through sharing
+
+`Pine.Backward` describes uses of one site in a pure partial reader.
+`Use.accepts` states what successful consumption entails. `Use.needs`
+tests one candidate path. Two independently required uses (`both`) must
+both succeed, so either use can justify a probe. An unresolved alternative
+can succeed through either branch, so both must require the probe. An
+unused output provides no evidence, even for the root.
+
+`field` consumes a matching path component. `enclosed` adds one when the
+site is a child of a known parent. `selectedPair_accepts` connects field
+uses to the two children of an exposed pair. `Use.sound` and
+`Use.sharedPath_sound` prove availability of the required path conditional
+on successful uses. Merely finding a wire to a second consumer does not
+establish this premise. In particular, the graph-to-use extraction and
+the C scheduler's implementation of a probe are not verified here.
+
+### Recursive observations
+
+`Pine.Recursive` represents demand by a state and a transition for each
+constructor tag and side. `none` means no observation; a present state
+requires a layer. `needs` follows a finite route, even for a cyclic machine.
+`Known` checks the ancestors, not the target. `sound` proves availability
+of the target from those tags and a finite `Accepts` derivation. A cycle
+alone supplies no such derivation.
+
+`compile` and `infer` transform an output machine into input requirements
+for a small language of constructor clauses. Fields can be ignored,
+inspected, forwarded, mapped lazily or passed to a strict recursive call.
+`inferred` derives input acceptance from `Evaluates` and output acceptance.
+Forcing a call to return a layer is distinct from demanding its payload.
+`RecursiveExamples` checks branching recursion, a missing payload and two
+different consumers of the same lazy transformation.
+
+The OCaml diagnostic `OPTIMAL_MODAL_PATHS` names a JSON file containing
+`[definition, parameter, resultPath, inputPath]` rows for a native build.
+Parameters start at 1 after the erased binder. Each path is an array of
+`[tag, side]` edges (0 left, 1 right); `[]` requests the root. A true
+answer is conditional on the given result observation and known input
+ancestors. False includes unsupported graphs and exhausted fuel. This
+query on compiler templates is not a verified translation to the clause
+language and does not change scheduling.
+
+### Downstream observations
+
+`Pine.Paired.required` treats a strict accumulator fold over two inputs.
+`Aligned depth` requires a nonempty constructor on both sides through the
+requested position. When the result exists, both payloads there must be
+numbers. `strict` proves that the fold cannot discard a missing accumulator.
+Either side can end the traversal; the first can even stop it before the
+second is inspected. The theorem does not assume equal lengths.
+
+`OPTIMAL_MODAL_PATHS` also accepts rows of the form
+`["trace", definition, resultSlot, fuel, watchedDefinition, instance, bindings]`.
+The result slot names the wire to start reading; bindings are `[slot, integer]`
+pairs in that definition. `Path_demand.Trace` follows the pure template
+fragment with lazy arguments, including applications of captured functions.
+`modal-use` reports result paths inspected on a watched call, numbered in
+entry order from 1 (instance 0 selects all). Only use traces that finish
+with a successful `modal-trace` result; `unknown` invalidates partial logs.
+This is input-dependent diagnostic evaluation, not a static summary or an
+oracle for a live fan. Call numbers do not identify runtime residuals.
+
+### Conditional products
+
+`Pine.Distribution` models a finite outer spine of partial rows. `peel`
+transports a common prefix through a successful split. Under `Uses`, a
+consumer that inspects the next row and strictly folds each returned
+column against a fixed operand, `shape` needs only the preceding columns.
+`payload` also requires the current column and a nonempty opposite operand,
+then applies `Paired.required`. The stopping examples permit a missing head.
+The model assumes the consumer relation; it does not verify extraction or
+the live fan routing used to recognize it.
+
+### Residual identity
+
+`Pine.Advance` follows tagged fields and labelled fan sides to a unique
+physical port. `Path.transport` moves this path through a rewrite when
+its intermediate nodes survive and both endpoints have images.
+`Path.numeric` derives survival for a ready arithmetic redex and locates
+the resulting word. `cross` identifies the selected fan side behind a
+field after an open pair commutes. These are local facts, not termination
+or a bound on an arbitrary sequence of scheduled interactions.
+
+`Pine.Labels` interprets a finite fan walk with a stack of sides per
+label. `cancel_walk` replaces equal DUP/SUP hops by a splice.
+`commute_walk` exchanges unequal hops across a physical square. Both
+preserve the mapped endpoint and remaining stacks for the selected route.
+`unresolved` shows that an unrelated DUP cannot supply a missing SUP
+choice, even without assumptions on the two exits. This interpretation
+is a local routing invariant, not a rule for admitting suspended work.
+
+`Pine.Operator` extends this interpretation to OPR/SUP distribution.
+`Labels.operator_routes` follows the new result SUP to an operator with
+the original opcode and orientation. Its principal input sees the remaining
+choices, while the operand DUP restores the entire incoming context.
+`Labels.operator_observation` preserves partial numeric observations for
+addition, subtraction, multiplication, equality and signed less-than when
+the selected input and other operand have mapped peers with agreeing reads.
+It needs no information about the unselected branch. Without a choice both
+observations are unresolved. Native SWI selects an arm rather than reading
+two numbers and is outside this theorem.
+
+`Pine.Switch` represents SWI as a separate agent sharing the OPR/SUP
+square geometry. `Labels.switch_observation` follows the label to a test
+with the remaining choices, then uses zero/nonzero to select a field of
+the branch pair with the original choices restored. Only the selected
+test and, if it returns a word, the selected arm need agreeing reads at
+mapped peers. `unused_arm` allows the other arm to be unavailable.
+`direct_delayed` compares an immediate untagged PAIR read with delivery
+by a SELECT/PAIR splice, assuming the selector is already wired to the
+chosen output. It does not prove that suspended work reaches that splice.
+
+`Pine.Select` composes the two steps observed after delayed selector
+creation. Given the initial SELECT wiring and its retention as the next
+splice's negative agent, `Labels.select_delivery` derives which untagged
+PAIR the DUP/PAIR square supplies. The same CASE consumer reaches a DUP
+for the test-selected field, with the original label and side. Given
+images of that field's peer across both steps, `Labels.select_walk`
+reaches its residual and pushes the fan side, not the test arm. Neither
+field needs to be a completed value. This describes a particular sequence,
+not a guarantee that demand schedules it.
+
+`Labels.case_after_fan` follows a retained binary CASE through the next
+tagged DUP/PAIR crossing and dispatch. It derives the selected constructor,
+handler result socket and both payload fan routes without `Offers` for
+the fields. Native fused handler application, unary case and immutable
+handle opening are separate implementation steps, not part of this proof.
+
+`Pine.Residual` separates keeping a node from routing a use to a new
+node. `Step.no_reuse` excludes the consumed principals and fresh targets
+from the keep relation. `Retained.agent` preserves the agent along a
+sequence of keep witnesses. `Step.pair_routes` recovers the two distinct
+copies and two distinct field fans from the commutation square, including
+the crossing wire for each (side, field). It needs neither stable fields
+nor a complete value. This proves a local routing fact, not a correspondence
+between C allocation serials and Lean nodes.
+
+The diagnostic row `["arguments", root, slot, fuel, bindings, queries]`
+observes formal arguments. Each query is `[chain, parameter, depth]`;
+the chain lists callees from the caller just inside the root through the
+target, and the parameter is one-based. `modal-unique` checks for a single
+syntactic reference at each step. `modal-enter` numbers actual activations
+per query, including calls that ignore the argument. `modal-argument` gives
+the query, activation and observed route. Never union different activations
+to justify a use. The experiment requires a completed walk, a unique chain,
+exactly one activation and a matching tagged path. These conditions alone
+do not establish that a particular live edge is that formal.
+
+### Compact conditional observations
+
+`Pine.Runs` indexes bounds by a tagged initial edge, optional repeated
+edge and optional final field. `extend` proves that accepting just the
+next observed length preserves support at every smaller positive length.
+`probe` connects this invariant to `Recursive.sound` given a successful
+observation and known ancestor tags. A repeated edge and a final payload
+have independent bounds. This does not justify extrapolation.
+
+The compiler diagnostic accepts `"runs"` in place of `"arguments"`.
+It cuts recognized strict recursive accumulator calls, observing the
+actual accumulator but leaving the returned number opaque. An unknown
+switch test aborts the diagnostic. Only completed walks with a unique
+syntactic chain and one seen activation emit rules. This is an
+input-dependent experiment: skipped activations, translation from
+templates and the physical work of a fan are not covered by the proof.
+
 ### Operational admissibility
 
 `import Pine.Operational` adds direct consumers without importing the heap

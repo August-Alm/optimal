@@ -16,7 +16,7 @@ inductive Side where
   deriving DecidableEq, Repr
 
 inductive Op where
-  | add | sub | mul
+  | add | sub | mul | eq | lt
   deriving DecidableEq, Repr
 
 abbrev Word := BitVec 60
@@ -26,23 +26,28 @@ def Op.eval (op : Op) (left right : Word) : Word :=
   | .add => left + right
   | .sub => left - right
   | .mul => left * right
+  | .eq => if left = right then 1 else 0
+  | .lt => if left.toInt < right.toInt then 1 else 0
 
 inductive Agent where
   | lam | app
   | dup (label : Nat) | sup (label : Nat)
   | ref (key : Nat) | num (value : Word)
   | opr (op : Op) (flipped : Bool)
+  | swi
   | pair (tag : Nat)
   | case2 | select | erase | void
   deriving DecidableEq, Repr
 
 def Agent.principal : Agent → Polarity
-  | .app | .dup _ | .opr .. | .case2 | .select | .erase => .neg
+  | .app | .dup _ | .opr .. | .swi | .case2 | .select | .erase => .neg
   | .lam | .sup _ | .ref _ | .num _ | .pair _ | .void => .pos
 
 def Agent.aux : Agent → Side → Option Polarity
   | .ref _, _ | .num _, _ | .erase, _ | .void, _ => none
   | .case2, .first => some .neg
+  | .swi, .first => some .neg
+  | .swi, .second => some .pos
   | .case2, .second | .select, _ => some .pos
   | .lam, .first | .app, .second | .opr .., .second | .dup _, _ => some .pos
   | .lam, .second | .app, .first | .opr .., .first | .sup _, _ | .pair _, _ => some .neg

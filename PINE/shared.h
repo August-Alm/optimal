@@ -1182,6 +1182,9 @@ static void try_shared_fan(port agent) {
 }
 
 static void shared_offer(port agent) {
+#ifdef PINE_TRANSITIONS
+    if (modal_gated && modal_state.depth) return;
+#endif
     u64 slot = agent >> 16, code = KIND(agent) >> 4;
     if (code >= SWI || TAG(local.mem[slot]) != VAR || local.epoch < local.retry_epoch[code]) return;
     if (local.allocated + workers * (max_nodes + 261) >= pine_cap / 2) return;

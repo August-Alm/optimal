@@ -238,6 +238,14 @@ is safe.** A blocked field need not be demanded by the program. Forcing it
 can change termination, errors or effects. The cap of 65,536 requests is
 not a bound on the work of one request. Neither mode is enabled by default.
 
+A concrete counterexample is `twice (List.replicate n (spin n + n))`,
+where `twice` tests for a nonempty list twice and `spin 100` recurses
+forever. At `n = 100` the tag tests should return without evaluating
+the head. With `PINE_SHARED=1` the current `advance` rule can enter that
+loop. Purity and demand for the list itself are both insufficient. See
+[field-path demand](../formalization/Pine/Demand.lean) for the pure
+observation criterion, which the experimental scheduler does not enforce.
+
 The coordinator writes the arena before publishing work. Workers only read
 completed cells. Handles use the immortal buffer representation internally;
 do not pass them to foreign code. The arena reserves 48 MiB, is released
@@ -347,6 +355,88 @@ the scheduler lock without visiting each node. Group metadata is valid only
 for that prefix and only until the next rendezvous. `refills` counts shared
 reservation requests, `batched` counts nodes handed out in whole groups,
 and `parallel_sweeps` counts collections using the worker pool.
+
+#### Conditional demand and gated advancement
+
+Before pushing a gated request the coordinator rechecks the tagged route,
+reciprocal connections, outermost forwarding fan and final producer result
+socket. Route validation has a separate 65536-visit limit. Shared worker
+offers are suppressed until demand returns to the saved fan. A request
+can leave a pending result (for example, a CASE after one call unfolds);
+it does not promise a completed constructor or a bound on reduction work.
+
+Gated work need not be a prefix of ordinary demand. In
+`test/advance_order.opt`, compiled with transitions and run with four
+workers and `PINE_SHARED=1`, input 98 returns 796 in both snapshot and
+gated modes. Gated evaluates the last addition before the first guard;
+snapshot reaches the guard first. At 100 the first guard loops, so
+ordinary evaluation never reaches that addition. Use a process timeout
+for that input. This is extra work, not a demonstrated change in result
+or termination. The gate is experimental.
+
+Serial and forced-private runs skip snapshot arena and case-site setup.
+Automatic scheduling retains sites until the pool choice is known, then
+stops tracking if it selects private workers. Ordinary fold profiling
+remains available independently of the advancement gate.
+
+Recursive matches include a conditional product pattern. The compiler
+checks the base and recursive constructor wiring for a traversal that
+distributes two fields into rebuilt structures and recurs on the second.
+The runtime checks the pending calls and consumer sockets. To reach the
+next shape it requires every preceding layer across all siblings; to use
+a payload it also checks the current layer and a shared immutable opposite
+operand for a strict paired fold. This check follows existing pairs and
+forwarding fans only, with a 65536-visit budget. A short sibling, missing
+tag or exhausted budget cannot establish the common prefix.
+
+Set `OPTIMAL_MODAL_TRANSITIONS=1` when compiling with `--native`, then
+run the generated executable with `PINE_PROFILE=1` for diagnostics.
+`PINE_MODAL=advance` still profiles without enforcing the result.
+`PINE_MODAL=gated` enforces a positive projection and a separate producer
+check before pushing the request. It works without profiling. A binary
+compiled without transition metadata falls back to `snapshot` in this mode.
+
+**Experimental, for controlled pure workloads only.** The checks are not
+a general guarantee of termination, effect safety or correct fan residuals.
+Neither mode is enabled by default.
+
+The compiler recognizes direct strict accumulator folds of up to three
+arguments. It emits constructor guards and masks for fields used by the
+strict update. At packed or direct entry the reducer binds guards to the
+instantiated binary CASE nodes. Ordinary dispatch supplies the tags.
+`entries` counts tracked calls, `hits` counts complete matches, `stops`
+counts tag mismatches, and `fields` counts selected fields across hits.
+Unresolved entries contribute neither hits nor stops. Each reducer tracks
+one pending call; replacement, slot reuse, indirect sockets and work
+transfers can lose coverage. No demand is inferred from a missing match.
+
+With experimental advancement, `transition-hits-at-advance` samples the
+global hit count at the first and last advances. These are timing markers,
+not evidence about a particular request. Profiling adds shared counters;
+do not use these builds to measure scheduler speed.
+
+`projection` classifies the blocked path immediately before each
+experimental advance. `direct` means the selected branch requires the
+field even for an outer observation. `downstream` means the next waiting
+case requires a result field which transfers to that input field.
+`guarded` additionally follows a packed two-argument wrapper and checks
+the constructor of its opposite operand through already exposed fans.
+The compiler derives these masks from the templates, including strict
+formatting and concatenation. No diagnostic evaluation is needed.
+
+`recursive` follows strict calls and selected fields forwarded directly or
+through a recursive constructor rebuild. Each transition consumes an actual
+tagged edge of the failed scan (at most 512). The reducer uses a bounded
+case-site cache and at most one pending consumer beyond the producer.
+Unsupported paths or missing entries count as `unknown`. A recursive
+result behind an unresolved case is not assumed to have a particular tag.
+
+In `gated`, unknowns fall back to ordinary reduction. `vetoed` counts
+positive matches rejected by the bounded producer-input check, including
+tokens, unclassified calls and exhaustion. It inspects both switch arms,
+not just the one that would be selected. Subtract vetoes from the sum
+of the four positive categories to obtain actual advances. Snapshotting
+of already completed data does not require an advance.
 
 ### Linear channels
 

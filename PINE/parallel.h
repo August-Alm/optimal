@@ -833,8 +833,8 @@ static void classify_definitions(void) {
     } while (changed);
 }
 
-static void start_workers(void) {
-    choosing_pool = linear_enabled = 0;
+static void start_workers(const char *modal) {
+    linear_enabled = 0;
     const char *setting = getenv("PINE_WORKERS");
     char *end;
     long requested = setting ? strtol(setting, &end, 10) : 1;
@@ -843,6 +843,10 @@ static void start_workers(void) {
     workers = (unsigned)requested;
     const char *policy = getenv("PINE_QUADRATIC");
     quadratic = policy && !strcmp(policy, "1");
+    const char *shared = getenv("PINE_SHARED");
+    shared_mode = workers > 1 && shared && !strcmp(shared, "1");
+    choosing_pool = workers > 1 && !shared && !quadratic;
+    start_tracking(shared_mode || choosing_pool ? modal : NULL);
     local.budget = workers;
     reset_offers();
     local.stream_width = local.sample_slot = 0;
@@ -857,11 +861,8 @@ static void start_workers(void) {
     }
     if (workers == 1) return;
     classify_definitions();
-    const char *shared = getenv("PINE_SHARED");
-    shared_mode = shared && !strcmp(shared, "1");
     if (shared_mode) { shared_start(); return; }
-    if (!shared && !quadratic) {
-        choosing_pool = 1;
+    if (choosing_pool) {
         linear_enabled = pipeline_enabled();
         return;
     }
@@ -870,6 +871,10 @@ static void start_workers(void) {
 
 static void private_start(void) {
     choosing_pool = linear_enabled = 0;
+    modal_advance = 0;
+#ifdef PINE_TRANSITIONS
+    observed_heap = NULL;
+#endif
     memset(pool, 0, sizeof pool);
     for (unsigned index = 1; index < workers; index++)
         if (pthread_create(&pool[index].thread, NULL, worker_loop, &pool[index]))
