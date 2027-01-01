@@ -346,6 +346,182 @@ The session and its budgets are existential. This is not an executable strategy
 for choosing probes or fuel, nor a proof that one cyclic graph may be shared
 across recursive activations.
 
+## Modal polarized nets
+
+`Pine` is an independent Lean library. From `formalization`, run
+`lake build Pine`. It does not import the ranked lambda calculus above.
+
+- `Pine.Net` defines finite open nets. Wires are a partial matching of
+   opposite polarities. An unwired port is a boundary only if it exists in
+   the agent signature. `REF` is opaque. Integer operations use 60-bit words.
+- `Pine.Stability` defines `Offers` by finite derivations from numbers,
+   tagged pairs and labelled fan outputs. `Receives` follows one wire to an
+   offer. A stable negative port records evidence about its current input,
+   not a proof that an arbitrary consumer is read-only. `Net.typeOf` is a
+   noncomputable specification, not an inference algorithm.
+- `Pine.Interaction` specifies beta and matching-fan annihilation, unequal
+   fan commutation, fan interactions with functions, pairs and numbers,
+   arithmetic evaluation, operand flipping, operator commutation with SUP,
+   and REF expansion from closed, single-root bodies with fresh fan labels.
+   A label denotes an identity, not a template site.
+- `Pine.Copy` and `Pine.Preservation` prove transport of exact values, not
+   just existence of a certificate. In the DUP/PAIR case the two fresh fans
+   receive the original fields and each column of the commutation square
+   offers the same tagged pair.
+- `Pine.Refinement` proves preservation for a step and for a finite sequence.
+- `Pine.Examples` contrasts a numeric producer with a pending reference,
+   then constructs a complete DUP/NUM step on the numeric graph. The pair
+   observing the fan still offers the pair of sevens after the step.
+
+`Step defs before after` is a witness relating two well-formed nets, not
+an evaluator. It specifies the replacement, an injective renaming of the
+untouched nodes, a disjoint list of fresh nodes and the resulting wiring.
+`Route` follows old wires through zero or more annihilated auxiliary pairs.
+`Step.image` maps an old context port or a replaced socket to its residual
+when one exists. Consumed principal ports and sockets spliced away by
+annihilation have no residual. No stability premise is imposed on a step.
+
+For any such residual, the polarity is unchanged and stable cannot become
+ordinary. The converse is intentionally absent: evaluation can make a
+previously ordinary port stable. `Reduces` follows a chosen port across
+steps even as the number of nodes changes.
+
+```lean
+import Pine
+
+#check Pine.Net.wire_dual
+#check Pine.dup_outputs
+#check Pine.Examples.shared_number
+#check Pine.Examples.pending_reference
+#check Pine.Examples.copyStep
+#check Pine.Examples.copied_number
+#check Pine.Step.offers
+#check Pine.Step.receives
+#check Pine.Step.preservation
+#check Pine.Reduces.preservation
+```
+
+### Modal interfaces and observations
+
+`import Pine.Observation` suffices for the abstract results below. This
+dependency chain has no heap addresses, snapshot implementation or handle
+agents. The two orders answer different questions:
+
+- `PortType.Refines` tracks **evidence** through reduction. On either end
+   of a wire, evidence of stability may be acquired but not lost.
+- `PortType.Subtype` tracks **substitutability**. A stable producer may
+   replace an ordinary producer. A consumer accepting ordinary inputs may
+   replace one requiring stable inputs, not conversely. Duality reverses
+   this order. A requirement is supplied separately, not deduced from the
+   evidence at a negative port.
+
+`Net.Supplies` connects the orders. Supplying stable input is equivalent
+to offering a finite value; `Reduces.supplies` preserves any satisfied
+requirement at a tracked output.
+
+`Query.run` reads numbers, projects fields, branches on tags and combines
+results with 60-bit arithmetic. `Represents.agree` proves that two ways of
+exposing the same data agree on every query. `Net.expose` reads the actual
+net one layer at a time, following fan inputs without reducing a redex.
+Fuel bounds a path, not total work. Insufficient fuel can return `none`;
+the stability proof gives a sufficient bound independent of the query.
+The bound need not be the same after a rewrite.
+
+```lean
+import Pine.Observation
+
+#check Pine.PortType.dual_subtype
+#check Pine.Net.stable_supply
+#check Pine.Reduces.supplies
+#check Pine.Represents.agree
+#check Pine.Net.stable_observation
+#check Pine.Net.modal_contraction
+```
+
+`Net.modal_contraction` compares queries at a certified fan input with
+queries at either output, including any tracked reduct of that output.
+It does not require storing or even naming an immutable handle.
+
+### Operational admissibility
+
+`import Pine.Operational` adds direct consumers without importing the heap
+or changing `Agent` or `Step`. The reference execution is an ordinary graph
+rewrite. The direct execution takes sites in any faithful representation
+of its inputs. Neither execution is defined in terms of `Query.run`.
+
+- `Direct.dup` returns the same site on each side without inspecting it.
+   `Step.direct_dup` identifies the physical result on each side of a
+   number copy or pair commutation and relates it to that site, including
+   observations after further tracked reductions.
+- `Direct.eval` reads two numeric layers. `Step.direct_eval` identifies
+   the actual result socket and literal produced by an ordinary ready `OPR`.
+   Stability alone does not imply numeric shape: pairs are rejected.
+- `Direct.start` retains the first word, operation and original order bit.
+   The ordinary `flip` rule instead stores the word in a literal wired to
+   an operator with the opposite order bit. `Reduces.pending` preserves this
+   correspondence while the request principal survives. `Step.direct_delayed`
+   combines the flip, any such finite delay, and the final numeric step.
+   It proves equality at the final result socket even for subtraction.
+
+```lean
+import Pine.Operational
+
+#check Pine.Step.direct_dup
+#check Pine.Step.direct_eval
+#check Pine.Step.direct_flip
+#check Pine.Reduces.pending
+#check Pine.Step.direct_resume
+#check Pine.Step.direct_delayed
+```
+
+These are conditional simulations of specific ordinary interactions. They
+do not show that a pending operand will arrive, that a request survives
+every rewrite, or that replacing a whole scheduler preserves execution.
+
+### Contraction of certified data
+
+`Pine.Contraction` models an immutable heap as an array of numbers and
+tagged pairs of addresses. `Heap.store` appends a finite value once;
+`Heap.store_correct` proves exact readback and preservation of all previous
+reads. The encoder stores a tree, without deduplicating equal subtrees.
+`Net.snapshot_representation` chooses one snapshot and one root before
+quantifying over future tracked reductions and queries. The array reader
+and every such net reader agree given sufficient net fuel, including on
+shape mismatches. The result covers the finite read-only query language,
+not arbitrary computations or interactions that consume the tracked port.
+
+`Pine.Sharing` defines `Shared`, an alternative observation judgment. On
+the selected fan, ordinary forwarding is disabled. Both outputs read the
+same address, with no access to the producer through those outputs.
+
+- `Pine.contraction`: given a fan receiving a certified value and a heap
+   address reading that value, `Shared` and `Offers` agree in both directions
+   at **every** port of the original net. `snapshot_contraction` constructs
+   the heap and address from the certificate and an arbitrary initial heap.
+- `Step.contraction`: given an ordinary structural step at that fan, each
+   output has a replacement principal port. Following it through any finite
+   sequence of reductions with a residual, the resulting offers agree exactly
+   with reads of the shared address. This covers DUP/NUM and DUP/PAIR.
+- `Examples.one_cell_contraction` compares the enclosing pair after a
+   concrete DUP/NUM rewrite with both branches reading the same heap cell.
+
+```lean
+import Pine
+
+#check Pine.Heap.store_correct
+#check Pine.Net.snapshot_representation
+#check Pine.snapshot_contraction
+#check Pine.Step.contraction
+#check Pine.Examples.one_cell_contraction
+```
+
+The observations here are finite numeric and tagged-pair certificates.
+The shared judgment changes how these are observed, not how arbitrary
+consumer agents step. There is no bisimulation of two executing runtimes,
+theorem about timing or termination, or proof of safe publication and
+reclamation. The structural step relation itself does not guarantee
+progress or confluence.
+
 ## Build and inspect
 
 Run `lake build` from this directory with the toolchain pinned in

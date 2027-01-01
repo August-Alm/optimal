@@ -1,6 +1,9 @@
 name = "Optimal"
 version = "0.1.0"
-defaultTargets = ["Optimal"]
+defaultTargets = ["Optimal", "Pine"]
 
 [[lean_lib]]
 name = "Optimal"
+
+[[lean_lib]]
+name = "Pine"
