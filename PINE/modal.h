@@ -20,18 +20,11 @@ static struct {
 
 _Static_assert(sizeof(buf) + sizeof(modal_cell) <= MODAL_STRIDE, "modal cell size");
 
-static void modal_start(const char *mode) {
-    modal_advance = mode && !strcmp(mode, "advance");
+static void modal_start(void) {
+    if (!modal_state.arena) modal_state.arena = aligned_alloc(16, MODAL_CELLS * MODAL_STRIDE);
 #ifdef PINE_TRANSITIONS
-    modal_gated = mode && !strcmp(mode, "gated");
-    if (modal_gated) modal_advance = 1;
-#else
-    if (mode && !strcmp(mode, "gated")) mode = "snapshot";
+    modal_advance = modal_state.arena != NULL;
 #endif
-    if (!modal_advance && !(mode && !strcmp(mode, "snapshot"))) return;
-    modal_state.arena = aligned_alloc(16, MODAL_CELLS * MODAL_STRIDE);
-    if (!modal_state.arena) modal_advance = 0;
-    else modal_admission = 1;
 }
 
 static void modal_reset(void) {
@@ -138,6 +131,7 @@ static void modal_forget(u64 node) {
     if (modal_state.waits[index].node == node) modal_state.waits[index].node = 0;
 }
 
+#ifdef PINE_TRANSITIONS
 static int modal_unchanged(const modal_producer *entry, u64 node) {
     return node && entry->node == node && entry->link.a == local.links[node].a &&
         entry->link.b == local.links[node].b && entry->left == local.mem[2 * node] &&
@@ -149,7 +143,6 @@ static void modal_inherit(u64 ticket, u64 slot) {
     modal_state.waits[node % MODAL_WATCHES] = (modal_wait){node, ticket};
 }
 
-#ifdef PINE_TRANSITIONS
 static int request_route(port fan, port value, const modal_scan *scan) {
     unsigned fuel = 65536;
     port source = fan;
@@ -390,7 +383,6 @@ static unsigned project_request(port fan, const modal_scan *scan) {
     }
     return 0;
 }
-#endif
 
 static int modal_retry(port fan, port *value, u64 *ticket) {
     if (local.depth < modal_state.depth) modal_state.depth = 0;
@@ -425,21 +417,18 @@ static int modal_retry(port fan, port *value, u64 *ticket) {
     port agent = entry->link.a;
     if (modal_state.depth || modal_state.advances >= 65536 || local.depth + 2 >= pine_cap / 2 ||
         !(RAW(agent) == APP || (RAW(agent) == OPR && KIND(agent) >> 4 < SWI))) return 0;
-#ifdef PINE_TRANSITIONS
     unsigned projection = observed_heap == local.mem ? project_request(fan, &scan) : 0;
     if (observed_heap) projections[projection]++;
-    if (modal_gated && projection) {
-        unsigned fuel = 512;
-        if (!request_route(fan, *value, &scan) || !demand_input(PINE_VAR(node, 1), &fuel)) {
-            producer_vetoes++;
-            return 0;
-        }
+    if (!projection) return 0;
+    unsigned fuel = 512;
+    if (!request_route(fan, *value, &scan) || !demand_input(PINE_VAR(node, 1), &fuel)) {
+        producer_vetoes++;
+        return 0;
     }
-    if (modal_gated && !projection) return 0;
-#endif
     local.waiting[local.depth++] = fan;
     modal_state.depth = local.depth;
     local.waiting[local.depth++] = scan.request;
     modal_state.advances++;
     return 1;
 }
+#endif

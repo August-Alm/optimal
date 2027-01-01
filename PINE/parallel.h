@@ -100,11 +100,9 @@ static task *reserve_task(void) {
 }
 
 enum { OFFER_LIMIT = 32, SAMPLE_EXPANSIONS = 32, RETRY_EXPANSIONS = 256 };
-static int quadratic;
 
 static void reset_offers(void) {
     local.nested_epoch = local.nested_stream = local.split_branch = 0;
-    local.first = local.last = local.bypasses = 0;
     memset(local.attempts, 0, sizeof local.attempts);
     memset(local.retry_epoch, 0, sizeof local.retry_epoch);
 }
@@ -201,7 +199,7 @@ static int resolve_future(port demand, port handle) {
 }
 
 static int share_operand(port agent) {
-    if (quadratic || local.stream_width || local.sample_slot) return 0;
+    if (local.stream_width || local.sample_slot) return 0;
     u64 slot = agent >> 16;
     port path[32] = { local.links[slot / 2].b };
     unsigned count = 1;
@@ -285,7 +283,7 @@ static int strict_call(port agent, port ref, int parallel, int packed) {
     unsigned job = 0;
     cut part;
     if (second && parallel == 1 && !shared_mode && local.budget > 1 && !local.stream_width &&
-        !local.sample_slot && !local.split_branch && !quadratic) {
+        !local.sample_slot && !local.split_branch) {
         if (isolate(&part, local.mem[left], left << 16) && part.first_ref && !has_pending_input(&part) &&
             isolate(&part, local.mem[right], right << 16) && part.first_ref && !has_pending_input(&part))
             job = second;
@@ -565,34 +563,16 @@ static void offer(port agent) {
         }
         if (callee != local.split_branch) return;
     }
-    if (quadratic) {
-        while (local.last > local.first && local.deferred[local.last - 1] >= local.depth) local.last--;
-        if (local.last == local.first) local.last = local.first = 0;
-        if (local.last == local.capacity) {
-            local.capacity = local.capacity ? 2 * local.capacity : 64;
-            local.deferred = realloc(local.deferred, local.capacity * sizeof *local.deferred);
-            if (!local.deferred) die("deferred operand allocation failed");
-        }
-        local.deferred[local.last++] = local.depth;
-        u64 count = local.last - local.first;
-        if (local.bypasses < count * count) return;
-        local.bypasses = 0;
-        u64 depth = local.deferred[local.first++];
-        if (depth != local.depth) agent = local.waiting[depth];
-        slot = agent >> 16;
-        code = KIND(agent) >> 4;
-        if (TAG(agent) != OPR || code >= SWI || TAG(local.mem[slot]) != VAR) return;
-    }
     if ((local.stream_width || local.sample_slot) && local.stream_code != KIND(agent)) return;
     if (local.sample_slot && (local.stream_right || slot == local.sample_slot ||
                               local.epoch - local.sample_epoch >= SAMPLE_EXPANSIONS)) return;
     if (local.epoch < local.retry_epoch[code]) return;
-    if (choosing_pool && async_fans && impure[0] && !local.sample_slot && !local.stream_width &&
+    if (choosing_pool && impure[0] && !local.sample_slot && !local.stream_width &&
         !buffered_recursion(local.mem[slot])) {
         shared_offer(agent);
         if (shared_mode) return;
     }
-    if (!quadratic && local.budget >= 3 && !local.sample_slot &&
+    if (local.budget >= 3 && !local.sample_slot &&
         ((!local.stream_width && !local.pending) || local.nested_stream)) {
         port right = local.mem[slot];
         port nested = local.links[right >> 17].a;
@@ -611,7 +591,7 @@ static void offer(port agent) {
             if (!part.first_ref) return;
             port left = local.links[slot / 2].b;
             cut head;
-            if (!local.split_branch && !quadratic && TAG(left) == VAR && isolate(&head, left, agent) &&
+            if (!local.split_branch && TAG(left) == VAR && isolate(&head, left, agent) &&
                 head.first_ref && head.first_ref != part.first_ref) {
                 if (!local.stream_width) {
                     if (local.sample_slot) {
@@ -648,10 +628,6 @@ static void offer(port agent) {
 }
 
 static int join_operand(u64 slot) {
-    if (quadratic && local.last > local.first && local.deferred[local.last - 1] == local.depth) {
-        local.last--;
-        local.bypasses += local.last - local.first;
-    }
     if (local.sample_slot == slot) {
         local.sample_slot = 0;
         u64 code = local.stream_code >> 4;
@@ -804,7 +780,6 @@ static void finish_task(struct reducer *state) {
     free(local.links);
     free(local.identity);
     free(local.waiting);
-    free(local.deferred);
     free(local.expansions);
     free(state);
     current = coordinator;
@@ -833,20 +808,17 @@ static void classify_definitions(void) {
     } while (changed);
 }
 
-static void start_workers(const char *modal) {
+static void start_workers(void) {
     linear_enabled = 0;
     const char *setting = getenv("PINE_WORKERS");
     char *end;
-    long requested = setting ? strtol(setting, &end, 10) : 1;
+    long requested = setting ? strtol(setting, &end, 10) : 4;
     if ((setting && *end) || requested < 1 || requested > MAX_WORKERS)
         die("PINE_WORKERS must be between 1 and 32");
     workers = (unsigned)requested;
-    const char *policy = getenv("PINE_QUADRATIC");
-    quadratic = policy && !strcmp(policy, "1");
-    const char *shared = getenv("PINE_SHARED");
-    shared_mode = workers > 1 && shared && !strcmp(shared, "1");
-    choosing_pool = workers > 1 && !shared && !quadratic;
-    start_tracking(shared_mode || choosing_pool ? modal : NULL);
+    shared_mode = 0;
+    choosing_pool = workers > 1;
+    if (choosing_pool) start_tracking();
     local.budget = workers;
     reset_offers();
     local.stream_width = local.sample_slot = 0;
@@ -861,12 +833,12 @@ static void start_workers(const char *modal) {
     }
     if (workers == 1) return;
     classify_definitions();
-    if (shared_mode) { shared_start(); return; }
-    if (choosing_pool) {
-        linear_enabled = pipeline_enabled();
-        return;
-    }
-    private_start();
+    linear_enabled = pipeline_enabled();
+#ifdef PINE_TEST_POOLS
+    const char *pool_name = getenv("PINE_TEST_POOL");
+    if (pool_name && !strcmp(pool_name, "shared")) shared_start();
+    if (pool_name && !strcmp(pool_name, "private")) private_start();
+#endif
 }
 
 static void private_start(void) {

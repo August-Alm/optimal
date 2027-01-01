@@ -175,8 +175,8 @@ static void prepare_fans(void) {
         index_boundary(barriers[index]);
         pair link = local.links[barriers[index]];
         cut part = {0};
-        int eligible = async_fans && (ISVAL(link.b) ||
-            (TAG(link.b) == REF && !impure[link.b >> 4]) || isolate(&part, link.b, link.a));
+        int eligible = ISVAL(link.b) || (TAG(link.b) == REF && !impure[link.b >> 4]) ||
+            isolate(&part, link.b, link.a);
         for (u64 pos = 0; eligible && pos < part.count; pos++)
             if (frozen(part.source[pos])) eligible = 0;
         fans[index] = (fan_sync){.status = eligible ? AVAILABLE : SERIAL};
@@ -417,7 +417,7 @@ static int shared_reserve(void) {
     if (count > (pine_cap - first) / 2) count = (pine_cap - first) / 2;
     heap->top += 2 * count;
     heap->allocated += count;
-    if (async_fans && heap->allocated >= heap->threshold && heap->allocated >= modal_state.floor)
+    if (heap->allocated >= heap->threshold && heap->allocated >= modal_state.floor)
         atomic_store_explicit(&collect_requested, 1, memory_order_relaxed);
     pthread_mutex_unlock(&lock);
     if (count && !local.fl) local.tail = first;
@@ -474,13 +474,13 @@ static int isolate_operands(cut *first, cut *second, port agent, port left) {
         else if (!first->first_ref) return 0;
         else if (!isolate(second, local.mem[slot], slot << 16)) failed = second;
         else return second->first_ref != 0;
-        if (!modal_admission || pass == SPINE_LIMIT || !distribute_local_leaf(failed, agent)) return 0;
+        if (pass == SPINE_LIMIT || !distribute_local_leaf(failed, agent)) return 0;
     }
 }
 
 static int lane_offer(port agent, port left) {
     u64 slot = agent >> 16, code = KIND(agent) >> 4;
-    if (!async_fans || active == capacity || local.claim || local.epoch < local.retry_epoch[code] ||
+    if (active == capacity || local.claim || local.epoch < local.retry_epoch[code] ||
         atomic_load_explicit(&collect_requested, memory_order_relaxed)) return 0;
     cut first, second;
     if (!isolate_operands(&first, &second, agent, left)) {
@@ -742,7 +742,7 @@ static void run_chunk(struct native_batch *batch) {
 
 static port native_reduce(const struct reduction *plan, port input, i64 first, port acc) {
     u64 count = first - INT(plan->limit);
-    if (choosing_pool && async_fans && count >= 1024 && !local.sample_slot && !local.stream_width)
+    if (choosing_pool && count >= 1024 && !local.sample_slot && !local.stream_width)
         shared_start();
     if (!shared_mode || count < 16) return map_chunk(plan, input, first, count, acc, NULL);
     enum { ORDERED_WINDOW = 4096 };
@@ -836,10 +836,7 @@ static int linear_image(void) {
 }
 
 static int pipeline_enabled(void) {
-    const char *policy = getenv("PINE_ASYNC");
-    async_fans = !policy || strcmp(policy, "0");
-    const char *linear = getenv("PINE_LINEAR");
-    return async_fans && (!linear || strcmp(linear, "0")) && !impure[0] && linear_image();
+    return !impure[0] && linear_image();
 }
 
 enum { RETRY_SITES = 256 };
@@ -847,7 +844,6 @@ static struct site_retry { u64 site, until; } failed_offers[RETRY_SITES];
 
 static void shared_start(void) {
     memset(failed_offers, 0, sizeof failed_offers);
-    if (!choosing_pool) linear_enabled = pipeline_enabled();
     choosing_pool = 0;
     shared_mode = 1;
     heap = current;
@@ -861,12 +857,11 @@ static void shared_start(void) {
     modal_distributions = 0;
     pipelines = transfers = pipe_collections = pipe_fallbacks = 0;
     pipe_width = pipe_work = 0;
-    const char *gc = getenv("PINE_LOCAL_GC");
-    local_gc = pine_cap / 2 <= REGION_MARK && (!gc || strcmp(gc, "0"));
+    local_gc = pine_cap / 2 <= REGION_MARK;
     region_collections = region_reclaimed = region_traced = 0;
     packed_free = refills = batched = parallel_sweeps = 0;
     widest = active = 0;
-    capacity = async_fans ? workers * 2 : workers;
+    capacity = workers * 2;
     if (capacity > MAX_WORKERS) capacity = MAX_WORKERS;
     memset(runnable, 0, sizeof runnable);
     memset(lanes, 0, sizeof lanes);
@@ -920,7 +915,7 @@ static void shared_stop(void) {
         (unsigned long long)refills, (unsigned long long)batched, (unsigned long long)parallel_sweeps,
         (unsigned long long)serial_slices);
 #ifdef PINE_NATIVE_REDUCTIONS
-    if (profiling && modal_admission)
+    if (profiling)
         fprintf(stderr, "modal_distributions=%llu\n", (unsigned long long)modal_distributions);
     if (profiling && native_chunks) fprintf(stderr, "native_calls=%llu native_chunks=%llu native_help=%llu\n",
         (unsigned long long)native_calls, (unsigned long long)native_chunks, (unsigned long long)native_help);
@@ -1169,7 +1164,7 @@ static u64 single_boundary(port start, port boundary) {
 }
 
 static void try_shared_fan(port agent) {
-    if (!async_fans || impure[0] || local.allocated + workers * (max_nodes + 261) >= pine_cap / 2) return;
+    if (impure[0] || local.allocated + workers * (max_nodes + 261) >= pine_cap / 2) return;
     u64 slot = agent >> 16;
     barrier_count = 0;
     u64 node = single_boundary(local.links[slot / 2].b, agent);
@@ -1183,7 +1178,7 @@ static void try_shared_fan(port agent) {
 
 static void shared_offer(port agent) {
 #ifdef PINE_TRANSITIONS
-    if (modal_gated && modal_state.depth) return;
+    if (modal_state.depth) return;
 #endif
     u64 slot = agent >> 16, code = KIND(agent) >> 4;
     if (code >= SWI || TAG(local.mem[slot]) != VAR || local.epoch < local.retry_epoch[code]) return;
@@ -1232,7 +1227,6 @@ static void shared_offer(port agent) {
         remaining = active;
         for (unsigned index = 0; index < active; index++) {
             lanes[index].draining = 0;
-            lanes[index].state.round_full = 0;
             schedule(index, index);
         }
         work_loop(0);
@@ -1240,28 +1234,22 @@ static void shared_offer(port agent) {
         pthread_mutex_unlock(&lock);
         rounds++;
         fan_rounds += barrier_count != 0;
-        unsigned unfinished = 0, substantial = 0;
+        unsigned substantial = 0;
         for (unsigned index = 0; index < capacity; index++) {
             struct reducer *state = &lanes[index].state;
             release_credit(state);
             if (state->interactions >= 2048) substantial++;
-            if (index < active && state->round_full) unfinished++;
-            else lanes[index].parked = 1;
+            lanes[index].parked = 1;
         }
         if (rounds == started + 1 && substantial < 2)
             local.retry_epoch[code] = local.epoch + RETRY_EXPANSIONS;
         if (finish_fans()) break;
-        if (async_fans) {
-            if (!atomic_load_explicit(&collect_requested, memory_order_relaxed)) break;
-            for (unsigned index = 0; index < width; index++) {
-                lanes[index].parked = 0;
-                lanes[index].state.depth = 0;
-            }
-            sweep(1);
-        } else {
-            if (unfinished < 2) break;
-            if (local.allocated >= local.threshold) sweep(1);
+        if (!atomic_load_explicit(&collect_requested, memory_order_relaxed)) break;
+        for (unsigned index = 0; index < width; index++) {
+            lanes[index].parked = 0;
+            lanes[index].state.depth = 0;
         }
+        sweep(1);
         if (local.allocated + width * (max_nodes + 260) >= pine_cap / 2) break;
     }
     pthread_mutex_lock(&lock);

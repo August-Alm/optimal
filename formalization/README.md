@@ -495,6 +495,39 @@ construction. Only the proof measure uses that order, never `Move`.
 for the reordered run. This is a pure logical-site evaluator, not a proof
 that C rewiring, compiled demand projections and fused calls implement it.
 
+### Physical refinement
+
+`Pine.Physical` relates a labelled graph path to an input site. `Aligned`
+checks the constructor tags in a logical cache and follows the corresponding
+fields. A DUP/PAIR `Crossing` with retained surroundings swaps a fan with
+one field. `Crossing.residual`, `Swap.decreases` and `Shift.preserves`
+transport the path and both operands of a ready arithmetic redex. They
+preserve the field sequence and full label/side sequence separately and
+remove one fan-before-field inversion. `publish` derives a scheduler store
+from the physical result, a required aligned path and matching numeric code.
+
+`Pine.Hybrid` proves `Schedule.Refines` for ordinary cursor moves interleaved
+with these physical intervals. A handoff resumes the requested site.
+`Pine.Retry` also permits a return to the saved fan with no new layer and
+another admission. `admit_route` bounds inversions by hop count times field
+count (at most 65536 times 512 for the checked route). `gated_numeric` uses
+65536 admission credits. These are proof measures, not runtime counters
+for every interaction. The cap alone does not control a single request.
+
+`Pine.Closure` proves the argument and result walks of a copied lambda
+whose binder feeds a binary CASE and whose result is that CASE's output.
+The result pushes the chosen side; the test consumes it and restores the
+caller context. With a matching logical `ask` and missing input, `case_chase`
+proves strict dependency descent without a publication. The native fixture
+`check_copied_case` checks both sides of the physical square and beta splice.
+
+These are fragment results. The mixed machine admits a ready numeric focus,
+not an arbitrary native APP or OPR. Its ordinary cursor is logical, and its
+cache survives a handoff by construction. The closure lemmas do not make
+arbitrary packed calls into numeric intervals. Neither the existence of
+aligned site names across native rewrites nor the correctness of all compiler
+projections follows from a successful route scan.
+
 ### Backward demand through sharing
 
 `Pine.Backward` describes uses of one site in a pure partial reader.
@@ -529,10 +562,8 @@ Forcing a call to return a layer is distinct from demanding its payload.
 `RecursiveExamples` checks branching recursion, a missing payload and two
 different consumers of the same lazy transformation.
 
-The OCaml diagnostic `OPTIMAL_MODAL_PATHS` names a JSON file containing
-`[definition, parameter, resultPath, inputPath]` rows for a native build.
-Parameters start at 1 after the erased binder. Each path is an array of
-`[tag, side]` edges (0 left, 1 right); `[]` requests the root. A true
+The OCaml query `Path_demand.infer` uses parameters starting at 1 after
+the erased binder. Paths list tag and side pairs; `[]` requests the root. A true
 answer is conditional on the given result observation and known input
 ancestors. False includes unsupported graphs and exhausted fuel. This
 query on compiler templates is not a verified translation to the clause
@@ -547,14 +578,9 @@ numbers. `strict` proves that the fold cannot discard a missing accumulator.
 Either side can end the traversal; the first can even stop it before the
 second is inspected. The theorem does not assume equal lengths.
 
-`OPTIMAL_MODAL_PATHS` also accepts rows of the form
-`["trace", definition, resultSlot, fuel, watchedDefinition, instance, bindings]`.
-The result slot names the wire to start reading; bindings are `[slot, integer]`
-pairs in that definition. `Path_demand.Trace` follows the pure template
+`Path_demand.Trace.run` follows the pure template
 fragment with lazy arguments, including applications of captured functions.
-`modal-use` reports result paths inspected on a watched call, numbered in
-entry order from 1 (instance 0 selects all). Only use traces that finish
-with a successful `modal-trace` result; `unknown` invalidates partial logs.
+The observer records inspected paths. Discard partial traces on failure.
 This is input-dependent diagnostic evaluation, not a static summary or an
 oracle for a live fan. Call numbers do not identify runtime residuals.
 

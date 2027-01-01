@@ -10,7 +10,7 @@ pine: main.c pine.c pine.h pine_ops.h modal.h scheduler.h parallel.h shared.h $(
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ main.c pine.c -lm
 
 test: test.c pine.c pine.h pine_ops.h modal.h scheduler.h parallel.h shared.h $(EXTENSIONS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test.c pine.c -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DPINE_TEST_POOLS -o $@ test.c pine.c -lm
 
 .PHONY: check-modal
 check-modal:

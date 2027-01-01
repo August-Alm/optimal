@@ -163,7 +163,8 @@ let definition ~io ~float_result net decls resolve expression =
             layout count;
             let node, handlers, output = Net.node net in
             emit scrutinee (Case (count, node));
-            tree net 0 (List.map2 handler rows branches) handlers;
+            if count = 0 then Net.wire net handlers Era
+            else tree net 0 (List.map2 handler rows branches) handlers;
             Net.wire net output result) target
   and bind env fields body =
     abstract net (List.length fields) env (fun locs -> lower ~bound:fields locs body)

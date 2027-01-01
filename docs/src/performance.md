@@ -141,7 +141,7 @@ specialization even with folding disabled.
 
 ## Reproducing the benchmarks
 
-The default is one worker. Set `PINE_WORKERS` at execution time without
+The default is four workers. Set `PINE_WORKERS` at execution time without
 recompiling. `PINE_PROFILE=1` includes fan commutations by compilation site.
 Run the comparisons from the repository root:
 
@@ -174,7 +174,7 @@ Times are medians
 of five runs in rotating order, excluding compilation, graph loading and
 printing. The two sharing examples use `--fold off`.
 
-Compare `auto4` (four workers with `PINE_SHARED` unset) against `SINE4` across
+Compare `auto4` (four workers with automatic scheduling) against `SINE4` across
 all seven rows. `private4` and `shared4` force the two policies separately
 to reveal where automatic selection helps or hurts. With `PINE_PROFILE=1`,
 `scheduler=0` means no pool started, `1` means private and `2` means shared.

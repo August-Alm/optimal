@@ -30,7 +30,7 @@ def orders(rng):
         for config in configs:
             variants = ["default"]
             if config[0] == "OptML":
-                variants += ["unpacked", "repeat"]
+                variants.append("repeat")
                 rng.shuffle(variants)
             block.extend((config, variant) for variant in variants)
         yield block
@@ -44,8 +44,8 @@ def interval(values):
     return median(values), draws[99], draws[3899]
 
 
-def comparison(samples, variant):
-    ratios = [log(trial["default"][0] / trial[variant][0]) for trial in samples]
+def comparison(samples):
+    ratios = [log(trial["default"][0] / trial["repeat"][0]) for trial in samples]
     return tuple(exp(value) - 1 for value in interval(ratios))
 
 
@@ -55,11 +55,8 @@ def stable(samples):
         if max(center - low, high - center) > TOLERANCE * center:
             return False
         if "repeat" in trials[0]:
-            _, low, high = comparison(trials, "repeat")
+            _, low, high = comparison(trials)
             if max(abs(low), abs(high)) > TOLERANCE:
-                return False
-            center, low, high = comparison(trials, "unpacked")
-            if max(center - low, high - center) > TOLERANCE:
                 return False
     return True
 
@@ -86,14 +83,12 @@ def timeout(signum, frame):
     raise TimeoutError("benchmark exceeded 30 seconds")
 
 
-def measure(name, language, workers, variant="default", profile=None):
+def measure(name, language, workers, profile=None):
     command = [str(BUILD / f"{name}-{language}"), *CASES[name]]
     env = {key: value for key, value in os.environ.items()
            if not key.startswith("PINE_") and key != "GHCRTS"}
     if language == "OptML":
         env["PINE_WORKERS"] = str(workers)
-        if variant == "unpacked":
-            env["PINE_PACK"] = "0"
     with tempfile.TemporaryFile() as output:
         redirect = [(os.POSIX_SPAWN_DUP2, output.fileno(), 1)]
         if profile is not None:
@@ -124,7 +119,7 @@ def benchmark(name, args, rng, rows):
 
     def checked(config, variant, profile=None):
         nonlocal expected
-        output, elapsed, peak, cpu = measure(name, *config, variant, profile)
+        output, elapsed, peak, cpu = measure(name, *config, profile)
         if expected is None:
             expected = output
         if not output or output != expected or (name == "sudoku" and not output.strip().isdigit()):
@@ -133,8 +128,6 @@ def benchmark(name, args, rng, rows):
 
     for config in CONFIGS:
         checked(config, "default")
-        if config[0] == "OptML":
-            checked(config, "unpacked")
 
     for trial, order in enumerate(orders(rng), 1):
         for runs in samples.values():
@@ -156,16 +149,14 @@ def benchmark(name, args, rng, rows):
         cores = median(used / wall for used, wall in zip(cpu, times))
         print(f"{name:14} {language:8} {workers}  {median(times):.6f} s  {median(peaks):.2f} MiB  {cores:.2f} CPUs")
         if language == "OptML":
-            for label, variant in [("packing", "unpacked"), ("A/A", "repeat")]:
-                change, low, high = comparison(runs, variant)
-                print(f"  {label:7} {change:+.2%}  95% bootstrap [{low:+.2%}, {high:+.2%}]")
+            change, low, high = comparison(runs)
+            print(f"  A/A     {change:+.2%}  95% bootstrap [{low:+.2%}, {high:+.2%}]")
 
     for config in CONFIGS:
         if config[0] == "OptML":
-            for variant in ("default", "unpacked"):
-                path = BUILD / f"{name}-{config[1]}-{variant}.profile"
-                with path.open("wb") as profile:
-                    checked(config, variant, profile)
+            path = BUILD / f"{name}-{config[1]}-default.profile"
+            with path.open("wb") as profile:
+                checked(config, "default", profile)
 
 
 def main():

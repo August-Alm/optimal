@@ -30,23 +30,22 @@ added to either implementation.
 ## Paired measurements
 
 After one warm-up per distinct configuration, each program gets **4, 6 or
-8 measured rounds**. Each round runs GHC once and groups three OptML runs
-at each worker count: `default`, `unpacked` (`PINE_PACK=0`) and `repeat`
+8 measured rounds**. Each round runs GHC once and groups two OptML runs
+at each worker count: `default` and `repeat`
 (identical to `default`). A seeded shuffle orders the groups and the runs
 within each group. The next round reverses that order to balance which
 variant runs first. Each invocation has a 30-second limit.
 
-The terminal reports default medians and two changes. Within each round,
-divide default wall time by unpacked time for **packing**, or by repeat
-time for **A/A**. Take the median log ratio across rounds, exponentiate and
+The terminal reports default medians and an **A/A** noise estimate. Within
+each round, divide default wall time by repeat time.
+Take the median log ratio across rounds, exponentiate and
 subtract one. Negative means faster. A/A measures apparent changes when
-nothing changed. Treat a packing change comparable to A/A noise, or an
-interval spanning zero, as inconclusive.
+nothing changed.
 
 The runner uses 4,000 seeded bootstrap resamples of the per-round values
 for nominal 95% percentile intervals. After each complete block from round
 4 onward, all default wall-time intervals must lie within 3% of their
-medians, packing intervals within 3 percentage points of their estimates,
+medians,
 and A/A intervals within 3 percentage points of zero. Otherwise the program
 continues to the next block, stopping at 8 even if still noisy. With few
 samples and adaptive stopping these intervals describe observed variation,

@@ -164,7 +164,7 @@ Files: [pine.h](pine.h) (formats, API), [pine.c](pine.c) (engine), [main.c](main
 * **Sizes:** `pine_cap` slots (default 2^28, touched lazily), plus a principal pair, a fan identity and a waiting stack entry per node. A single rewrite must fit in the available space, including all nodes allocated by a reference expansion or FFI call.
 * **Direct entry:** For non-main definitions with two or more leading lambdas and no directly returned binder, the loader also builds a compact template: binder count, ordinary definition with those lambdas removed, then their input destinations in order. `enter` checks the complete `APP` chain against the waiting stack before consuming any frame. A partial or interrupted chain uses ordinary expansion. `PINE_PROFILE=1` reports `direct_calls` and `skipped_binders`. The avoided annihilations still count toward logical interactions and pipeline work, but require no separate reducer steps.
 * **Tail reuse:** `tail_loop` recognizes two-argument `if n <= limit then base else self (n - delta) update` graphs with literal limit and delta, exactly the comparison and self-call redexes, and either a duplicated or exclusively routed accumulator. For a ready numeric counter on the recursive branch, `enter` keeps the wrapper, argument applications and caller result wire. Only the residual graph is instantiated, with fresh fan identities. `tail_reuses` counts these steps. Besides the three binders, logical work includes the counter DUP, two LT steps, EQ, SWI, PAIR/SELECT and SUB, plus one APP/LAM for exclusive routing. The ordinary entry handles the base case and all unsupported shapes.
-* **Suspended calls:** direct-entry templates can replace an erased wrapper and one to three argument applications with a marked `APP` facing `REF` (one argument) or `PAIR` labelled with a 12-bit definition key (two or three). The marker is extension 4095; images already using that extension on `LAM` or `APP` retain ordinary calls. Countdown and native reduction targets keep their dedicated entry paths. Both schedulers inspect packed callees for purity and work selection. Strict argument evaluation restores the wrapper and waiting frames before installing its continuation. `PINE_PROFILE` counts `packed_calls` as a subset of `direct_calls` across workers. Set `PINE_PACK=0` to disable packing for comparison. See [Compacting suspended calls](../docs/src/optimization.md#compacting-suspended-calls).
+* **Suspended calls:** at load time, direct-entry templates can replace an erased wrapper and one to three argument applications with a marked `APP` facing `REF` (one argument) or `PAIR` labelled with a 12-bit definition key (two or three). Images already using extension 4095 on `LAM` or `APP` retain ordinary calls. Countdown and native reduction targets keep their dedicated entry paths. Both schedulers inspect packed callees for purity and work selection. Strict argument evaluation restores the wrapper and waiting frames before installing its continuation. `PINE_PROFILE` counts `packed_calls` as a subset of `direct_calls` across workers. See [Compacting suspended calls](../docs/src/optimization.md#compacting-suspended-calls).
 * **Collection:** between rewrites, a non-moving mark-and-sweep collector follows auxiliary and principal connections from slot 0 and the waiting stack. This preserves the entire result during nested readback. It returns disconnected nodes to the free list and drops their buffer references without evaluating unused branches. Connected but undemanded nodes remain live.
 * **Threshold:** the first collection normally occurs at 16,384 allocated nodes. The next full collection is due at the larger of twice the surviving node count plus 16,384 and one quarter of the node span reached so far. The latter prevents repeated scans of a mostly free heap after a large temporary allocation. Near the heap limit the collector uses half the remaining headroom. Reusing slots bounds arena growth but does not return touched pages to the OS.
 
@@ -178,7 +178,7 @@ Files: [pine.h](pine.h) (formats, API), [pine.c](pine.c) (engine), [main.c](main
 
 #### Parallel reduction
 
-`PINE_WORKERS` sets a limit of 1 (default) to 32 POSIX threads including the
+`PINE_WORKERS` sets a limit of 1 to 32 POSIX threads (default 4) including the
 caller. No compiler or image changes are needed. From the project root:
 
 ```sh
@@ -186,7 +186,7 @@ PINE_WORKERS=8 PINE_PROFILE=1 ./PINE/pine examples/sharing.pine -s
 PINE_WORKERS=8 opam exec -- perl examples/bench_percent.pl
 ```
 
-With multiple workers, leave `PINE_SHARED` unset for automatic selection.
+With multiple workers, pool selection is automatic.
 The caller starts alone. The first private dispatch (including a scalar
 future) starts the private pool. Before that, a validated linear pipeline
 or two strict regions meeting at the same single duplicator can start the
@@ -202,49 +202,29 @@ World tokens, `PUSH`, `CALL` and impure references cannot cross the cut.
 The IO continuation stays on the caller. This does not enable linear
 pipelines for IO images.
 
-`PINE_MODAL=1` enables an experimental retry inside shared lanes. If an
+Shared lanes can retry isolation. If an
 operand fails isolation, distribute one local `DUP` of a ready number or
 buffer to its two reciprocal auxiliary wires, then check both operands
 again. The retry skips frozen nodes and the current operator and stops
 after 16 distributions. It does not relax purity checks or expose mutable
-fans to another worker. Buffer duplication retains a reference. No
-constructor snapshot encoder is enabled by this option. `PINE_PROFILE=1`
+fans to another worker. Buffer duplication retains a reference. `PINE_PROFILE=1`
 reports `modal_distributions` for the shared pool; a distribution need
 not produce a promotion. Run `make -C PINE check-modal` from the repository
 root for the focused admission test.
 
-Two opt-in [constructor sharing experiments](modal.h) include this retry
-and target the shared scheduler. Set the variable when running a rebuilt
-executable. For example, with a native matrix benchmark:
+The [shared scheduler](modal.h) snapshots complete pair inputs at worker
+barriers. It follows fans to numbers, ERA padding, saved handles and nested
+pairs, rejecting packed calls. Consumers open one layer at a time;
+duplication shares the immutable handle.
 
-```sh
-PINE_WORKERS=4 PINE_MODAL=snapshot PINE_PROFILE=1 ./matrix_mult 128
-PINE_WORKERS=4 PINE_MODAL=advance PINE_PROFILE=1 ./matrix_mult 128
-```
-
-* `snapshot` takes immutable snapshots of complete pair inputs at worker
-   barriers. A snapshot can follow fans to numbers, ERA padding, previously
-   saved handles and nested pairs. It rejects packed calls. Consumers open
-   one layer at a time; duplication shares the handle.
-* `advance` also checks a pair before the coordinator copies it. A failed
-   scan identifies the first unresolved producer. For arithmetic or an
-   application the coordinator can put the original fan back on the demand
-   stack and request the blocked field through its outer fan. Ordinary
-   labelled reduction runs before the retry. Otherwise the copies inherit
-   a watch, which can defer a check but never authorizes a snapshot.
-
-**Only use `advance` on controlled workloads where early field evaluation
-is safe.** A blocked field need not be demanded by the program. Forcing it
-can change termination, errors or effects. The cap of 65,536 requests is
-not a bound on the work of one request. Neither mode is enabled by default.
-
-A concrete counterexample is `twice (List.replicate n (spin n + n))`,
-where `twice` tests for a nonempty list twice and `spin 100` recurses
-forever. At `n = 100` the tag tests should return without evaluating
-the head. With `PINE_SHARED=1` the current `advance` rule can enter that
-loop. Purity and demand for the list itself are both insufficient. See
-[field-path demand](../formalization/Pine/Demand.lean) for the pure
-observation criterion, which the experimental scheduler does not enforce.
+Native builds also check a pair before the coordinator copies it. A failed
+scan identifies an unresolved producer. Only after validating consumer
+demand, the physical route and producer inputs can the coordinator save
+the fan and request the blocked field. Ordinary labelled reduction runs
+before the retry. Otherwise the copies can inherit a watch, which defers
+checks but never authorizes a snapshot. The cap of 65,536 admissions does
+not bound the work of one request. A tag test alone never justifies forcing
+a potentially divergent field. See [field-path demand](../formalization/Pine/Demand.lean).
 
 The coordinator writes the arena before publishing work. Workers only read
 completed cells. Handles use the immortal buffer representation internally;
@@ -293,10 +273,7 @@ An active fold sample, a streaming reservation or a deep potential pipeline
 keeps the scheduler watching. `serial_slices` counts these stretches, even
 when later work starts a pool.
 
-Force private heaps with `PINE_SHARED=0` or the shared heap with `PINE_SHARED=1`.
-`PINE_QUADRATIC=1` selects private scheduling unless explicitly overridden.
-
-In asynchronous mode a running lane can queue another strict operand when
+A running lane can queue another strict operand when
 both operands are isolated and contain pure references.
 Recent reference expansions help keep the recursive side local. The parent
 joins before consuming the result, reusing a busy lane, or stopping for GC.
@@ -328,8 +305,7 @@ If too many unresolved fans remain, the caller resumes the connected graph.
 
 `pine_cap` bounds the entire graph. Heap pressure requests a coordinated stop
 for collection. Interrupted claims can be retried on the partially reduced
-graph. `PINE_ASYNC=0` restores the comparison policy: freeze all boundary
-fans and stop each lane after at most 65,536 reducer steps per round.
+graph.
 `PINE_PROFILE=1` reports `rounds`, `fan_rounds` (rounds with boundaries),
 `widest` (peak reserved lanes capped at worker count, not CPU utilization),
 `claims`, `waits`, `scalars` (including buffers)
@@ -366,18 +342,16 @@ can leave a pending result (for example, a CASE after one call unfolds);
 it does not promise a completed constructor or a bound on reduction work.
 
 Gated work need not be a prefix of ordinary demand. In
-`test/advance_order.opt`, compiled with transitions and run with four
-workers and `PINE_SHARED=1`, input 98 returns 796 in both snapshot and
-gated modes. Gated evaluates the last addition before the first guard;
-snapshot reaches the guard first. At 100 the first guard loops, so
+`test/advance_order.opt`, input 98 returns 796. In the shared-pool audit,
+advancement evaluated the last addition before the first guard; ordinary
+evaluation reached the guard first. At 100 the first guard loops, so
 ordinary evaluation never reaches that addition. Use a process timeout
 for that input. This is extra work, not a demonstrated change in result
-or termination. The gate is experimental.
+or termination.
 
-Serial and forced-private runs skip snapshot arena and case-site setup.
+Serial runs skip snapshot arena and case-site setup.
 Automatic scheduling retains sites until the pool choice is known, then
-stops tracking if it selects private workers. Ordinary fold profiling
-remains available independently of the advancement gate.
+stops tracking if it selects private workers.
 
 Recursive matches include a conditional product pattern. The compiler
 checks the base and recursive constructor wiring for a traversal that
@@ -389,34 +363,17 @@ operand for a strict paired fold. This check follows existing pairs and
 forwarding fans only, with a 65536-visit budget. A short sibling, missing
 tag or exhausted budget cannot establish the common prefix.
 
-Set `OPTIMAL_MODAL_TRANSITIONS=1` when compiling with `--native`, then
-run the generated executable with `PINE_PROFILE=1` for diagnostics.
-`PINE_MODAL=advance` still profiles without enforcing the result.
-`PINE_MODAL=gated` enforces a positive projection and a separate producer
-check before pushing the request. It works without profiling. A binary
-compiled without transition metadata falls back to `snapshot` in this mode.
-
-**Experimental, for controlled pure workloads only.** The checks are not
-a general guarantee of termination, effect safety or correct fan residuals.
-Neither mode is enabled by default.
+`--native` always emits demand transitions. The standalone graph runner
+has no such metadata and can snapshot completed data but cannot advance.
+The formal results cover fragments of the reducer, not all native calls.
 
 The compiler recognizes direct strict accumulator folds of up to three
 arguments. It emits constructor guards and masks for fields used by the
 strict update. At packed or direct entry the reducer binds guards to the
 instantiated binary CASE nodes. Ordinary dispatch supplies the tags.
-`entries` counts tracked calls, `hits` counts complete matches, `stops`
-counts tag mismatches, and `fields` counts selected fields across hits.
-Unresolved entries contribute neither hits nor stops. Each reducer tracks
-one pending call; replacement, slot reuse, indirect sockets and work
-transfers can lose coverage. No demand is inferred from a missing match.
 
-With experimental advancement, `transition-hits-at-advance` samples the
-global hit count at the first and last advances. These are timing markers,
-not evidence about a particular request. Profiling adds shared counters;
-do not use these builds to measure scheduler speed.
-
-`projection` classifies the blocked path immediately before each
-experimental advance. `direct` means the selected branch requires the
+With `PINE_PROFILE=1`, `projection` classifies each candidate path before
+admission. `direct` means the selected branch requires the
 field even for an outer observation. `downstream` means the next waiting
 case requires a result field which transfers to that input field.
 `guarded` additionally follows a packed two-argument wrapper and checks
@@ -431,7 +388,7 @@ case-site cache and at most one pending consumer beyond the producer.
 Unsupported paths or missing entries count as `unknown`. A recursive
 result behind an unresolved case is not assumed to have a particular tag.
 
-In `gated`, unknowns fall back to ordinary reduction. `vetoed` counts
+Unknowns fall back to ordinary reduction. `vetoed` counts
 positive matches rejected by the bounded producer-input check, including
 tokens, unclassified calls and exhaustion. It inspects both switch arms,
 not just the one that would be selected. Subtract vetoes from the sum
@@ -453,8 +410,7 @@ the lifetime of a pipeline, including across collections.
 PINE checks that cutting the chain into stages leaves no other wires
 between the regions. This path is limited to
 pure entries and images whose operators are integer addition, subtraction,
-multiplication, equality, less-than and switches. Set `PINE_LINEAR=0` to
-disable it without disabling fan publication or recursive promotion.
+multiplication, equality, less-than and switches.
 
 Each channel holds at most 16 list cells. On publication the producer
 keeps the tail and removes the constructor and its isolated head from its
@@ -473,8 +429,8 @@ lane across worker steals. Free nodes remain reserved until the lanes stop.
 Shared heap pressure still triggers coordinated collection, which also traces
 queued cells and channel endpoints. Regions are rebuilt on restart. A pipeline
 can reserve 262,144 nodes of extra headroom, subject to the heap cap.
-Set `PINE_LOCAL_GC=0` to use only coordinated collection. Heaps configured
-above 2^31 nodes also use that path because regional indices reserve a mark bit.
+Heaps configured above 2^31 nodes use only coordinated collection because
+regional indices reserve a mark bit.
 
 With profiling, `pipelines` counts launches, `transfers` counts enqueued
 constructors including empty lists, `pipe_collections` counts coordinated
@@ -488,9 +444,9 @@ No pipeline profile line is printed when none launched.
 
 ```sh
 _build/default/bin/main.exe --fold off examples/fan_parallel.opt _build/fan_parallel.pine
-PINE_SHARED=1 PINE_WORKERS=8 PINE_PROFILE=1 ./PINE/pine _build/fan_parallel.pine -s
+PINE_WORKERS=8 PINE_PROFILE=1 ./PINE/pine _build/fan_parallel.pine -s
 _build/default/bin/main.exe --fold off examples/shared_list.opt _build/shared_list.pine
-PINE_SHARED=1 PINE_WORKERS=2 PINE_PROFILE=1 ./PINE/pine _build/shared_list.pine -s
+PINE_WORKERS=2 PINE_PROFILE=1 ./PINE/pine _build/shared_list.pine -s
 ```
 
 The remainder of this section describes the private-heap scheduler.
@@ -619,15 +575,6 @@ Sibling results need not be demanded in reverse submission order. The caller
 joins by destination slot and keeps the other jobs available across partial
 joins. `peak_workers` in a private profile counts the maximum number of
 helpers simultaneously processing jobs, excluding the caller and queued work.
-
-`PINE_QUADRATIC=1` selects an experimental alternative inspired by
-[motor-retium](https://github.com/etiamz/motor-retium#parallel-reduction).
-It replaces streaming and strict-call forks with deferred builtin operands.
-Evaluating a deferred operand inline adds the remaining queue length to a
-counter. On insertion with `n` candidates, if the counter reaches `n*n`,
-the oldest candidate is tried and the counter resets. The normal ownership
-and purity checks still apply. A long fold can descend without accumulating
-enough bypasses, so this policy is not the default.
 
 Try [map_parallel.opt](../examples/map_parallel.opt) from the project root:
 

@@ -123,7 +123,7 @@ program diverge.
 
 ## Choosing a scheduler
 
-By default the calling thread reduces alone. `PINE_WORKERS` sets a budget
+Reduction starts on the caller. `PINE_WORKERS` sets a budget (default four)
 including that thread, not a promise that every thread will be busy.
 
 | Work discovered | Implementation | How the result returns |
@@ -171,7 +171,6 @@ heaps. A validated pipeline or two strict computations sharing a single
 isolated producer can instead start workers on the same heap. PINE makes
 this choice once, before handing off work. It never moves live tasks
 between schedulers, even if the program later changes its pattern of sharing.
-Use `PINE_SHARED=0` to force private heaps or `PINE_SHARED=1` to force sharing.
 
 An IO program can also start shared workers for pure computations. For
 example, before writing `report left ++ report right`, the caller can
@@ -191,7 +190,7 @@ counter records how often PINE took this shortcut.
 
 Consider `left xs - right xs`. Both results are needed, but neither side
 owns the whole graph: `xs` may be a list shared through a duplicator.
-With `PINE_SHARED=1 PINE_WORKERS=4`, PINE can give each side its own
+With the shared pool, PINE can give each side its own
 worker in the same graph. It stops the region walk at the two outputs of
 the duplicator. Each consumer can update its own wire. If the producer is
 pure and has no other connection to the surrounding graph, the first worker
@@ -240,8 +239,7 @@ caller can trace live roots safely. Pipelines can usually collect locally.
 When a large pipeline needs a coordinated collection, workers sweep separate
 ranges in parallel. They group reclaimed nodes so the next lane can take a
 whole group without walking every free node while holding the scheduler lock.
-To compare against the earlier fixed rounds and frozen fans,
-set `PINE_ASYNC=0` in shared mode. Both schedulers can stream recursive folds.
+Both schedulers can stream recursive folds.
 
 ## Private heap reduction
 

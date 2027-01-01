@@ -8,6 +8,10 @@ import Pine.Demand
 import Pine.Prefix
 import Pine.Schedule
 import Pine.Chase
+import Pine.Physical
+import Pine.Hybrid
+import Pine.Retry
+import Pine.Closure
 import Pine.Backward
 import Pine.Recursive
 import Pine.RecursiveExamples

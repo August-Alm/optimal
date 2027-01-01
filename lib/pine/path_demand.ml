@@ -141,13 +141,6 @@ module Runs = struct
       | Some (key, length) -> length <= limit summary key
       | None -> false)
 
-  let encode summary =
-    let edge (tag, side) = `List [`Int tag; `Int (if side = First then 0 else 1)] in
-    let optional = function None -> `Null | Some value -> edge value in
-    let rules = Hashtbl.fold (fun (start, repeated, last) length rules ->
-      `List [edge start; optional repeated; optional last; `Int length] :: rules)
-      summary.limits [] in
-    `List [`Bool summary.root; `List (List.sort compare rules)]
 end
 
 module Trace = struct
@@ -343,43 +336,6 @@ module Trace = struct
     let slots, _, _, _ = templates.(key) in
     try Some (read [] key bindings slots.(slot)) with Unsupported | Stack_overflow | Lazy.Undefined -> None
 
-  let report ?(summary = false) ?(compact = false) image key slot fuel watch instance inputs queries =
-    let started = Sys.time () in
-    let bindings = List.map (function
-      | `List [`Int address; `Int number] -> address, lazy (Integer (word number))
-      | _ -> invalid_arg "expected [slot, number]") inputs in
-    let emit label route =
-      let edge (tag, side) = `List [`Int tag; `Int (if side = First then 0 else 1)] in
-      Printf.eprintf "%s %s\n" label (Yojson.Safe.to_string (`List (List.rev_map edge route))) in
-    let observe current = emit (Printf.sprintf "modal-use %d" current) in
-    let summaries = Array.init (List.length queries) (fun _ -> Runs.create ()) in
-    let complete = Array.make (Array.length summaries) false in
-    let arguments = List.mapi (fun query -> function
-      | `List [`List keys; `Int position; `Int depth] when position > 0 && depth >= 0 ->
-        let chain = List.map Yojson.Safe.Util.to_int keys in
-        let unique = unique_chain image key chain in
-        Printf.eprintf "modal-unique %d %b\n" query unique;
-        let count = ref 0 in
-        let start () =
-          incr count;
-          Printf.eprintf "modal-enter %d %d\n" query !count;
-          complete.(query) <- unique && !count = 1;
-          if compact then fun route -> Runs.add summaries.(query) (List.rev route)
-          else emit (Printf.sprintf "modal-argument %d %d" query !count) in
-        List.rev chain, position, depth, start
-      | _ -> invalid_arg "expected [call chain, parameter, depth]") queries in
-    let skipped = Array.make (Array.length image) 0 in
-    let summarize = if summary then Some (fun target -> skipped.(target) <- skipped.(target) + 1) else None in
-    let result = run ?instance ?summarize ~arguments image ~fuel ~key ~slot ~bindings ~watch ~observe in
-    if compact && Option.is_some result then Array.iteri (fun query rules ->
-      if complete.(query) && rules.Runs.root then
-        Printf.eprintf "modal-runs %d %s\n" query (Yojson.Safe.to_string (Runs.encode rules))) summaries;
-    Array.iteri (fun target count -> if count > 0 then
-      Printf.eprintf "modal-skipped %d %d\n" target count) skipped;
-    if compact then Printf.eprintf "modal-runs-ms %.2f\n" (1000. *. (Sys.time () -. started));
-    Printf.eprintf "modal-trace %s\n" (match result with
-      | Some Text -> "text" | Some (Integer _) -> "integer" | Some Opaque -> "opaque"
-      | Some (Constructor _) -> "constructor" | Some (Closure _) -> "closure" | None -> "unknown")
 end
 
 module Transitions = struct
@@ -629,21 +585,3 @@ module Transitions = struct
         try Some (check key (label 0) (label 1) (label 2)) with Unknown -> None)
         (List.init 8 Fun.id)) image
 end
-
-let report image filename =
-  let query = infer image in
-  let route = function
-    | `List edges -> List.map (function
-        | `List [`Int tag; `Int 0] -> tag, First
-        | `List [`Int tag; `Int 1] -> tag, Second
-        | _ -> invalid_arg "expected [tag, side]") edges
-    | _ -> invalid_arg "expected a demand path" in
-  Yojson.Safe.from_file filename |> Yojson.Safe.Util.to_list |> List.iteri (fun index -> function
-    | `List [`String "trace"; `Int key; `Int slot; `Int fuel; `Int watch; `Int instance; `List inputs] ->
-      Trace.report image key slot fuel watch (if instance = 0 then None else Some instance) inputs []
-    | `List [`String (("arguments" | "summary" | "runs") as mode); `Int key; `Int slot; `Int fuel; `List inputs; `List queries] ->
-      Trace.report ~summary:(mode <> "arguments") ~compact:(mode = "runs") image key slot fuel (-1) None inputs queries
-    | `List [`Int key; `Int parameter; output; input] ->
-      let needed = query ~key ~parameter ~result:(route output) (route input) in
-      Printf.eprintf "modal-path %d %b\n" index needed
-    | _ -> invalid_arg "expected [key, parameter, result path, input path]")

@@ -91,34 +91,3 @@ let analyze graph visit =
           shared (Some Inputs.empty))
       | _ -> ())
     | _ -> ()) agents
-
-let report ~sites image =
-  let names = [|"pair"; "dup"; "operands"; "shared-cut"|] in
-  let counts = Array.make_matrix (Array.length names) 3 0 and separate = ref 0 in
-  let shape = function
-    | Era -> "era" | Num _ -> "num" | Slot _ -> "slot" | Buf _ -> "buf"
-    | Pair _ | Tagged _ -> "pair" | Lam _ -> "lam" | Ref _ -> "ref" | _ -> "other" in
-  let record key graph node row summary =
-    let column = match summary with
-      | None -> 2 | Some deps when Inputs.is_empty deps -> 0 | Some _ -> 1 in
-    counts.(row).(column) <- counts.(row).(column) + 1;
-    if sites then
-      Printf.eprintf "modal-site %d %d %s %s%s\n" key node names.(row)
-        (match summary with None -> "blocked" | Some deps when Inputs.is_empty deps -> "ready"
-        | Some deps -> String.concat "," (List.map string_of_int (Inputs.elements deps)))
-        (if row = 0 then Printf.sprintf " %s %s" (shape graph.slots.(2 * node))
-          (shape graph.slots.(2 * node + 1)) else "") in
-  Array.iteri (fun key graph -> analyze graph (fun node kind summary ->
-    match kind with
-    | Constructor -> record key graph node 0 summary
-    | Fan -> record key graph node 1 summary
-    | Operands -> record key graph node 2 summary
-    | Shared_cut -> record key graph node 3 summary
-    | No_shared_fan ->
-        incr separate;
-        if sites then Printf.eprintf "modal-site %d %d cut no-shared-fan\n" key node)) image;
-  Array.iteri (fun row name ->
-    let totals = counts.(row) in
-    Printf.eprintf "modal %s ready=%d conditional=%d blocked=%d\n" name totals.(0) totals.(1) totals.(2))
-    names;
-  Printf.eprintf "modal cuts-without-shared-fan=%d\n" !separate

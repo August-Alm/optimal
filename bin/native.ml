@@ -176,10 +176,6 @@ int main(int argc, char **argv) {
 |}
 
 let build source output loops image =
-  Option.iter (Path_demand.report image) (Sys.getenv_opt "OPTIMAL_MODAL_PATHS");
-  (match Sys.getenv_opt "OPTIMAL_MODAL" with
-  | Some (("1" | "sites") as mode) -> Modal.report ~sites:(mode = "sites") image
-  | _ -> ());
   if Sys.file_exists output then begin
     let input = Unix.stat source and target = Unix.stat output in
     if input.st_dev = target.st_dev && input.st_ino = target.st_ino then
@@ -230,7 +226,7 @@ let build source output loops image =
           code code (if loop.arity > 2 then "String" else "Int")
           (if loop.arity > 1 then "Int" else "Ignored") code) entries);
     write "program.c" (fun channel ->
-      if Sys.getenv_opt "OPTIMAL_MODAL_TRANSITIONS" = Some "1" then begin
+      begin
         let rules = Path_demand.Transitions.compile image in
         output_string channel "#define PINE_TRANSITIONS 1\n";
         let emit_rules name rules =
@@ -243,7 +239,6 @@ let build source output loops image =
               Array.iteri (fun position tag -> Printf.fprintf channel ",%d,%d" tag fields.(position)) tags;
               output_string channel "},\n") rules;
           output_string channel "};\n" in
-          emit_rules "demand_rules" rules;
           emit_rules "demand_forward" (Path_demand.Transitions.forwarded image rules);
           Printf.fprintf channel "static const struct distribution { unsigned splitter, outer, inner, output; } distributions[%d] = {\n" (Array.length image);
           Array.iteri (fun key -> function

@@ -313,23 +313,18 @@ let () =
 	assert (Array.fold_left (fun count -> function Dup (7, _) -> count + 1 | _ -> count) 0 square.slots = 2);
 	assert (Array.fold_left (fun count -> function Sup (8, _) -> count + 1 | _ -> count) 0 square.slots = 2)
 
-let run_bytes ?failure ?max_slots ?max_collections ?(streaming=false) ?(quadratic=false) ?tasks ?futures ?shared_width ?recursive_fans ?(promote=false) ?(local_gc=true) ?pipeline ?auto ?(min_slices=0) ?(workers=4) ?(min_tasks=0) ?subtrees ?min_direct ?reuses input image =
+let run_bytes ?failure ?max_slots ?max_collections ?(streaming=false) ?tasks ?futures ?shared_width ?recursive_fans ?(promote=false) ?pipeline ?auto ?(min_slices=0) ?(workers=4) ?(min_tasks=0) ?subtrees ?min_direct ?reuses input image =
 	let file = Filename.temp_file "optimal" ".pine" in
 	Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
 		Optimal.Pine.save file image;
-				let command = if Option.is_some auto then
-					Printf.sprintf "delete @ENV{qw(PINE_SHARED PINE_QUADRATIC PINE_ASYNC PINE_LINEAR)}; $ENV{PINE_WORKERS}=%d; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV" workers
-					else if Option.is_some pipeline then
-					(if local_gc then "$ENV{PINE_LOCAL_GC}=1; " else "$ENV{PINE_LOCAL_GC}=0; ") ^
-					"$ENV{PINE_SHARED}=1; $ENV{PINE_ASYNC}=1; $ENV{PINE_LINEAR}=1; $ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
-					else if promote || Option.is_some shared_width then
-						"$ENV{PINE_SHARED}=1; $ENV{PINE_ASYNC}=1; $ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
-			else if streaming || Option.is_some tasks then
-			(if quadratic then "$ENV{PINE_QUADRATIC}=1; " else "delete $ENV{PINE_QUADRATIC}; ") ^
-			"$ENV{PINE_SHARED}=0; $ENV{PINE_WORKERS}=4; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
-			else if Option.is_some max_slots || Option.is_some max_collections then
-			"$ENV{PINE_WORKERS}=1; $ENV{PINE_PROFILE}=1; alarm 3; exec @ARGV"
-			else "alarm 3; exec @ARGV" in
+		let pool =
+			if Option.is_some pipeline || promote || Option.is_some shared_width then "shared"
+			else if streaming || Option.is_some tasks then "private" else "" in
+		let workers = if Option.is_some max_slots || Option.is_some max_collections then 1 else workers in
+		let profile = if pool <> "" || Option.is_some auto || Option.is_some max_slots || Option.is_some max_collections
+			then "$ENV{PINE_PROFILE}=1" else "delete $ENV{PINE_PROFILE}" in
+		let command = Printf.sprintf
+			"$ENV{PINE_TEST_POOL}='%s'; $ENV{PINE_WORKERS}=%d; %s; alarm 3; exec @ARGV" pool workers profile in
 		let channels = Unix.open_process_args_full "perl"
 			[| "perl"; "-e"; command; "./pine-runner"; file |] (Unix.environment ()) in
 		let reader, writer, errors = channels in
@@ -373,18 +368,9 @@ let run_bytes ?failure ?max_slots ?max_collections ?(streaming=false) ?(quadrati
 				(fun count transfers collections fallbacks stages work regional reclaimed traced ->
 					assert (count = 1 && fallbacks = 0 && work >= 4096);
 					assert (if regional = 0 then traced = 0 else traced >= regional);
-					if local_gc then begin
-						assert (collections = 0);
-						if regional > 0 then assert (reclaimed > 0)
-					end else begin
-						assert (regional = 0 && reclaimed = 0 && collections > 0);
-						let counters = String.split_on_char ' ' (List.hd lines)
-							|> List.map (fun field -> Scanf.sscanf field "%[^=]=%d" (fun key value -> key, value)) in
-						let counter key = List.assoc key counters in
-						assert (counter "parallel_sweeps" = collections);
-						assert (counter "batched" > counter "refills")
-					end;
-					check stages transfers (if local_gc then regional else collections)))
+					assert (collections = 0);
+					if regional > 0 then assert (reclaimed > 0);
+					check stages transfers regional))
 				 | None when promote || Option.is_some shared_width ->
 			assert (status = Unix.WEXITED 0);
 			Scanf.sscanf diagnostic "workers=4 tasks=%d total_slots=%d rounds=%d fan_rounds=%d widest=%d claims=%d waits=%d scalars=%d structures=%d constructors=%d fields=%d deliveries=%d promotions=%d suspensions=%d resumes=%d steals=%d"
@@ -692,14 +678,13 @@ def main: int = |} in
 		let image = Optimal.Compile.client (Optimal.Imports.create []) program in
 		assert (run_bytes ~max_slots "" image = "100\n"))
 		["(sort (generate 100 0 Nil))", 80000; "(sort_into (generate 100 0 Nil) Nil)", 20000];
-	let run ?local_gc ?auto expression expected pipeline =
+	let run ?auto expression expected pipeline =
 		let program = Optimal.Lang.parse (source ^ expression) in
 		let image = Optimal.Compile.client (Optimal.Imports.create []) program in
 		Option.iter (fun auto -> assert (run_bytes ~auto "" image = expected ^ "\n")) auto;
-		assert (run_bytes ?local_gc ~pipeline "" image = expected ^ "\n") in
-	List.iter (fun local_gc ->
-		run ~local_gc "check 0 (sort (generate 384 0 Nil))" "384" (fun stages transfers collections ->
-			assert (stages = 2 && transfers > 128 && collections > 0))) [true; false];
+		assert (run_bytes ~pipeline "" image = expected ^ "\n") in
+	run "check 0 (sort (generate 384 0 Nil))" "384" (fun stages transfers collections ->
+		assert (stages = 2 && transfers > 128 && collections > 0));
 	run ~auto:2 "check 0 (sort (generate 768 0 Nil))" "768" (fun stages transfers collections ->
 		assert (stages = 4 && transfers > 768 && collections > 0));
 	let serial stages _ _ = assert (stages = 0) in
@@ -825,7 +810,7 @@ def subtract (n: int): int = if n <= 0 then 0 else subtract (n - 1) - spin 128 n
 def phases (n: int): int = if n <= 0 then 42 else if subtract 16 = -2184 then phases (n - 1) else 0
 def main: int = phases 17 + phases 19
 |}) in
-	List.iter (fun quadratic -> assert (run_bytes ~streaming:true ~quadratic "" nested = "84\n")) [false; true]
+	assert (run_bytes ~streaming:true "" nested = "84\n")
 
 let () =
 	let open Optimal in

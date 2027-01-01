@@ -182,10 +182,10 @@ int main(void) {
         failed++;
     }
     pine_cap = 16384;
-    setenv("PINE_SHARED", "0", 1);
+    setenv("PINE_TEST_POOL", "private", 1);
     failed += check_jobs("strict", ERA | 16, I(0), 1);
     failed += check_jobs("private token", ERA | 16, TOK, 0);
-    setenv("PINE_SHARED", "1", 1);
+    setenv("PINE_TEST_POOL", "shared", 1);
     failed += check_jobs("packed jobs", ERA, I(0), 1);
     failed += check_jobs("shared token", ERA, TOK, 0);
     failed += check("sites", nested_adds, "42");

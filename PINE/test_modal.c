@@ -1,6 +1,5 @@
 #define PINE_TRANSITIONS 1
 static const struct distribution { unsigned splitter, outer, inner, output; } distributions[3] = {{0}};
-static const unsigned char demand_rules[3][7] = {{0}};
 static const unsigned char demand_forward[3][7] = {{0}};
 static const unsigned char demand_transfer[3][2][8] = {
     [0][1] = {1, 3}, [1][1] = {1, 2}, [2][1] = {1, 0}
@@ -32,9 +31,6 @@ static void check_admission(port value) {
     }
     wire(PINE_NOD(DUP, 3, 4), value);
     cut first, second;
-    modal_admission = 0;
-    assert(!isolate_operands(&first, &second, agent, PINE_VAR(2, 1)));
-    modal_admission = 1;
     barriers[0] = 4;
     index_boundary(4);
     barrier_count = 1;
@@ -72,8 +68,8 @@ static void check_snapshots(void) {
     mem[7] = ERA;
     mem[5] = TOK;
     u64 boundary = 1;
-    modal_start("snapshot");
-    assert(modal_admission && !modal_advance && modal_state.arena);
+    modal_start();
+    assert(modal_state.arena);
     modal_prepare(&boundary, 1);
     assert(!modal_state.used && links[1].b == outer);
     mem[5] = PINE_NUM(4);
@@ -109,10 +105,14 @@ static void check_advance(void) {
     wire(forward, PINE_VAR(4, 1));
     wire(producer, PINE_NUM(17));
     mem[8] = PINE_NUM(25);
-    modal_start("advance");
+    start_tracking();
     u64 ticket = 0;
+    assert(!modal_retry(fan, &value, &ticket));
+    waiting[local.depth++] = PINE_NOD(CASE, 2, 5);
+    wire(PINE_VAR(1, 0), waiting[0]);
+    case_sites[5] = (5ull << 32) | 1;
     assert(modal_advance && modal_retry(fan, &value, &ticket));
-    assert(ticket && local.depth == 2 && waiting[0] == fan && waiting[1] == forward);
+    assert(ticket && local.depth == 3 && waiting[1] == fan && waiting[2] == forward);
     assert(!modal_retry(fan, &value, &ticket));
     modal_inherit(ticket, 4);
     assert(!modal_retry(fan, &value, &ticket) && modal_state.deferred == 1);
@@ -145,8 +145,7 @@ static void check_gated(void) {
     wire(PINE_VAR(3, 0), PINE_VAR(4, 1));
     wire(producer, PINE_NUM(17));
     mem[8] = PINE_NUM(25);
-    modal_start("gated");
-    observed_heap = mem;
+    start_tracking();
     u64 ticket = 0;
     case_sites[5] = (5ull << 32) | 2;
     assert(!modal_retry(fan, &value, &ticket));
@@ -287,6 +286,43 @@ static void check_labelled_fans(unsigned side, int equal) {
     }
 }
 
+static void check_copied_case(unsigned side) {
+    port mem[24] = {PINE_NUM(0)}, waiting[8] = {0};
+    pair links[12] = {0};
+    u64 identity[12] = {0};
+    local = (struct reducer){.mem = mem, .links = links, .waiting = waiting,
+        .identity = identity, .top = 14, .allocated = 6, .threshold = 1024};
+    port fan = PINE_NOD(DUP, 3, 1), closure = PINE_NOD(LAM, 0, 2);
+    port call = PINE_NOD(APP, 0, 3), test = PINE_NOD(CASE, 2, 4);
+    port argument = PINE_NOD(PAIR, 2, 6);
+    identity[1] = 100003;
+    wire(fan, closure);
+    wire(PINE_VAR(1, side), call);
+    wire(PINE_VAR(1, !side), PINE_VAR(5, 0));
+    wire(PINE_VAR(2, 0), test);
+    wire(PINE_VAR(2, 1), PINE_VAR(4, 1));
+    wire(PINE_VAR(3, 0), argument);
+    wire(PINE_VAR(3, 1), PINE_VAR(5, 1));
+    mem[12] = PINE_NUM(41);
+    mem[13] = ERA;
+    waiting[local.depth++] = fan;
+    reduce_loop(0, 0, 0);
+    port sibling = mem[10], join = links[4].b, split = mem[9];
+    assert(local.interactions == 1 && !local.depth);
+    assert(RAW(sibling) == LAM && RAW(links[3].b) == LAM && sibling != links[3].b);
+    assert(RAW(join) == SUP && RAW(split) == DUP);
+    assert(identity[join >> 17] == 100003 && identity[split >> 17] == 100003);
+    waiting[local.depth++] = call;
+    reduce_loop(0, 0, 0);
+    assert(local.interactions == 2 && !local.depth);
+    assert(links[4].a == test && links[4].b == join && links[join >> 17].b == test);
+    assert(mem[9] == split && links[split >> 17].b == PINE_VAR(4, 1));
+    assert(mem[11] == PINE_VAR(split >> 17, side) && mem[(split >> 16) + side] == PINE_VAR(5, 1));
+    assert(mem[(join >> 16) + side] == argument && links[6].b == PINE_VAR(join >> 17, side));
+    assert(mem[10] == sibling && mem[sibling >> 16] == PINE_VAR(join >> 17, !side));
+    assert(mem[(sibling >> 16) + 1] == PINE_VAR(split >> 17, !side));
+}
+
 static void check_operator_sup(unsigned side, unsigned flip) {
     port mem[24] = {PINE_NUM(0)}, waiting[8] = {0};
     pair links[12] = {0};
@@ -413,11 +449,10 @@ static void check_serial_tracking(void) {
     port mem[4] = {0};
     local = (struct reducer){.mem = mem};
     setenv("PINE_WORKERS", "1", 1);
-    setenv("PINE_SHARED", "1", 1);
     case_sites[1] = 42;
-    start_workers("gated");
+    start_workers();
     assert(!shared_mode && !choosing_pool && !observed_heap);
-    assert(!modal_advance && !modal_state.arena && !modal_gated);
+    assert(!modal_advance && !modal_state.arena);
     forget_guard(2);
     assert(case_sites[1] == 42);
     stop_workers();
@@ -435,6 +470,7 @@ int main(void) {
     for (unsigned side = 0; side < 2; side++) {
         check_labelled_fans(side, 1);
         check_labelled_fans(side, 0);
+        check_copied_case(side);
         check_operator_sup(side, 0);
         check_operator_sup(side, FLIP);
         for (unsigned arm = 0; arm < 2; arm++) {
