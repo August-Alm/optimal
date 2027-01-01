@@ -213,6 +213,40 @@ reports `modal_distributions` for the shared pool; a distribution need
 not produce a promotion. Run `make -C PINE check-modal` from the repository
 root for the focused admission test.
 
+Two opt-in [constructor sharing experiments](modal.h) include this retry
+and target the shared scheduler. Set the variable when running a rebuilt
+executable. For example, with a native matrix benchmark:
+
+```sh
+PINE_WORKERS=4 PINE_MODAL=snapshot PINE_PROFILE=1 ./matrix_mult 128
+PINE_WORKERS=4 PINE_MODAL=advance PINE_PROFILE=1 ./matrix_mult 128
+```
+
+* `snapshot` takes immutable snapshots of complete pair inputs at worker
+   barriers. A snapshot can follow fans to numbers, ERA padding, previously
+   saved handles and nested pairs. It rejects packed calls. Consumers open
+   one layer at a time; duplication shares the handle.
+* `advance` also checks a pair before the coordinator copies it. A failed
+   scan identifies the first unresolved producer. For arithmetic or an
+   application the coordinator can put the original fan back on the demand
+   stack and request the blocked field through its outer fan. Ordinary
+   labelled reduction runs before the retry. Otherwise the copies inherit
+   a watch, which can defer a check but never authorizes a snapshot.
+
+**Only use `advance` on controlled workloads where early field evaluation
+is safe.** A blocked field need not be demanded by the program. Forcing it
+can change termination, errors or effects. The cap of 65,536 requests is
+not a bound on the work of one request. Neither mode is enabled by default.
+
+The coordinator writes the arena before publishing work. Workers only read
+completed cells. Handles use the immortal buffer representation internally;
+do not pass them to foreign code. The arena reserves 48 MiB, is released
+when loading the next image, and falls back to ordinary copying on exhaustion.
+The shared collection floor is eight nodes per saved cell, capped at
+1,048,576 nodes and a quarter of `pine_cap`. Profile output reports this
+floor, saved cells, barrier snapshots, incremental conversions, advances and
+deferred checks. Unset `PINE_PROFILE` for timings.
+
 One exception to this shared-first policy is a direct, pure self-recursive
 call on the right of a strict operator with a ready byte buffer among its
 arguments. In automatic mode this offer goes through the private scheduler

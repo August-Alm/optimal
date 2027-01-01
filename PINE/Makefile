@@ -6,10 +6,10 @@ endif
 
 all: pine test
 
-pine: main.c pine.c pine.h pine_ops.h scheduler.h parallel.h shared.h $(EXTENSIONS)
+pine: main.c pine.c pine.h pine_ops.h modal.h scheduler.h parallel.h shared.h $(EXTENSIONS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ main.c pine.c -lm
 
-test: test.c pine.c pine.h pine_ops.h scheduler.h parallel.h shared.h $(EXTENSIONS)
+test: test.c pine.c pine.h pine_ops.h modal.h scheduler.h parallel.h shared.h $(EXTENSIONS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test.c pine.c -lm
 
 .PHONY: check-modal

@@ -1,6 +1,6 @@
 (rule
  (target pine-runner)
- (deps ../PINE/main.c ../PINE/pine.c ../PINE/pine.h ../PINE/pine_ops.h ../PINE/scheduler.h ../PINE/parallel.h ../PINE/shared.h ../runtime/operators.h ../runtime/operators.def ../runtime/io.h)
+ (deps ../PINE/main.c ../PINE/pine.c ../PINE/pine.h ../PINE/pine_ops.h ../PINE/modal.h ../PINE/scheduler.h ../PINE/parallel.h ../PINE/shared.h ../runtime/operators.h ../runtime/operators.def ../runtime/io.h)
  (action (run cc -std=gnu11 -pthread -I../runtime "-DPINE_EXTENSIONS=\"operators.h\"" -o %{target} ../PINE/main.c ../PINE/pine.c -lm)))
 
 (test

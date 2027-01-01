@@ -168,6 +168,7 @@ static int frozen(u64 node) {
 }
 
 static void prepare_fans(void) {
+    if (modal_state.arena) modal_prepare(barriers, barrier_count);
     for (unsigned index = 0; index < 64; index++)
         atomic_store_explicit(&boundary_bits[index], 0, memory_order_relaxed);
     for (u64 index = 0; index < barrier_count; index++) {
@@ -416,7 +417,7 @@ static int shared_reserve(void) {
     if (count > (pine_cap - first) / 2) count = (pine_cap - first) / 2;
     heap->top += 2 * count;
     heap->allocated += count;
-    if (async_fans && heap->allocated >= heap->threshold)
+    if (async_fans && heap->allocated >= heap->threshold && heap->allocated >= modal_state.floor)
         atomic_store_explicit(&collect_requested, 1, memory_order_relaxed);
     pthread_mutex_unlock(&lock);
     if (count && !local.fl) local.tail = first;
@@ -943,7 +944,7 @@ static int region_edge(cut *part, port edge, port boundary) {
         u64 node = edge >> 17;
         if (!frozen(node)) {
             if (barrier_count == CUT_LIMIT) return 0;
-            if (impure[0] && !pure_producer(local.links[node])) return 0;
+            if (impure[0] && !pure_producer(local.links[node]) && !modal_ready(local.links[node].b)) return 0;
             barriers[barrier_count++] = node;
         }
         return 1;

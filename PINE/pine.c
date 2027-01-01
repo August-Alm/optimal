@@ -79,7 +79,11 @@ static inline u64 allocate_node(int reserved) {
 
 static inline u64 mk(void) { return allocate_node(local.lane); }
 
+static int modal_advance;
+static void modal_forget(u64 node);
+
 static inline void release_node(u64 n, int reserved) {
+    if (modal_advance) modal_forget(n / 2);
     if (reserved) {
         if (!local.fl) local.tail = n;
         local.credit++;
@@ -265,6 +269,8 @@ static inline void wire(port a, port b) {
     if (!TAG(b)) local.mem[b >> 16] = a;
     push(a, b);
 }
+
+#include "modal.h"
 
 static inline double flt(port p) { double d; p &= ~15ull; memcpy(&d, &p, 8); return d; }
 static inline port fnum(double d) {
@@ -967,6 +973,10 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
             local.waiting[local.depth++] = a;
             break;
         }
+        u64 blocked_ticket = 0;
+        if (modal_advance && parallel == 1 && shared_mode && !local.lane && !local.worker_id &&
+            RAW(a) == DUP && RAW(b) == PAIR && modal_retry(a, &b, &blocked_ticket)) continue;
+        if (RAW(a) != DUP && modal_handle(b)) b = modal_open(b, parallel == 2);
         if (RAW(b) >= CON && TAG(a) < TAG(b)) { port t = a; a = b; b = t; }
         u64 x = a >> 16, y = b >> 16;
         if (RAW(a) < CON) drop(a), drop(b);
@@ -1019,6 +1029,10 @@ static inline __attribute__((always_inline)) port reduce_loop(u64 root, int para
                 }
                 u64 p = allocate_node(parallel == 2), q = allocate_node(parallel == 2);
                 u64 r = allocate_node(parallel == 2), s = allocate_node(parallel == 2);
+                if (blocked_ticket) {
+                    modal_inherit(blocked_ticket, RAW(a) == PAIR ? r : p);
+                    modal_inherit(blocked_ticket, RAW(a) == PAIR ? s : q);
+                }
                 local.mem[p] = r << 16, local.mem[r] = p << 16;
                 local.mem[p + 1] = s << 16, local.mem[s] = (p + 1) << 16;
                 local.mem[q] = (r + 1) << 16, local.mem[r + 1] = q << 16;
@@ -1107,6 +1121,7 @@ void pine_load(const port *im) {
         sweep(0);
         drop(local.mem[0]);
         for (u64 index = 0; index < na && index < 16; index++) drop(arg[index]);
+        modal_reset();
         for (u64 index = 0; index < definitions; index++) {
             free(defs[index]);
             free(entries[index]);
@@ -1173,9 +1188,14 @@ port pine_run(void) {
     select_entries(!packing || strcmp(packing, "0"));
     const char *modal = getenv("PINE_MODAL");
     modal_admission = modal && !strcmp(modal, "1");
+    modal_start(modal);
     start_workers();
     run(0);
     stop_workers();
+    if (profiling && modal_state.arena)
+        fprintf(stderr, "modal=%s snapshots=%llu conversions=%llu advances=%llu deferred=%llu cells=%llu floor=%llu\n",
+                modal, modal_state.snapshots, modal_state.conversions, modal_state.advances,
+                modal_state.deferred, modal_state.used, modal_state.floor);
     pine_itrs += local.interactions;
     report_demand();
     return local.mem[0];
