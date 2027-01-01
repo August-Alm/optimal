@@ -362,6 +362,7 @@ across recursive activations.
 - `Pine.Interaction` specifies beta and matching-fan annihilation, unequal
    fan commutation, fan interactions with functions, pairs and numbers,
    arithmetic evaluation, operand flipping, operator commutation with SUP,
+   binary constructor dispatch, product selection, polarized erasure,
    and REF expansion from closed, single-root bodies with fresh fan labels.
    A label denotes an identity, not a template site.
 - `Pine.Copy` and `Pine.Preservation` prove transport of exact values, not
@@ -477,6 +478,111 @@ import Pine.Operational
 These are conditional simulations of specific ordinary interactions. They
 do not show that a pending operand will arrive, that a request survives
 every rewrite, or that replacing a whole scheduler preserves execution.
+
+### Binary constructor elimination
+
+`Pine.Case` compares direct reads with ordinary local graph steps. `case2`
+accepts constructor tags 1 and 2. `select` splits an untagged product
+(`pair 0`), both for the handler table and for destructuring the payload.
+The ordinary dispatch allocates a selector, application, payload product
+and eraser. `Direct.case2` instead reads one layer and returns the chosen
+side and two existing sites, in field order. It rejects other shapes.
+
+```lean
+import Pine.Case
+
+#check Pine.Step.direct_case
+#check Pine.Step.select_handlers
+#check Pine.Step.beta_delivery
+#check Pine.Step.direct_fields
+#check Pine.Local.erase_ref
+#check Pine.Local.erase_lam
+```
+
+These results relate the dispatch layout, selected and discarded wires,
+handler argument and return path, and delivered fields. The splice proofs
+require the indicated external endpoints to have residuals. Erasing a
+reference does not unfold it. Erasing a lambda leaves a positive `void`
+at the binder and a negative `erase` at the body. Pair erasure propagates
+two negative erasers. This is not a termination proof for garbage removal.
+
+`Pine.Examples.Binary.dispatchStep` witnesses an ordinary tag-2 step on
+open nets with distinct fields, a handler product and a connected result.
+The proofs are per interaction, not a scheduler or arbitrary-arity `CASE`
+simulation. The ordinary rules do not require stable inputs.
+
+### Separation and certification
+
+`Pine.Separation` models two private nets with injective physical slot maps
+and a fixed read-only representation. The ownership map reserves slots for
+each worker. `Action.rewrite` uses an ordinary `Step`: retained nodes keep
+their slots and new nodes must use slots owned by that worker. `Action.read`
+runs a query on the worker's shared input into a private result register.
+Both workers may use the same root. `Separated.advance` proves preservation
+using the rewrite partition. `diamond` proves either order executes with
+the same final state, for the same private allocation choices.
+
+Worker-private wires are local by construction. This does not verify the C
+cut traversal, cross-thread publication, mutable buffer reference counts,
+or reclamation. The examples compute a sum and product on one shared row,
+commute a `DUP`/`NUM` step with a read, and reject a placement where only
+the mutable fan overlaps.
+
+`Net.certify` consumes one unit per visit, passing unused fuel from the
+first field to the second. Unlike the per-path limit in `Net.expose`, this
+bounds total visits even with repeated fan paths. It returns a value and
+remaining fuel or `none` (including insufficient budget). Every successful
+check supplies an `Offers` proof, and every finite offer has a sufficient
+budget. The checker is a reference algorithm, not extracted runtime code.
+
+```lean
+import Pine.Separation
+import Pine.Certification
+
+#check Pine.Separation.Separated.disjoint
+#check Pine.Separation.Separated.advance
+#check Pine.Separation.diamond
+#check Pine.Net.certify_sound
+#check Pine.Offers.certify
+```
+
+### Static inference and open nets
+
+`Pine.Inference` solves for **offers**. A number is true, a pair requires
+both fields, and either fan output requires its principal input. Other
+outputs start and stay false. A field reads its wired producer, or the
+input assignment if unwired. A free positive output is not an assumption.
+Starting at false, every nonstationary round gains at least one fact, so
+the length of `ports size` (three slots per node) suffices for every input
+assignment. `fixed` and `least` characterize the result. With no assumptions,
+`stable_iff` recovers `Net.Stable` on **all** ports by including receipts.
+This is a round bound, not a work bound for the recursive evaluator or a
+fuel bound for constructing the potentially much larger value tree.
+
+`Pine.Summary` runs the same rounds symbolically. For an output, `none`
+means blocked, `some []` unconditional, and `some deps` requires every
+listed input. Pair formation takes union, so two paths through a fan need
+only one certificate. `exact_summary` holds for every Boolean assignment;
+`principal` says that any sufficient set must contain all dependencies.
+`dependency_input` restricts them to unwired negative ports.
+
+`Pine.Connection` models an injective embedding preserving agents and
+existing wires. In such a graph, an output with a dependency list offers
+a value **iff** every listed socket receives one. `Connection.blocked`
+rules out an offer by connection alone. A rewrite can change the template;
+this analysis does not predict readiness after evaluation or ownership of
+the storage holding a value.
+
+```lean
+#check Pine.Inference.fixed
+#check Pine.Inference.least
+#check Pine.Inference.stable_iff
+#check Pine.Inference.exact_summary
+#check Pine.Inference.principal
+#check Pine.Inference.dependency_input
+#check Pine.Inference.Connection.summary_iff
+#check Pine.Inference.Connection.blocked
+```
 
 ### Contraction of certified data
 

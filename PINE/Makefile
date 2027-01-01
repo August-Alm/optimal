@@ -12,5 +12,10 @@ pine: main.c pine.c pine.h pine_ops.h scheduler.h parallel.h shared.h $(EXTENSIO
 test: test.c pine.c pine.h pine_ops.h scheduler.h parallel.h shared.h $(EXTENSIONS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test.c pine.c -lm
 
+.PHONY: check-modal
+check-modal:
+	@binary=$$(mktemp) && trap 'rm -f "$$binary"' EXIT && \
+	  $(CC) $(CPPFLAGS) $(CFLAGS) -o "$$binary" test_modal.c -lm && "$$binary"
+
 clean:
 	rm -f pine test

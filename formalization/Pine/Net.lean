@@ -33,14 +33,17 @@ inductive Agent where
   | ref (key : Nat) | num (value : Word)
   | opr (op : Op) (flipped : Bool)
   | pair (tag : Nat)
+  | case2 | select | erase | void
   deriving DecidableEq, Repr
 
 def Agent.principal : Agent → Polarity
-  | .app | .dup _ | .opr .. => .neg
-  | .lam | .sup _ | .ref _ | .num _ | .pair _ => .pos
+  | .app | .dup _ | .opr .. | .case2 | .select | .erase => .neg
+  | .lam | .sup _ | .ref _ | .num _ | .pair _ | .void => .pos
 
 def Agent.aux : Agent → Side → Option Polarity
-  | .ref _, _ | .num _, _ => none
+  | .ref _, _ | .num _, _ | .erase, _ | .void, _ => none
+  | .case2, .first => some .neg
+  | .case2, .second | .select, _ => some .pos
   | .lam, .first | .app, .second | .opr .., .second | .dup _, _ => some .pos
   | .lam, .second | .app, .first | .opr .., .first | .sup _, _ | .pair _, _ => some .neg
 

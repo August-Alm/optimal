@@ -145,6 +145,32 @@ needs to suspend the caller does PINE rebuild the application chain: the
 rule stores its continuation in the erased wrapper. Rebuilding restores
 the same argument wires and result destination without evaluating them.
 
+## Inspecting structural readiness
+
+Set `OPTIMAL_MODAL=1` when compiling with `--native` to print counts on
+stderr for the final PINE image, before runtime call packing. Use
+`OPTIMAL_MODAL=sites` for `modal-site DEFINITION NODE KIND CONDITION` rows.
+Definition and node indices are zero-based; a conditional result lists
+one-based arguments after the erased entry binder. Pair rows also show the
+two immediate field shapes. This diagnostic does not change the program.
+
+The compiler treats the leading argument binders as open inputs. A numeric
+literal is ready, a pair needs both fields, and a duplicator forwards its
+input condition to both outputs. A worklist propagates these facts; repeated
+dependencies on one argument count once. A cycle without a seed, `ERA`
+padding, buffers and pending computation are blocked in this model.
+Blocked means no structural certificate **now**, not after evaluation.
+Pair counts include control products, not just source data constructors.
+
+`operands` reports joint readiness for binary integer operators and
+comparisons, not readiness of the result. For operators with two slot
+operands, the diagnostic also follows upstream edges within the template,
+stopping at lambdas and references. `shared-cut` reports the combined
+requirements of fans reached from both operands. `no-shared-fan` means
+the walk found none. Neither establishes disjoint mutable storage, pending
+work, scheduler admission or profitability. Runtime rewrites can create
+other cuts. `PINE_MODAL` is a separate experimental runtime switch.
+
 ## Inferring demand
 
 OptML is non-strict. An argument may be evaluated early when the compiler

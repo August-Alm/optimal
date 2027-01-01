@@ -202,6 +202,17 @@ World tokens, `PUSH`, `CALL` and impure references cannot cross the cut.
 The IO continuation stays on the caller. This does not enable linear
 pipelines for IO images.
 
+`PINE_MODAL=1` enables an experimental retry inside shared lanes. If an
+operand fails isolation, distribute one local `DUP` of a ready number or
+buffer to its two reciprocal auxiliary wires, then check both operands
+again. The retry skips frozen nodes and the current operator and stops
+after 16 distributions. It does not relax purity checks or expose mutable
+fans to another worker. Buffer duplication retains a reference. No
+constructor snapshot encoder is enabled by this option. `PINE_PROFILE=1`
+reports `modal_distributions` for the shared pool; a distribution need
+not produce a promotion. Run `make -C PINE check-modal` from the repository
+root for the focused admission test.
+
 One exception to this shared-first policy is a direct, pure self-recursive
 call on the right of a strict operator with a ready byte buffer among its
 arguments. In automatic mode this offer goes through the private scheduler

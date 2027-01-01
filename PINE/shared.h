@@ -18,6 +18,7 @@ static unsigned widest;
 static unsigned occupied;
 static unsigned capacity, runnable[MAX_WORKERS];
 static u64 promotions, suspensions, steals, resumes;
+static _Atomic u64 modal_distributions;
 static pair detached[MAX_WORKERS];
 
 enum fan_status { SERIAL, AVAILABLE, FORCING, SCALAR, CONSTRUCTOR, STRUCTURE, PAUSED };
@@ -446,13 +447,42 @@ static int lane_join(unsigned index) {
     return !local.await_child;
 }
 
+static int distribute_local_leaf(const cut *part, port agent) {
+    for (u64 index = 0; index < part->count; index++) {
+        u64 node = part->source[index];
+        if (frozen(node)) continue;
+        pair link = local.links[node];
+        if (RAW(link.a) != DUP || (RAW(link.b) != NUM && RAW(link.b) != BUF)) continue;
+        port first = local.mem[2 * node], second = local.mem[2 * node + 1];
+        if (RAW(first) != VAR || RAW(second) != VAR || !(first >> 17) || !(second >> 17)) continue;
+        if ((first >> 17) == (agent >> 17) || (second >> 17) == (agent >> 17)) continue;
+        if (frozen(first >> 17) || frozen(second >> 17)) continue;
+        if (local.mem[first >> 16] != PINE_VAR(node, 0) || local.mem[second >> 16] != PINE_VAR(node, 1)) continue;
+        distribute_leaf(2 * node, link.b);
+        if (profiling) atomic_fetch_add_explicit(&modal_distributions, 1, memory_order_relaxed);
+        return 1;
+    }
+    return 0;
+}
+
+static int isolate_operands(cut *first, cut *second, port agent, port left) {
+    u64 slot = agent >> 16;
+    for (unsigned pass = 0;; pass++) {
+        cut *failed;
+        if (!isolate(first, left, agent)) failed = first;
+        else if (!first->first_ref) return 0;
+        else if (!isolate(second, local.mem[slot], slot << 16)) failed = second;
+        else return second->first_ref != 0;
+        if (!modal_admission || pass == SPINE_LIMIT || !distribute_local_leaf(failed, agent)) return 0;
+    }
+}
+
 static int lane_offer(port agent, port left) {
     u64 slot = agent >> 16, code = KIND(agent) >> 4;
     if (!async_fans || active == capacity || local.claim || local.epoch < local.retry_epoch[code] ||
         atomic_load_explicit(&collect_requested, memory_order_relaxed)) return 0;
     cut first, second;
-    if (!isolate(&first, left, agent) || !first.first_ref ||
-        !isolate(&second, local.mem[slot], slot << 16) || !second.first_ref) {
+    if (!isolate_operands(&first, &second, agent, left)) {
         unsigned delay = local.attempts[code] ? local.attempts[code] : 1;
         local.retry_epoch[code] = local.epoch + delay;
         if (delay < RETRY_EXPANSIONS) local.attempts[code] = delay * 2;
@@ -827,6 +857,7 @@ static void shared_start(void) {
     claims = waits = scalars = structures = 0;
     constructors = fields = deliveries = 0;
     promotions = suspensions = steals = resumes = 0;
+    modal_distributions = 0;
     pipelines = transfers = pipe_collections = pipe_fallbacks = 0;
     pipe_width = pipe_work = 0;
     const char *gc = getenv("PINE_LOCAL_GC");
@@ -888,6 +919,8 @@ static void shared_stop(void) {
         (unsigned long long)refills, (unsigned long long)batched, (unsigned long long)parallel_sweeps,
         (unsigned long long)serial_slices);
 #ifdef PINE_NATIVE_REDUCTIONS
+    if (profiling && modal_admission)
+        fprintf(stderr, "modal_distributions=%llu\n", (unsigned long long)modal_distributions);
     if (profiling && native_chunks) fprintf(stderr, "native_calls=%llu native_chunks=%llu native_help=%llu\n",
         (unsigned long long)native_calls, (unsigned long long)native_chunks, (unsigned long long)native_help);
 #endif

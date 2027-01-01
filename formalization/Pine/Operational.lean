@@ -66,6 +66,7 @@ theorem Local.eval_result (rule : Local defs before after cut extra fresh)
     cases arg
     exact ⟨result, socket, output⟩
   | flip _ _ _ _ pending => exact False.elim (pending operand second wire other)
+  | dispatch _ neg | discard _ _ neg => rw [operator] at neg; cases neg
   | unfold _ _ ref => rw [literal] at ref; cases ref
 
 theorem Step.direct_eval (step : Step defs before after)
@@ -108,6 +109,7 @@ theorem Local.flip_result (rule : Local defs before after cut extra fresh)
     cases action
     cases value
     exact ⟨request, input, output, newOp, saved, wire, stored⟩
+  | dispatch _ neg | discard _ _ neg => rw [operator] at neg; cases neg
   | unfold _ _ ref => rw [literal] at ref; cases ref
 
 theorem Step.direct_flip (step : Step defs before after)

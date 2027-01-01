@@ -19,6 +19,7 @@ theorem number (rule : Local defs before after cut extra fresh)
     exact ⟨nodes side, sockets side, (agents side).trans (literal.symm.trans num)⟩
   | eval _ operator => rw [fan] at operator; cases operator
   | flip _ _ operator => rw [fan] at operator; cases operator
+  | dispatch _ neg | discard _ _ neg => rw [fan] at neg; cases neg
   | unfold _ _ ref => rw [num] at ref; cases ref
 
 theorem pair (rule : Local defs before after cut extra fresh)
@@ -36,6 +37,7 @@ theorem pair (rule : Local defs before after cut extra fresh)
   | copy _ _ literal => rw [data] at literal; cases literal
   | eval _ operator => rw [fan] at operator; cases operator
   | flip _ _ operator => rw [fan] at operator; cases operator
+  | dispatch _ neg | discard _ _ neg => rw [fan] at neg; cases neg
   | unfold _ _ ref => rw [data] at ref; cases ref
 
 theorem square_offers {left right : Value}

@@ -96,6 +96,7 @@ static int join_operand(u64 slot);
 static int shared_mode;
 static int choosing_pool;
 static int async_fans;
+static int modal_admission;
 static _Atomic int collect_requested;
 static void shared_offer(port agent);
 static int pipeline(u64 root, u64 work);
@@ -373,14 +374,21 @@ static port op(u64 o, port a, port b) {
     return ERA;
 }
 
+static void distribute_leaf(u64 slot, port value) {
+    if (TAG(value) == BUF) retain(BUFP(value));
+    wire(value, local.mem[slot]);
+    wire(value, local.mem[slot + 1]);
+    rm(slot);
+    local.interactions++;
+}
+
 static int separate(cut *part) {
     for (u64 index = 0; index < part->count; index++) {
         u64 node = part->source[index], slot = 2 * node;
         port agent = local.links[node].a, value = local.links[node].b;
         if (TAG(agent) == DUP && (TAG(value) == NUM || TAG(value) == BUF)) {
-            if (TAG(value) == BUF) retain(BUFP(value));
-            wire(value, local.mem[slot]);
-            wire(value, local.mem[slot + 1]);
+            distribute_leaf(slot, value);
+            return 1;
         } else if (TAG(agent) == OPR && (KIND(agent) >> 4) <= DIV &&
                    TAG(value) == NUM && TAG(local.mem[slot]) == NUM && TAG(local.mem[slot + 1]) == DUP) {
             wire(op(KIND(agent) >> 4, value, local.mem[slot]), local.mem[slot + 1]);
@@ -1163,6 +1171,8 @@ port pine_run(void) {
     local.interactions = 0;
     const char *packing = getenv("PINE_PACK");
     select_entries(!packing || strcmp(packing, "0"));
+    const char *modal = getenv("PINE_MODAL");
+    modal_admission = modal && !strcmp(modal, "1");
     start_workers();
     run(0);
     stop_workers();

@@ -176,6 +176,9 @@ int main(int argc, char **argv) {
 |}
 
 let build source output loops image =
+  (match Sys.getenv_opt "OPTIMAL_MODAL" with
+  | Some (("1" | "sites") as mode) -> Modal.report ~sites:(mode = "sites") image
+  | _ -> ());
   if Sys.file_exists output then begin
     let input = Unix.stat source and target = Unix.stat output in
     if input.st_dev = target.st_dev && input.st_ino = target.st_ino then

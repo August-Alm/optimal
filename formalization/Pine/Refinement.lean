@@ -36,6 +36,14 @@ theorem Local.signatures (rule : Local defs before after cut extra fresh) (side 
   | flip operator _ old _ _ new _ _ first second right =>
     cases side <;> simp [first, second, right] <;> rintro rfl <;>
       simp [Port.polarity, old, new, Agent.principal, Agent.aux]
+  | dispatch layout neg pos =>
+    cases side <;> simp [layout.handlers, layout.result, layout.fields] <;> constructor <;>
+      rintro rfl <;> simp [Port.polarity, neg, pos, layout.selector, layout.apply,
+        layout.product, Agent.principal, Agent.aux]
+  | discard first second _ shape head tail left fst snd =>
+    generalize before.agent cut.pos = data at shape ⊢
+    cases shape <;> cases side <;> simp [left, fst, snd] <;> rintro rfl <;>
+      simp [Port.polarity, head, tail, Agent.principal, Agent.aux]
   | unfold request _ _ _ agent left right =>
     simp [left, right]
     rintro rfl

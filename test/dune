@@ -4,7 +4,13 @@
  (action (run cc -std=gnu11 -pthread -I../runtime "-DPINE_EXTENSIONS=\"operators.h\"" -o %{target} ../PINE/main.c ../PINE/pine.c -lm)))
 
 (test
+ (name test_modal)
+ (modules test_modal)
+ (libraries optimal))
+
+(test
  (name test_optimal)
+ (modules test_optimal)
  (deps ../lib/erased/spec.md ../examples/vectors.opt ../examples/vectors.opti ../examples/map_parallel.opt
 	 ../stdlib/list.opt ../stdlib/list.opti
 	 (glob_files ../stdlib/compiled/*.olib)

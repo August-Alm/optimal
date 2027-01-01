@@ -36,6 +36,10 @@ structure Square (after : Net next) (cut : Cut size next)
 
 inductive Annihilate : Agent → Agent → Prop where
   | beta : Annihilate .app .lam
+  | fields : Annihilate .select (.pair 0)
+  | discard (word : Word) : Annihilate .erase (.num word)
+  | cancel : Annihilate .erase .void
+  | discardRef (key : Nat) : Annihilate .erase (.ref key)
   | fans (label : Nat) : Annihilate (.dup label) (.sup label)
 
 inductive Commute : Agent → Agent → (Side → Agent) → (Side → Agent) → Prop where
@@ -82,6 +86,34 @@ structure Instance (body : Body) (before : Net size) (after : Net next) (request
     after.peer (src.rename embed) = some (dst.rename embed)
   connect : after.peer (.main request) = some (body.root.rename embed)
 
+def Side.tag : Side → Nat
+  | .first => 1
+  | .second => 2
+
+def Side.other : Side → Side
+  | .first => .second
+  | .second => .first
+
+structure Dispatch (after : Net next) (cut : Cut size next) (chosen : Side) where
+  split : Fin next
+  call : Fin next
+  payload : Fin next
+  unused : Fin next
+  selector : after.agent split = .select
+  apply : after.agent call = .app
+  product : after.agent payload = .pair 0
+  discard : after.agent unused = .erase
+  handler : after.peer (.aux split chosen) = some (.main call)
+  skip : after.peer (.aux split chosen.other) = some (.main unused)
+  argument : after.peer (.aux call .first) = some (.main payload)
+  handlers : cut.left .first = some (.main split)
+  result : cut.left .second = some (.aux call .second)
+  fields : ∀ side, cut.right side = some (.aux payload side)
+
+inductive Discard : Agent → Agent → Prop where
+  | pair (tag : Nat) : Discard (.pair tag) .erase
+  | lam : Discard .lam .void
+
 def Cut.split (cut : Cut size next) (before : Net size) : Prop :=
   Annihilate (before.agent cut.neg) (before.agent cut.pos)
 
@@ -112,10 +144,19 @@ inductive Local (defs : Definitions) (before : Net size) (after : Net next)
       after.peer (.aux operator .first) = some (.main literal) →
       cut.left .first = some (.main operator) → cut.left .second = some (.aux operator .second) →
       cut.right = (fun _ => none) → Local defs before after cut none [operator, literal]
-  | unfold {key body} (request : Fin next) (inst : Instance body before after request) :
+    | dispatch {chosen : Side} (layout : Dispatch after cut chosen) :
+      before.agent cut.neg = .case2 → before.agent cut.pos = .pair chosen.tag →
+      Local defs before after cut none [layout.split, layout.call, layout.payload, layout.unused]
+    | discard {head} (first second : Fin next) :
+      before.agent cut.neg = .erase → Discard (before.agent cut.pos) head →
+      after.agent first = head → after.agent second = .erase → cut.left = (fun _ => none) →
+      cut.right .first = some (.main first) → cut.right .second = some (.main second) →
+      Local defs before after cut none [first, second]
+    | unfold {key body} (request : Fin next) (inst : Instance body before after request) :
       before.agent cut.pos = .ref key → defs key = some body →
       after.agent request = before.agent cut.neg →
       (∀ side, cut.left side = some (.aux request side)) → cut.right = (fun _ => none) →
+      before.agent cut.neg ≠ .erase →
       Local defs before after cut none (request :: (List.finRange body.size).map inst.embed)
 
 inductive Route (before : Net size) (cut : Cut size next) : Port size → Port size → Prop where

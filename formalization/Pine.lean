@@ -5,6 +5,12 @@ import Pine.Refinement
 import Pine.Modal
 import Pine.Observation
 import Pine.Operational
+import Pine.Separation
+import Pine.Certification
+import Pine.Inference
+import Pine.Connection
+import Pine.Summary
+import Pine.Case
 import Pine.Contraction
 import Pine.Sharing
 import Pine.Examples
