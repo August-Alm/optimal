@@ -1,13 +1,28 @@
 # PINE runtime
 
 The [interaction rules](polarity.md) say what to do when two agents meet.
-The **Polarized Interaction Net Engine** has three more decisions to make:
-which interaction the result needs next, which work another worker can
-safely take, and when to reclaim nodes that demand will never reach.
+The **Polarized Interaction Net Engine** (PINE) starts with the result and
+works backwards. A duplicator can share a computation that has not finished
+yet. Once a value is complete, it can be cheaper to share an immutable
+representation than to keep copying its graph.
+
+Consider two consumers of the same list. Both might need to know whether
+the list is empty, but neither might need its first element. PINE must
+distinguish three questions:
+
+* **Demand:** which observations does the result require?
+* **Readiness:** which values can be shared without further evaluation?
+* **Ownership:** which parts of the graph can different workers rewrite safely?
+
+A positive answer to one question does not settle the other two. In
+particular, discovering an unfinished field while looking for shareable
+data is not permission to evaluate it.
 
 ## From image to arena
 
-`pine_load` reads a `.pine` image as a table of definitions and a pool of
+The standalone runner reads a `.pine` file. A `--native` executable embeds
+the graph alongside generated C and tables describing how demand passes
+through eligible definitions. Both use `pine_load` to load definitions and
 literal buffers. A definition contains a root, pairs of auxiliary slots
 and a list of principal connections. Its node numbers are local. The
 compiler has already chosen the polarized tags; the loader does not infer
@@ -19,6 +34,7 @@ tag. The rest depends on what the port names:
 | Port | Remaining bits |
 | --- | --- |
 | `NUM` or `REF` | 60-bit payload or definition number |
+| `BUF` | Aligned address with the low bits used for the tag |
 | `VAR` | Slot index starting at bit 16 |
 | Binary principal | 12-bit extension, then a 48-bit slot address whose low bit is zero |
 
@@ -28,9 +44,11 @@ Each contains the port at the far end of that auxiliary wire. If slots
 principal connection lives in a separate `links` table indexed by node.
 From either slot, integer division by two finds the agent and its peer.
 Slot zero holds the root. A separate `identity` table lets a fan keep a
-full dynamic identity without enlarging every port.
+full dynamic identity without enlarging every port. A `DUP` and a `SUP`
+with the same identity annihilate; different identities commute. Neither
+the slot address nor the compact label alone identifies a dynamic fan.
 
-When demand reaches a `REF`, `instantiate` allocates a batch of nodes, taking
+For ordinary `REF` expansion, `instantiate` allocates a batch of nodes, taking
 recycled slots first. A relocation table maps the template's node numbers
 to this instance's addresses. PINE relocates the two slots of each node
 together and records principal connections. A per-expansion stamp lets
@@ -60,10 +78,15 @@ interrupted paths such as a duplicator, and for bodies that return a
 binder directly. The extra template costs memory per eligible definition,
 not per invocation. The serialized image stays the same.
 
-`PINE_PROFILE=1` reports `direct_calls` and `skipped_binders`. The latter
-counts avoided lambda allocations and annihilations. Logical interaction
-totals still include those annihilations, so the same graph's sequential
-work can be compared across engines.
+The loader can also **pack a suspended call** in a direct-entry template.
+One marked `APP` represents the wrapper and one to three applications. Its
+peer is a `REF` or a `PAIR` carrying the callee key. That pair represents a
+call, not completed data. If the image already uses the reserved extension
+4095 on `LAM` or `APP`, the loader leaves calls unpacked.
+
+`PINE_PROFILE=1` reports `packed_calls` as a subset of `direct_calls`.
+`skipped_binders` counts avoided lambda allocations and annihilations.
+Logical interaction totals still include those annihilations.
 
 ### Reusing a tail-call frame
 
@@ -110,7 +133,12 @@ remaining frames live. Partial calls do not take this path.
 
 ## Following demand
 
-`pine_run` starts at the root. `demand` in `PINE/scheduler.h` follows a
+`pine_run` applies definition zero to the world token and requests the
+result at the root. Pure programs discard the token. IO operations pass it
+along on the caller, which preserves effect order even when workers finish
+pure computations out of order.
+
+`demand` in `PINE/scheduler.h` follows a
 requested slot back to its producer, stacking the agents waiting for an
 answer. `reduce_loop` rewrites the exposed pair and resumes at the nearest
 waiting agent. It does not drain a global queue of all active pairs.
@@ -118,23 +146,55 @@ waiting agent. It does not drain a global queue of all active pairs.
 An ordinary arithmetic operator needs both operands. If only one is ready,
 the reducer saves it and turns the principal port towards the other operand,
 remembering their order for operations such as subtraction. `SWI` is different:
-it demands only the selector. Running both arms could make a terminating
-program diverge.
+it demands only the selector. A `CASE` needs the constructor tag to select
+a handler, not every field of the constructor. Running both arms or forcing
+every field could make a terminating program diverge.
+
+For example, suppose `spin 100` loops forever. Testing whether
+`List.replicate 100 (spin 100)` is empty twice can still terminate. Sharing
+the list makes the tag useful twice; it does not make the head necessary.
 
 ## Choosing a scheduler
 
-Reduction starts on the caller. `PINE_WORKERS` sets a budget (default four)
-including that thread, not a promise that every thread will be busy.
+Reduction starts on the caller. `PINE_WORKERS` sets a budget of 1 to 32
+threads, **four by default**, including the caller. With one worker PINE
+skips pool selection and snapshot tracking. With more, it delays starting
+helpers until it finds work it can hand off. Many small programs finish
+without starting a pool.
+
+```mermaid
+flowchart TD
+    Start[Caller follows demand] --> Budget{More than one worker?}
+    Budget -->|No| Serial[Reduce on caller]
+    Budget -->|Yes| Probe{First eligible handoff}
+    Probe -->|Independent job or scalar future| Private[Start private pool]
+    Probe -->|Shared cut, pipeline or native batch| Shared[Start shared pool]
+    Probe -->|None yet| Step[Continue on caller]
+    Step -->|More work| Probe
+    Step -->|Result ready| Done[Finish without a pool]
+```
+
+The choice is made once per run. A private task never migrates into the
+shared graph, nor does a shared lane acquire a private heap. Until the
+choice is made, native execution records potential consumer sites. Selecting
+the private pool switches that tracking off.
 
 | Work discovered | Implementation | How the result returns |
 | --- | --- | --- |
 | No suitable split | Sequential loop in `pine.c` | The waiting agent resumes directly. |
 | Closed strict operand or scalar future | Private arenas in `parallel.h` | A job returns a scalar or buffer to its destination slot. |
-| Shared producer or linear pipeline | Shared arena in `shared.h` | Workers synchronize at fans or exchange cells through channels. |
+| Shared cut, linear pipeline or native batch | Shared pool in `shared.h` | Lanes publish through fans or channels; native chunks return partial results. |
+
+While the choice is open, repeated expansion of one definition can make
+PINE skip scheduler probes for a bounded stretch. Collection continues. A
+different reference or the end of the slice brings the probes back, so a
+long sequential setup can still lead to a parallel fold. `serial_slices`
+counts these stretches, not the number of runs that stayed sequential.
 
 ## Mapping a tree
 
-For a tree node, `fold_map` combines the result from the left subtree with
+Here is one way the private pool can be selected. For a tree node,
+`fold_map` combines the result from the left subtree with
 the mapped entry and the result from the right subtree. With addition the
 demanded expression looks like `left + (transform key + right)`. Waiting
 until `left` returns to start `transform key` wastes an opportunity: the
@@ -165,12 +225,10 @@ depends on the accumulator need not expose this pattern at all.
 
 ## Shared graph reduction
 
-With `PINE_WORKERS=4`, the caller starts reducing alone. If it finds an
-independent task or a scalar future first, it starts workers with private
-heaps. A validated pipeline or two strict computations sharing a single
-isolated producer can instead start workers on the same heap. PINE makes
-this choice once, before handing off work. It never moves live tasks
-between schedulers, even if the program later changes its pattern of sharing.
+Shared workers use one arena, but they do not all rewrite the same nodes.
+The caller identifies regions with separate mutable wiring. A fan on the
+boundary is a synchronization point: only one worker at a time may reduce
+the producer behind it.
 
 An IO program can also start shared workers for pure computations. For
 example, before writing `report left ++ report right`, the caller can
@@ -181,12 +239,7 @@ order even when the right report finishes first. Each report may invoke
 native scalar functions; the scheduler splits the surrounding graph, not
 the recursive calls inside generated C.
 
-What if the caller spends most of its time in a recursive arithmetic loop?
-Before starting a pool, PINE can temporarily stop looking for parallel work
-when it repeatedly expands the same definition. A different reference or a
-fixed interaction limit brings the scheduler back. A long sequential setup
-can therefore give way to a parallel fold. The `serial_slices` profile
-counter records how often PINE took this shortcut.
+### Publishing a shared result
 
 Consider `left xs - right xs`. Both results are needed, but neither side
 owns the whole graph: `xs` may be a list shared through a duplicator.
@@ -219,6 +272,75 @@ The shortcut requires the fields to be separable. If they still depend on
 each other, or the value is not a recognized constructor, PINE keeps the
 second output on a temporary wire until the caller can reconnect it safely.
 
+### Gated advancement
+
+Publication lets workers share a producer. **Gated advancement** addresses
+a different cost: the coordinator may be about to copy a pair whose fields
+are almost ready. Can it finish useful work first and share the result
+instead? The answer depends on the consumer, not just on the producer.
+
+At a worker barrier, the coordinator can snapshot complete pair inputs.
+The scan follows forwarding fans and accepts numbers, empty padding, saved
+handles and nested data pairs. It does not run a suspended call. A successful
+scan stores tagged cells in an immutable arena. Duplicating a handle shares
+those cells; a consumer opens one layer at a time. A failed scan rolls back
+partial allocation.
+
+Native compilation adds a second opportunity: immediately before a `DUP`
+copies a `PAIR`, the shared coordinator can check that pair again. The
+standalone graph runner has no compiled demand transitions, so it can take
+barrier snapshots but cannot advance a blocked producer.
+
+```mermaid
+flowchart TD
+     Copy[Coordinator reaches DUP and PAIR] --> Check{Scan due and space available?}
+     Check -->|No| Ordinary[Ordinary graph reduction]
+     Check -->|Yes| Scan{Complete data?}
+     Scan -->|Yes| Share[Share immutable handle]
+     Scan -->|No| Eligible{Eligible blocker and budget?}
+     Eligible -->|No| Ordinary
+     Eligible -->|Yes| Demand{Required by a live consumer?}
+     Demand -->|Unknown| Ordinary
+     Demand -->|Yes| Route{Route and producer checks pass?}
+     Route -->|No| Ordinary
+     Route -->|Yes| Save[Save fan and request blocked field]
+     Save --> Reduce[Follow ordinary labelled reduction]
+     Reduce -->|Return to saved fan| Copy
+```
+
+The gate combines three kinds of evidence:
+
+1. **Consumer demand.** The compiler derives transitions from graph
+    templates once, before generating C. As ordinary reduction exposes
+    calls and `CASE` sites, the coordinator checks whether the waiting
+    consumer requires the blocked path. A strict update may require a field
+    directly, or a later consumer may require it through a wrapper or a
+    recursive reconstruction. A missing match supplies no evidence.
+2. **Physical route.** The coordinator checks the actual tags, field sides,
+    reciprocal wires, forwarding fan and producer result socket. Recognizing
+    the right function is not enough to identify the right invocation.
+3. **Producer inputs.** A separate bounded walk checks the inputs of a
+    pending application or arithmetic operation. A positive consumer match
+    can still be vetoed. Unsupported inputs or exhausted search budgets
+    leave ordinary reduction in charge.
+
+For example, a fold multiplying corresponding elements of two lists may
+stop when either list ends. Knowing that the first list has a head does
+not establish demand for its value. The corresponding constructor on the
+other side must also be known, and the fold must require the product.
+These checks use constructor tags and graph wiring, not list names.
+
+On admission, the coordinator saves the original fan on the waiting stack
+and follows the request. It does not start a nested advance or offer more
+shared work during that request. Unfolding a call may expose only a pending
+`CASE`, so returning to the fan is **not** proof that the pair is ready.
+The coordinator checks again. A watch can defer another scan while a
+blocker is unchanged; it can never certify a value or authorize evaluation.
+
+Advancement can reorder required work. It need not reproduce the exact
+prefix of a sequential trace. The limit of 65,536 admissions per loaded
+image bounds requests, not the running time of an individual request.
+
 ### Suspending a reduction
 
 A lane is a reduction in progress, not a thread. Suppose one lane is waiting
@@ -234,17 +356,37 @@ are isolated and contain pure references. A bounded pool limits outstanding
 work. Stealing cannot by itself make a connected graph separable.
 
 Each lane takes batches of nodes from one heap and recycles nodes locally.
-For graphs connected by shared fans, collection stops reduction so the
-caller can trace live roots safely. Pipelines can usually collect locally.
-When a large pipeline needs a coordinated collection, workers sweep separate
-ranges in parallel. They group reclaimed nodes so the next lane can take a
-whole group without walking every free node while holding the scheduler lock.
-Both schedulers can stream recursive folds.
+If isolation fails, a lane can distribute a ready number or buffer through
+a local duplicator and retry. Frozen nodes and the current operator are
+excluded. This bounded retry does not force a producer or bypass the purity
+check.
+
+### Pipelines and native batches
+
+When a deep chain of two-way matches unwinds, PINE samples the work between
+matches. If there is enough work and the cuts leave no other wires between
+stages, it can form a **pipeline**. This requires a pure entry point and a
+restricted set of integer operators. A deep stack alone is not enough.
+
+Each channel holds up to 16 cells. The producer keeps the tail and transfers
+the constructor and its isolated head to the queue. The consumer takes
+ownership on receipt. Full or empty queues suspend lanes. An early result
+cancels the other stages; an unrecognized cell causes PINE to reconnect
+the graph in queue order and resume ordinary reduction.
+
+Some `--native` countdown reductions can use the shared pool without
+creating graph tasks for every iteration. Workers take chunks of mapping
+work when no graph lane is ready. Integer sums and products combine modular
+partial results. For floating-point reductions the workers compute mapped
+values, but the caller combines them in source order to avoid reassociation.
 
 ## Private heap reduction
 
-For a demanded strict operator, both operands are needed. While following
-one, the caller may offer the other to an idle worker. The candidate must
+Private workers share results, not mutable graph nodes. They use strict
+operand demand and scalar futures, **not** the shared coordinator's
+[gated advancement](#gated-advancement). For a demanded strict operator,
+both operands are needed. While following one, the caller may offer the
+other to a worker. The candidate must
 contain a reference and fit within the 128-node search bound. Normally its
 only connection to the caller is the result. References that can reach token operations
 are excluded transitively. A conditional does not license evaluation of
@@ -252,17 +394,25 @@ both alternatives.
 
 ```mermaid
 flowchart TD
-    Demand[Demanded strict operator] --> Check{Independent component?}
-    Check -->|No| Fan{One eligible shared scalar fan?}
-    Fan -->|No| Local[Continue locally]
-    Fan -->|Yes| Future[Replace remote input with a future]
+    Demand[Demanded strict operator] --> Check{Isolated eligible operand?}
+    Check -->|No| Fan{Eligible scalar fan?}
+    Fan -->|No| Open{Pool choice still open?}
+    Open -->|Yes| Shared[May try shared fan cut]
+    Shared -->|Cut accepted| Pool[Start shared pool]
+    Shared -->|Not accepted| Local[Continue locally]
+    Open -->|No| Local
+    Fan -->|Yes| Future[Keep producer here and send a future]
     Future --> Queue
-    Check -->|Yes| Queue[Relocate into queue]
+    Check -->|Yes| Queue[Relocate job into private queue]
     Queue --> Worker[Worker reduces in own arena]
-    Queue --> Caller[Caller follows first operand]
+    Queue --> Caller[Caller follows the other operand]
     Worker -->|Number or buffer| Join[Join operands]
     Caller --> Join
 ```
+
+The diagram shows a handoff opportunity. Sampling, a pending input or a
+full task queue can also leave the work local. The shared fallback is
+available only before the first pool starts, not from a running private job.
 
 The source nodes are freed on transfer. Each task owns its heap, free
 list, waiting stack and collector. There are no cross-heap wires. A worker
@@ -352,8 +502,48 @@ nodes, whichever is larger. Near the arena limit it uses half the remaining
 headroom instead. The high-water mark matters because a sweep visits even
 the free slots. After a large temporary tree dies, small trees can reuse
 that space without repeatedly scanning the entire heap. This rule does not
-change the separate budgets for region-local collections.
+change the separate budgets for region-local collections. For large
+pipelines, workers can sweep disjoint ranges after the caller marks the
+shared roots.
+
+Immutable cells live in a separate arena. The coordinator writes them
+before publishing work; workers only read completed cells. The arena holds
+up to 1,048,576 cells (48 MiB) and is released on the next image load.
+Exhaustion falls back to graph copying. Because sharing reduces the number
+of live graph nodes, PINE also sets a floor on shared collection triggers:
+eight nodes per saved cell, capped at 1,048,576 nodes and a quarter of
+`pine_cap`. This avoids repeated sweeps just because a large graph became
+a small set of handles.
+
 Reusing slots limits arena growth but need not return pages to the operating
-system. In the private scheduler no wires cross worker heaps, so one worker can collect without
-stopping the others. The corresponding cost is that the arena limit applies
-**per worker**, not to the run as a whole.
+system. Private heaps collect independently, so the heap limit applies per
+worker. In shared mode `pine_cap` bounds the whole graph, not the separate
+immutable arena.
+
+## Reading a runtime profile
+
+Run the same executable with different worker budgets. For example, for
+a native build of the matrix benchmark:
+
+```sh
+PINE_WORKERS=1 PINE_PROFILE=1 ./matrix_mult 128 > /dev/null
+PINE_WORKERS=4 PINE_PROFILE=1 ./matrix_mult 128 > /dev/null
+```
+
+The result goes to standard output and counters go to standard error.
+Read `scheduler` first when present: `0` means no pool started, `1` means
+private heaps and `2` means the shared heap. Other lines depend on the
+build and the work actually encountered.
+
+| Question | Counters to inspect |
+| --- | --- |
+| What crossed a private heap boundary? | `tasks`, `futures`, `subtrees`, `subtree_splits` |
+| What happened at shared boundaries? | `claims`, `waits`, `deliveries`, `promotions`, `steals` |
+| Did stages or native batches run? | `pipelines`, `transfers`, `native_calls`, `native_chunks` |
+| How much data was shared? | `snapshots` at barriers, `conversions` before copying, `cells` stored |
+| Why did a request not advance? | `unknown` for missing demand evidence, `vetoed` for failed route or producer checks |
+
+`advances` counts admitted requests, not completed values. `deferred`
+counts scans skipped because a watch still matched. Neither is a count of
+saved interactions. Compare outputs first, then time runs with profiling
+unset; see [Performance](performance.md).
